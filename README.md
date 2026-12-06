@@ -12,7 +12,7 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by the Pea
 - Plain little-endian ARM ELF32 loader and Capstone decoding; limited unconditional leaf-function C++ generation for MOV, ADD, SUB, NOP and BX LR, with explicit unsupported-instruction errors.
 - Host-side memory, semaphores, events, restricted file reads and NID dispatch primitives (not Vita ABI-compatible HLE).
 - Android Vulkan triangle diagnostic with a real swapchain, shaders compiled to SPIR-V, graphics pipeline and in-memory pipeline cache.
-- Kotlin launcher with VPK/folder import via SAF, local library, progress indicator, JNI source generation, exportable launcher logs and GameActivity graphics diagnostic.
+- Original Pitaya-branded Kotlin launcher with game icons and PARAM.SFO title/ID, search and filters, Games/Import/Settings tabs, VPK/folder import via SAF, JNI source generation, per-game detail sheet, exportable launcher logs and GameActivity graphics diagnostic.
 - Per-game JSON profiles and draggable controller-layout preview. These preferences do not yet affect guest execution.
 - GitHub Actions desktop tests, ARM64 debug APK build, x86_64 emulator import/launcher tests and tagged-release workflow.
 

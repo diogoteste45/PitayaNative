@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         gap(body,18)
         body.addView(text("Jogos locais",20f,ink,true));gap(body,8)
         val search=EditText(this).apply {
-            singleLine=true;hint="Buscar por título";setTextColor(ink);setHintTextColor(muted);textSize=14f
+            setSingleLine(true);hint="Buscar por título";setTextColor(ink);setHintTextColor(muted);textSize=14f
             background=shape(surface,12,edge);setPadding(dp(14),dp(10),dp(14),dp(10));setText(query)
             isEnabled=!busy
         }
