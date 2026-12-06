@@ -1,0 +1,12 @@
+[submodule "capstone"]
+	path = third_party/capstone
+	url = https://github.com/capstone-engine/capstone.git
+[submodule "fmt"]
+	path = third_party/fmt
+	url = https://github.com/fmtlib/fmt.git
+[submodule "cxxopts"]
+	path = third_party/cxxopts
+	url = https://github.com/jarro2783/cxxopts.git
+[submodule "vita3k-ref"]
+	path = third_party/vita3k-ref
+	url = https://github.com/Vita3K/Vita3K.git

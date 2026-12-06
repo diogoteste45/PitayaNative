@@ -1,0 +1,12 @@
+/.gradle/
+/build/
+**/build/
+**/.cxx/
+**/local.properties
+*.apk
+*.vpk
+*.self
+*.xex
+eboot.bin
+/game/
+/generated/
