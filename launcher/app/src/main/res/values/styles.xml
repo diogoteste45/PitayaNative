@@ -1,11 +1,11 @@
 <resources>
 <style name="PitayaTheme" parent="android:style/Theme.Material.NoActionBar">
 <item name="android:fontFamily">sans</item>
-<item name="android:windowBackground">#10151E</item>
-<item name="android:statusBarColor">#10151E</item>
-<item name="android:navigationBarColor">#10151E</item>
+<item name="android:windowBackground">#1B1018</item>
+<item name="android:statusBarColor">#1B1018</item>
+<item name="android:navigationBarColor">#1B1018</item>
 <item name="android:windowLightStatusBar">false</item>
-<item name="android:colorAccent">#F15A91</item>
+<item name="android:colorAccent">#FF679F</item>
 <item name="android:windowActionModeOverlay">true</item>
 </style>
 </resources>

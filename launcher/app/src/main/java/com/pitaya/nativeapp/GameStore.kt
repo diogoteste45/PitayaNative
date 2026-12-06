@@ -66,7 +66,8 @@ class GameStore(private val context: Context) {
             }
         }
     }
-    fun importTree(tree: Uri,title: String): Game = transact(title) { state ->
+    fun importTree(tree: Uri,title: String): Game = importTreeAt(tree,DocumentsContract.getTreeDocumentId(tree),title)
+    fun importTreeAt(tree: Uri,documentId:String,title:String):Game = transact(title) { state ->
         val resolver=context.contentResolver
         fun walk(parent: String,prefix: String,depth: Int) {
             require(depth<32) { "Directory nesting limit" }
@@ -88,6 +89,6 @@ class GameStore(private val context: Context) {
                 }
             } ?: error("Cannot list directory")
         }
-        walk(DocumentsContract.getTreeDocumentId(tree),"",0)
+        walk(documentId,"",0)
     }
 }

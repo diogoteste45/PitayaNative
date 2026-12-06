@@ -5,6 +5,11 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.provider.DocumentsContract
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -20,19 +25,48 @@ import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private val bg=Color.rgb(16,21,30)
-    private val surface=Color.rgb(26,34,46)
-    private val edge=Color.rgb(46,58,73)
+    private val bg=Color.rgb(27,16,24)
+    private val surface=Color.rgb(43,27,39)
+    private val edge=Color.rgb(73,46,63)
     private val ink=Color.rgb(244,246,250)
-    private val muted=Color.rgb(158,175,193)
-    private val pink=Color.rgb(241,90,145)
+    private val muted=Color.rgb(202,174,190)
+    private val pink=Color.rgb(255,103,159)
     private val mint=Color.rgb(126,221,171)
     private lateinit var games:GameStore
     private lateinit var body:LinearLayout
     private lateinit var list:LinearLayout
     private lateinit var status:TextView
     private lateinit var progress:ProgressBar
-    private lateinit var nav:LinearLayout
+    private lateinit var shell:FrameLayout
+    private lateinit var header:LinearLayout
+    private var drawer:View?=null
+    private var setupView:View?=null
+    private var step=-1
+    private var section=0
+    private var showSearch=false
+    private val prefs by lazy {getSharedPreferences("pitaya_ui",MODE_PRIVATE)}
+    private val sources by lazy {LibrarySources(this,games)}
+    private val sections=listOf("Biblioteca","Console","Gráficos","Controles","Telas","Usuários","Aplicativo","Ajuda","Desenvolvedor","Sobre")
+    private val symbols=listOf("▦","▣","◈","✥","▭","♙","☷","ⓘ","‹›","✿")
+    private fun pattern()=object:Drawable(){
+        private val fruit=getDrawable(R.drawable.pitaya_logo)!!.mutate().apply{alpha=24}
+        override fun draw(canvas:Canvas){
+            canvas.drawColor(bg)
+            val spacing=dp(108);val size=dp(30)
+            var y= bounds.top+dp(18);var line=0
+            while(y<bounds.bottom){
+                var x=bounds.left+if(line%2==0)dp(12) else dp(64)
+                while(x<bounds.right){
+                    canvas.save();canvas.rotate(if((x/spacing+line)%2==0) -22f else 20f,x+size/2f,y+size/2f)
+                    fruit.setBounds(x,y,x+size,y+size);fruit.draw(canvas);canvas.restore();x+=spacing
+                }
+                line++;y+=dp(85)
+            }
+        }
+        override fun setAlpha(alpha:Int){}
+        override fun setColorFilter(filter:ColorFilter?){}
+        @Deprecated("Legacy drawable API") override fun getOpacity()=PixelFormat.OPAQUE
+    }
     private val worker=Executors.newSingleThreadExecutor()
     private var busy=false
     private var page=0
@@ -68,66 +102,197 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         games=GameStore(this)
         page=savedInstanceState?.getInt("page")?:0
-        val root=column().apply {setBackgroundColor(bg);setPadding(dp(16),dp(10),dp(16),dp(8))}
-        val header=row()
-        header.addView(logo(46))
-        header.addView(column().apply {
-            setPadding(dp(12),0,0,0)
-            addView(text("PITAYA NATIVE",21f,ink,true))
-            addView(text("PS VITA  /  ANDROID",10f,mint,true))
-        },LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(text("DEV",11f,pink,true).apply {background=shape(surface,8,edge);setPadding(dp(9),dp(6),dp(9),dp(6))})
-        root.addView(header);gap(root,14)
+        shell=FrameLayout(this).apply {background=pattern()}
+        val root=column().apply {setPadding(dp(18),dp(12),dp(18),dp(8))}
+        header=row();root.addView(header);gap(root,16)
         val scroll=ScrollView(this).apply {isFillViewport=true;isVerticalScrollBarEnabled=false}
         body=column();scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(pink);visibility=View.GONE}
         root.addView(progress)
-        status=text(message,12f,muted).apply {setPadding(dp(4),dp(5),dp(4),dp(6));maxLines=4}
+        status=text(message,12f,muted).apply {setPadding(dp(4),dp(5),dp(4),dp(6));maxLines=4;visibility=View.GONE}
         root.addView(status)
-        nav=row().apply {background=shape(surface,18,edge);setPadding(dp(4),dp(4),dp(4),dp(4))}
-        root.addView(nav);setContentView(root);render()
-    }
-    override fun onSaveInstanceState(outState:Bundle){outState.putInt("page",page);super.onSaveInstanceState(outState)}
-    private fun render(){
-        body.removeAllViews();nav.removeAllViews()
-        val tabs=listOf("Jogos","Importar","Ajustes")
-        for(i in tabs.indices){
-            val tab=action(tabs[i],i==page,!busy){page=i;render()}
-            nav.addView(tab,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),0,dp(2),0)})
+        shell.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(shell);render()
+        // Existing libraries open directly, including migrated installs.
+        if(!prefs.getBoolean("setup_done",false)&&games.list().isEmpty()){
+            step=savedInstanceState?.getInt("step",-1)?:-1;showSetup()
         }
-        when(page){0->library();1->importPage();else->settings()}
+    }
+    override fun onSaveInstanceState(outState:Bundle){outState.putInt("page",page);outState.putInt("step",step);super.onSaveInstanceState(outState)}
+    private fun render(){
+        body.removeAllViews();header.removeAllViews()
+        if(page==0){
+            header.addView(logo(44))
+            header.addView(column().apply {
+                setPadding(dp(10),0,0,0)
+                addView(text("Pitaya Native",23f,ink,true))
+                addView(text("pitaya-native-0.1.2",11f,pink,true))
+            },LinearLayout.LayoutParams(0,-2,1f))
+            header.addView(action("?",false,!busy){page=2;section=7;render()}.apply{contentDescription="Ajuda"},LinearLayout.LayoutParams(dp(44),dp(46)))
+            header.addView(action("⚙",false,!busy){page=2;section=0;render()}.apply{contentDescription="Configurações"},LinearLayout.LayoutParams(dp(48),dp(46)).apply{marginStart=dp(6)})
+            library()
+        }else{
+            header.addView(action("☰",false,!busy){openDrawer()}.apply{contentDescription="Menu lateral"},LinearLayout.LayoutParams(dp(46),dp(46)))
+            header.addView(column().apply{
+                setPadding(dp(12),0,0,0);addView(text(if(page==1)"Importar" else sections[section],24f,ink,true));addView(text("Configurações",13f,muted))
+            },LinearLayout.LayoutParams(0,-2,1f))
+            header.addView(action("⌂",false,!busy){page=0;render()}.apply{contentDescription="Voltar à biblioteca"},LinearLayout.LayoutParams(dp(46),dp(46)))
+            if(page==1)importPage() else sectionPage()
+        }
     }
     private fun library(){
         val all=games.list()
-        val ready=all.count {File(it.folder,"generated/guest.cpp").isFile}
-        body.addView(card().apply {
-            addView(text("SUA BIBLIOTECA",11f,mint,true));gap(this,4)
-            addView(text("Play your way.",27f,ink,true));gap(this,5)
-            addView(text("${all.size} jogos importados  •  $ready com C++ gerado",13f,muted))
-            gap(this,12)
-            addView(action("+  Adicionar jogo",true,!busy){page=1;render()})
-        })
-        gap(body,18)
-        body.addView(text("Jogos locais",20f,ink,true));gap(body,8)
-        val search=EditText(this).apply {
-            setSingleLine(true);hint="Buscar por título";setTextColor(ink);setHintTextColor(muted);textSize=14f
-            background=shape(surface,12,edge);setPadding(dp(14),dp(10),dp(14),dp(10));setText(query)
-            isEnabled=!busy
+        if(all.isEmpty()){
+            body.addView(text("Nenhum jogo encontrado. Adicione uma pasta com arquivos VPK ou dumps do PS Vita em Configurações › Biblioteca.",15f,muted));gap(body,16)
+            body.addView(action("+  Adicionar jogos",true,!busy){page=2;section=0;render()});return
         }
-        body.addView(search);gap(body,8)
+        val r=row()
+        r.addView(text("${all.size} jogos",16f,muted,true),LinearLayout.LayoutParams(0,-2,1f))
+        r.addView(action("⌕",false,!busy){showSearch=!showSearch;query="";render()})
+        r.addView(action("+",true,!busy){page=1;render()})
+        body.addView(r);gap(body,10)
+        if(showSearch){
+            val search=EditText(this).apply {
+                setSingleLine(true);hint="Buscar por título";setTextColor(ink);setHintTextColor(muted);textSize=14f
+                background=shape(surface,12,edge);setPadding(dp(14),dp(10),dp(14),dp(10));setText(query);isEnabled=!busy
+            }
+            body.addView(search);gap(body,8)
+            search.addTextChangedListener(object:TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s?.toString().orEmpty();refreshGames()}
+                override fun afterTextChanged(s:Editable?){}
+            })
+        }
         val tabs=row()
         for((i,label) in listOf("Todos","C++ gerado","Pendentes").withIndex()){
             tabs.addView(action(label,filter==i,!busy){filter=i;render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})
         }
-        body.addView(tabs);gap(body,10)
-        list=column();body.addView(list)
-        search.addTextChangedListener(object:TextWatcher{
-            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s?.toString().orEmpty();refreshGames()}
-            override fun afterTextChanged(s:Editable?){}
+        body.addView(tabs);gap(body,10);list=column();body.addView(list);refreshGames()
+    }
+    private fun closeDrawer(){drawer?.let{shell.removeView(it)};drawer=null}
+    private fun openDrawer(){
+        if(drawer!=null)return
+        val overlay=FrameLayout(this).apply{setBackgroundColor(0x99000000.toInt());setOnClickListener{closeDrawer()}}
+        val panel=column().apply{background=shape(surface,24,edge);setPadding(dp(12),dp(18),dp(12),dp(14));isClickable=true}
+        val title=row();title.addView(logo(44))
+        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.2",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
+        title.addView(action("×"){closeDrawer()},LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(title);gap(panel,16)
+        val links=column()
+        sections.forEachIndexed {i,name->
+            val selected=page==2&&section==i
+            links.addView(TextView(this).apply {
+                text=symbols[i]+"    "+name;textSize=17f;setTypeface(typeface,Typeface.BOLD)
+                setTextColor(if(selected)bg else ink);gravity=Gravity.CENTER_VERTICAL
+                background=shape(if(selected)pink else Color.TRANSPARENT,14)
+                setPadding(dp(16),0,dp(12),0);minHeight=dp(52)
+                setOnClickListener{page=2;section=i;closeDrawer();render()}
+            });gap(links,3)
+        }
+        panel.addView(ScrollView(this).apply{addView(links)},LinearLayout.LayoutParams(-1,0,1f))
+        panel.addView(action("←  Voltar aos jogos"){closeDrawer();page=0;render()})
+        overlay.addView(panel,FrameLayout.LayoutParams((resources.displayMetrics.widthPixels*.76f).toInt().coerceAtMost(dp(360)),-1,Gravity.START))
+        shell.addView(overlay,FrameLayout.LayoutParams(-1,-1));drawer=overlay
+    }
+    private fun pickLibrary(){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply{addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)},4)}
+    private fun showSetup(){
+        setupView?.let{shell.removeView(it)}
+        val outer=column().apply{background=pattern();setPadding(dp(20),dp(16),dp(20),dp(16))}
+        val inner=column()
+        val hero=logo(144);val hp=LinearLayout.LayoutParams(dp(144),dp(144)).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(24);bottomMargin=dp(24)}
+        hero.background=shape(surface,90);hero.setPadding(dp(14),dp(14),dp(14),dp(14));inner.addView(hero,hp)
+        if(step>=0){
+            val line=row();line.addView(action("←"){step--;showSetup()});line.addView(text("  ETAPA ${step+1} DE 4",13f,muted,true));inner.addView(line);gap(inner)
+        }else{inner.addView(text("BEM-VINDO",14f,mint,true));gap(inner,8)}
+        val titles=listOf("Acesso aos arquivos","Seus jogos do Vita","Teste de gráficos","Onde estão seus jogos?")
+        val descriptions=listOf(
+            "O Android permite selecionar arquivos e pastas específicas. Seus dados ficam no aparelho; não é necessário liberar acesso a todo o armazenamento.",
+            "Use VPK ou pastas de jogos obtidos legalmente. A preparação atual aceita ELF ARM descriptografado. Chaves, firmware e SELF protegido não são suportados nesta versão.",
+            "O Pitaya usa Vulkan para o diagnóstico gráfico. Você pode testar o triângulo antes de continuar. O suporte a drivers Turnip personalizados ainda está em desenvolvimento.",
+            "Adicione as pastas com VPK ou dumps do PS Vita. O Pitaya pode procurar jogos nelas novamente pelo menu Biblioteca."
+        )
+        inner.addView(text(if(step<0)"Pitaya Native" else titles[step],30f,ink,true));gap(inner,12)
+        inner.addView(text(if(step<0)"Seus jogos do PS Vita, preparados para este dispositivo. Configure arquivos, entrada, gráficos e biblioteca em quatro etapas." else descriptions[step],16f,muted))
+        if(step==3){gap(inner);inner.addView(action("+  Adicionar pasta",false,!busy){pickLibrary()});gap(inner,8);inner.addView(text(sources.labels().ifEmpty{listOf("Nenhuma pasta selecionada")}.joinToString("\n"),13f,muted))}
+        if(step==2){gap(inner);inner.addView(action("Testar Vulkan"){startActivity(Intent(this,VulkanActivity::class.java))})}
+        outer.addView(ScrollView(this).apply{addView(inner);isFillViewport=true},LinearLayout.LayoutParams(-1,0,1f))
+        if(busy)outer.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(pink)})
+        if(step==3&&message!="Pronto")outer.addView(text(message,12f,muted))
+        gap(outer,8)
+        outer.addView(action(if(step<0)"Configurar" else if(step==3)"Concluir" else "Continuar",true,!busy){
+            if(step==3){prefs.edit().putBoolean("setup_done",true).apply();setupView?.let{shell.removeView(it)};setupView=null;page=0;render()}
+            else{step++;showSetup()}
         })
-        refreshGames()
+        gap(outer,8);outer.addView(text("Arquivos e pastas permanecem neste dispositivo.",12f,muted).apply{gravity=Gravity.CENTER})
+        shell.addView(outer,FrameLayout.LayoutParams(-1,-1));setupView=outer
+    }
+    private fun group(label:String,build:LinearLayout.()->Unit){body.addView(text(label,12f,muted,true));gap(body,6);body.addView(card().apply(build));gap(body,18)}
+    private fun LinearLayout.option(title:String,description:String,run:(()->Unit)?=null){
+        val r=row()
+        r.addView(column().apply{addView(text(title,17f,ink,true));gap(this,3);addView(text(description,13f,muted))},LinearLayout.LayoutParams(0,-2,1f))
+        if(run!=null)r.addView(text("›",24f,pink,true))
+        r.setPadding(0,dp(9),0,dp(9));if(run!=null){r.isEnabled=!busy;r.setOnClickListener{if(!busy)run()}}
+        addView(r)
+    }
+    private fun sectionPage(){
+        when(section){
+            0->{
+                body.addView(text("Onde o aplicativo encontra seus jogos, o espaço utilizado e a preparação.",15f,muted));gap(body,16)
+                group("PASTAS"){
+                    option("Pasta de jogos",sources.labels().joinToString("\n").ifEmpty{"Nenhuma pasta selecionada"}){pickLibrary()}
+                    option("Adicionar pasta","VPKs e dumps locais"){pickLibrary()}
+                    option("Pastas","Gerenciar locais autorizados"){manageSources()}
+                    option("Reexaminar","Procurar novos jogos nas pastas"){scanSources()}
+                    option("Importar arquivo","Selecionar VPK individual"){page=1;render()}
+                }
+                group("COMPILAÇÕES"){
+                    option("Preparação local","Geração experimental de C++; compilador ARM64 ainda indisponível.")
+                    option("Agendamento","Compilar carregando ou durante a noite ainda não implementado.")
+                }
+                group("ARMAZENAMENTO"){
+                    val stat=android.os.StatFs(filesDir.path)
+                    option("Espaço disponível",android.text.format.Formatter.formatFileSize(this@MainActivity,stat.availableBytes))
+                    option("Jogos importados","${games.list().size} jogos na biblioteca privada.")
+                }
+            }
+            1->group("PS VITA"){option("Arquitetura","ARMv7 / Thumb-2 → C++ → ARM64 (incompleto)");option("Firmware e SELF","Sem suporte a firmware ou contêineres protegidos.");option("Runtime","HLE em desenvolvimento; jogos ainda não executam.")}
+            2->group("VULKAN"){
+                option("Driver gráfico","Vulkan do sistema. Turnip personalizado não implementado.")
+                option("Teste Vulkan","Renderizar o triângulo de diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
+                option("Upscaling e frame generation","FSR e geração de quadros ainda não implementados.")
+            }
+            3->group("CONTROLES"){option("Layout por jogo","Arraste e salve as posições na prévia."){chooseProfile()};option("Entrada","Integração com jogo ainda pendente.")}
+            4->group("TELAS"){option("Resolução por jogo","Preferências 360p, 480p ou 960 × 544"){chooseProfile()};option("Modo de exibição","Diagnóstico Vulkan em paisagem.")}
+            5->group("PERFIL"){option("Usuário local","A biblioteca é armazenada no perfil Android atual.");option("Múltiplos usuários","Não implementado no aplicativo.")}
+            6->group("APLICATIVO"){option("Configuração inicial","Reabrir o assistente de boas-vindas"){step=-1;showSetup()};option("Dispositivo",Build.MANUFACTURER+" "+Build.MODEL+" • Android "+Build.VERSION.RELEASE)}
+            7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
+            8->group("DESENVOLVEDOR"){
+                option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
+                option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
+                option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(logs.toString().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
+            }
+            9->group("PITAYA NATIVE"){option("Versão","0.1.2-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
+        }
+    }
+    private fun chooseProfile(){
+        val items=games.list();if(items.isEmpty()){Toast.makeText(this,"Importe um jogo primeiro",Toast.LENGTH_SHORT).show();return}
+        AlertDialog.Builder(this).setTitle("Escolher jogo").setItems(items.map{it.title}.toTypedArray()){_,i->GameProfiles.edit(this,items[i])}.show()
+    }
+    private fun manageSources(){
+        val items=sources.entries()
+        if(items.isEmpty()){Toast.makeText(this,"Nenhuma pasta cadastrada",Toast.LENGTH_SHORT).show();return}
+        AlertDialog.Builder(this).setTitle("Remover acesso à pasta").setItems(sources.labels().toTypedArray()){_,i->
+            AlertDialog.Builder(this).setMessage("Remover esta pasta da busca? Jogos já importados serão mantidos.").setNegativeButton("Cancelar",null).setPositiveButton("Remover"){_,_->sources.remove(items[i]);render()}.show()
+        }.show()
+    }
+    private fun scanSources(){
+        task("Procurando jogos…"){sources.scan()}
+    }
+    @Deprecated("Legacy back handling")
+    override fun onBackPressed(){
+        if(drawer!=null){closeDrawer();return}
+        if(setupView!=null){if(step>=0&&!busy){step--;showSetup()};return}
+        if(page!=0){page=0;render();return}
+        super.onBackPressed()
     }
     private fun title(game:Game,meta:Map<String,String>)=meta["TITLE"]?.takeIf{it.isNotBlank()}?.take(120)?:game.title
     private fun refreshGames(){
@@ -198,30 +363,9 @@ class MainActivity : Activity() {
         });gap(body)
         body.addView(text("A preparação aceita ELF ARM descriptografado. SELF e execução de jogos ainda não são suportados.",13f,muted))
     }
-    private fun settings(){
-        body.addView(text("Configurações",25f,ink,true));gap(body)
-        body.addView(card().apply{
-            addView(text("Dispositivo",18f,ink,true));gap(this,6)
-            addView(text(Build.MANUFACTURER+" "+Build.MODEL,15f))
-            addView(text("Android "+Build.VERSION.RELEASE+"  •  "+Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),13f,muted))
-            gap(this,10);addView(text("Vulkan do sistema",14f,mint,true))
-            addView(text("Carregamento de Turnip personalizado ainda não disponível.",12f,muted));gap(this)
-            addView(action("Teste Vulkan (triângulo)",true,!busy){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))})
-        });gap(body)
-        body.addView(card().apply {
-            addView(text("Diagnóstico",18f,ink,true));gap(this,8)
-            addView(action("Exportar logs",false,!busy){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)})
-            gap(this,8);addView(action("Ver logs",false,!busy){AlertDialog.Builder(this@MainActivity).setTitle("Logs do launcher").setMessage(logs.toString().ifBlank{"Nenhum registro nesta sessão."}).setPositiveButton("Fechar",null).show()})
-        });gap(body)
-        body.addView(card().apply {
-            addView(text("Pitaya Native",18f,ink,true));addView(text("v0.1.1-dev  •  diogoteste45",13f,muted));gap(this,8)
-            addView(text("Recompilação experimental para PS Vita. Interface própria inspirada no fluxo de biblioteca do Peanuts Native.",13f,muted));gap(this)
-            addView(action("GitHub do projeto",false,!busy){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))}.onFailure{Toast.makeText(this@MainActivity,"Não foi possível abrir o link",Toast.LENGTH_SHORT).show()}})
-        })
-    }
     private fun task(label:String,operation:()->String){
         if(busy)return
-        busy=true;progress.visibility=View.VISIBLE;status.text=label;render()
+        busy=true;progress.visibility=View.VISIBLE;status.visibility=View.VISIBLE;status.text=label;render();if(setupView!=null)showSetup()
         worker.execute {
             val result=try{operation()}catch(e:Exception){"ERROR: ${e.message}"}
             runOnUiThread {
@@ -229,7 +373,7 @@ class MainActivity : Activity() {
                     logs.append(label).append('\n').append(result).append('\n')
                     message=result;status.text=message;busy=false;progress.visibility=View.GONE
                     if(result.startsWith("Importado:")){page=0;filter=0;query=""}
-                    render()
+                    render();if(setupView!=null)showSetup()
                 }
             }
         }
@@ -247,6 +391,7 @@ class MainActivity : Activity() {
                 "Importado: ${game.title}"
             }
             2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}
+            4->try{sources.add(uri);scanSources()}catch(e:Exception){message=e.message?:"Falha ao adicionar pasta";status.text=message;status.visibility=View.VISIBLE;if(setupView!=null)showSetup()}
             3->try{contentResolver.openOutputStream(uri)?.use{it.write(logs.toString().toByteArray())}?:error("Não foi possível escrever");status.text="Logs exportados"}catch(e:Exception){status.text=e.message}
         }
     }
