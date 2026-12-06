@@ -12,7 +12,8 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0-dev"
-        ndk { abiFilters += "arm64-v8a" }
+        ndk { abiFilters += (providers.gradleProperty("pitayaAbi").orElse("arm64-v8a").get()) }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared"; targets += "pitaya_android" } }
     }
     buildFeatures { prefab = true }
@@ -24,4 +25,7 @@ dependencies {
     implementation("androidx.games:games-activity:3.0.2")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
