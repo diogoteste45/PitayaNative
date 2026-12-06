@@ -52,5 +52,6 @@ class ImportTest {
         val store=GameStore(context)
         try {store.importVpk(ByteArrayInputStream(zip("../escape")),"bad");fail("unsafe archive accepted")}
         catch(expected:IllegalArgumentException) { }
+        catch(expected:java.util.zip.ZipException) { }
     }
 }
