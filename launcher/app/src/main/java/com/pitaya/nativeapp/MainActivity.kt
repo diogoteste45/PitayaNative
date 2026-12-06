@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         if(entries.isEmpty())list.addView(TextView(this).apply {text="Nenhum jogo importado"})
         for(game in entries) {
             list.addView(TextView(this).apply {text=game.title;textSize=19f})
+            list.addView(Button(this).apply {text="Perfil e controles";isEnabled=!busy;setOnClickListener {GameProfiles.edit(this@MainActivity,game)}})
             list.addView(Button(this).apply {text="Compilar jogo (gerar C++)";isEnabled=!busy;setOnClickListener{
                 task("Analisando eboot.bin…") {
                     nativeCompile(File(game.folder,"eboot.bin").absolutePath,File(game.folder,"generated").absolutePath)
