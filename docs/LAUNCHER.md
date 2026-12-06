@@ -1,0 +1,5 @@
+# Launcher milestone
+
+Kotlin launcher, SAF VPK or document-tree import into private app storage, bounded extraction with path traversal rejection, game list, worker-thread C++ generation through ARM64 JNI, indeterminate progress, export of launcher logs and a separate GameActivity Vulkan diagnostic.
+
+No on-device C++ compiler or guest execution is integrated. The compile button emits source only and reports this limitation. Import accepts a root eboot.bin but does not decrypt it. Game metadata currently uses the selected filename or a generic dump label. Vulkan logs use Android logcat and are not included in the launcher export yet. Physical installation and SAF interaction still require verification.
