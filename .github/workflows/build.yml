@@ -27,8 +27,18 @@ jobs:
           java-version: '17'
       - name: Accept SDK licenses on hosted runner
         run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          if [ -z "$MANAGER" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/pitaya-sdk.zip
+            unzip -q /tmp/pitaya-sdk.zip -d /tmp/pitaya-sdk
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            mv /tmp/pitaya-sdk/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
           set +o pipefail
-          yes | sdkmanager --licenses
+          yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
         with:
