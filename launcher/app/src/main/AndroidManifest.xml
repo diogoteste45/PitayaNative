@@ -4,7 +4,7 @@
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <activity android:name=".VulkanActivity" android:exported="false" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden">
+        <activity android:name=".VulkanActivity" android:theme="@style/Theme.AppCompat.NoActionBar" android:exported="false" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden">
             <meta-data android:name="android.app.lib_name" android:value="pitaya_android"/>
         </activity>
     </application>
