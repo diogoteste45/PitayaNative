@@ -1,1 +1,10 @@
-# Recompiler targets are added in the next development stage.
+add_library(pitaya_recomp STATIC recomp.cpp)
+target_include_directories(pitaya_recomp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(pitaya_recomp PRIVATE capstone fmt::fmt)
+if(NOT ANDROID)
+  add_executable(pitaya-recomp main.cpp)
+  target_link_libraries(pitaya-recomp PRIVATE pitaya_recomp cxxopts::cxxopts)
+  add_executable(recomp-test test.cpp)
+  target_link_libraries(recomp-test PRIVATE pitaya_recomp)
+  add_test(NAME recomp-test COMMAND recomp-test)
+endif()
