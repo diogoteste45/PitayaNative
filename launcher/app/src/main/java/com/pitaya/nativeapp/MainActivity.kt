@@ -79,7 +79,7 @@ class MainActivity : Activity() {
         header.addView(text("DEV",11f,pink,true).apply {background=shape(surface,8,edge);setPadding(dp(9),dp(6),dp(9),dp(6))})
         root.addView(header);gap(root,14)
         val scroll=ScrollView(this).apply {isFillViewport=true;isVerticalScrollBarEnabled=false}
-        body=column();scroll.addView(body,ScrollView.LayoutParams(-1,-2))
+        body=column();scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(pink);visibility=View.GONE}
         root.addView(progress)
