@@ -1,1 +1,9 @@
-# Runtime targets are added in the next development stage.
+find_package(Threads REQUIRED)
+add_library(pitaya_hle STATIC runtime.cpp)
+target_include_directories(pitaya_hle PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(pitaya_hle PUBLIC Threads::Threads)
+if(NOT ANDROID)
+  add_executable(hle-test test.cpp)
+  target_link_libraries(hle-test PRIVATE pitaya_hle)
+  add_test(NAME hle-test COMMAND hle-test)
+endif()
