@@ -381,13 +381,19 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     else if((id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC||id==ARM_INS_MVN||id==ARM_INS_TST||id==ARM_INS_TEQ)){
       bool test=id==ARM_INS_TST||id==ARM_INS_TEQ,unary=id==ARM_INS_MVN,flags=test||a.update_flags;
       if((test||unary)?a.op_count!=2:(a.op_count!=2&&a.op_count!=3))fail();
-      // Flag-setting immediate ARM rotations need separate shifter carry handling.
-      if(flags&&a.operands[a.op_count-1].type!=ARM_OP_REG)fail();
+      // ARM A32 immediate shifter carry: rotation zero preserves C; otherwise
+      // C becomes bit 31 of the expanded immediate. T32 modified immediates
+      // have different rules and remain rejected here.
+      std::string carry;
+      if(flags&&a.operands[a.op_count-1].type!=ARM_OP_REG){
+        if(thumb||a.operands[a.op_count-1].type!=ARM_OP_IMM||instruction->size!=4||!(instruction->bytes[3]&2))fail();
+        if(instruction->bytes[1]&15)carry=uint32_t(a.operands[a.op_count-1].imm)>>31?"s.c=true;":"s.c=false;";
+      }
       auto rhs=val(a.op_count-1);
       std::string expr;if(unary)expr="~("+rhs+")";
       else{auto lhs=test?val(0):a.op_count==2?dst():val(1);auto oper=id==ARM_INS_ORR?"|":(id==ARM_INS_EOR||id==ARM_INS_TEQ)?"^":"&";expr="("+lhs+")"+oper+(id==ARM_INS_BIC?"~(":"(")+rhs+")";}
-      if(test)op="s.nz("+expr+");";
-      else{auto d=dst();op=d+"="+expr+";";if(flags)op+="s.nz("+d+");";}
+      if(test)op="s.nz("+expr+");"+carry;
+      else{auto d=dst();op=d+"="+expr+";";if(flags)op+="s.nz("+d+");"+carry;}
     }
     else if((id==ARM_INS_SSAT||id==ARM_INS_USAT)&&a.op_count==3&&a.operands[1].type==ARM_OP_IMM){
       unsigned bits=a.operands[1].imm;bool sign=id==ARM_INS_SSAT;if(bits>(sign?32u:31u)||(sign&&!bits))fail();
