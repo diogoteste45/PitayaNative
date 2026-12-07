@@ -17,6 +17,11 @@ jobs:
       - run: cmake --build build --target pitaya-recomp --parallel 2
       - name: Recompile real SDK SELF
         run: build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot
+      - run: cat generated/sdk/aot/coverage.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-coverage
+          path: generated/sdk/aot/coverage.txt
       - name: Build and execute generated code
         run: |
           c++ -std=c++20 -pthread -Ihle -Iengine engine/sdk_test.cpp engine/bridge.cpp hle/runtime.cpp hle/kernel.cpp generated/sdk/aot/guest.cpp -o build/sdk-test
