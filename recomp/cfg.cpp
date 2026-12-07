@@ -201,6 +201,26 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
     auto go=[](uint32_t target){return fmt::format("pc={}u;break;",target);};
+    // Operand2 shifts: logical S variants take carry from the shifter;
+    // arithmetic instructions compute carry themselves.
+    auto shifted=[&](unsigned i,bool carry){
+      if(i>=a.op_count)fail();
+      const auto& o=a.operands[i];
+      if(o.shift.type==ARM_SFT_INVALID)return operand(o);
+      if(o.type!=ARM_OP_REG)fail();
+      unsigned kind=0;bool byReg=false;
+      switch(o.shift.type){
+        case ARM_SFT_LSL:kind=0;break;case ARM_SFT_LSR:kind=1;break;
+        case ARM_SFT_ASR:kind=2;break;case ARM_SFT_ROR:kind=3;break;
+        case ARM_SFT_RRX:kind=4;break;
+        case ARM_SFT_LSL_REG:kind=0;byReg=true;break;case ARM_SFT_LSR_REG:kind=1;byReg=true;break;
+        case ARM_SFT_ASR_REG:kind=2;byReg=true;break;case ARM_SFT_ROR_REG:kind=3;byReg=true;break;
+        default:fail();
+      }
+      if(!byReg&&kind!=4&&o.shift.value>32)fail();
+      auto count=byReg?reg(o.shift.value):std::to_string(kind==4?1u:o.shift.value)+"u";
+      return fmt::format("s.shift({},{},{}u,{},{})",reg(o.reg),count,kind,carry?"true":"false",byReg?"true":"false");
+    };
     if(id==ARM_INS_IT){
       if(!thumb||member!=itMembers.end()||instruction->size!=2)fail();
       unsigned mask=instruction->bytes[0]&15;if(!mask)fail();unsigned length=4-std::countr_zero(mask);
@@ -219,6 +239,34 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op="if("+val(0)+(id==ARM_INS_CBZ?"==0":"!=0")+"){"+go(target)+"}";
     }
     else if(id==ARM_INS_B&&a.op_count==1&&a.operands[0].type==ARM_OP_IMM){auto target=(uint32_t(a.operands[0].imm)&~1u)|uint32_t(thumb);enqueue(target);op=go(target);falls=cond!="true";}
+    else if((id==ARM_INS_TBB||id==ARM_INS_TBH)&&thumb&&instruction->size==4){
+      // Only a proven local switch pattern: CMP Rm,#N; BHI default;
+      // TBB/TBH [PC,Rm]. Do not infer arbitrary tables or sweep executable data.
+      if(member!=itMembers.end()||cond!="true"||pc%4||pc-r->base<4)fail();
+      auto half=[&](uint32_t p){auto v=image.at(p,2);return unsigned(v[0])|(unsigned(v[1])<<8);};
+      unsigned first=half(pc),second=half(pc+2),rm=second&15;
+      bool word=id==ARM_INS_TBH;
+      if(first!=0xe8dfu||(second&0xfff0u)!=(word?0xf010u:0xf000u)||rm>7)fail();
+      unsigned cmp=half(pc-4),bhi=half(pc-2);
+      if((cmp&0xff00u)!=(0x2800u|(rm<<8))||(bhi&0xff00u)!=0xd800u)fail();
+      unsigned count=(cmp&255)+1,width=word?2:1;
+      uint32_t table=pc+4;
+      auto tableBytes=image.at(table,count*width);
+      std::vector<uint32_t> targets;
+      for(unsigned i=0;i<count;++i){
+        unsigned off=tableBytes[i*width];if(word)off|=unsigned(tableBytes[i*width+1])<<8;
+        uint64_t dest=uint64_t(table)+2u*off;
+        if(dest<uint64_t(table)+count*width||dest>UINT32_MAX)fail();
+        bool executable=std::any_of(image.regions.begin(),image.regions.end(),[&](const Region& v){return (v.flags&1)&&dest>=v.base&&dest-v.base+2<=v.data.size();});
+        if(!executable)fail();
+        targets.push_back(uint32_t(dest)|1u);
+      }
+      for(auto dest:targets)enqueue(dest);
+      // Use runtime table contents and index bounds; modified tables still
+      // need a discovered target, otherwise dispatch traps.
+      op=fmt::format("{{uint32_t index=s.r[{}];if(index>={}u)return finish(-3);auto offset=s.read({}u+index*{}u,{});if(s.fault)return finish(-2);pc=({}u+2u*uint32_t(offset))|1u;break;}}",rm,count,table,width,width,table);
+      falls=false;
+    }
     else if(id==ARM_INS_MRC&&instruction->size==4){
       uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
       if(thumb)raw=(raw<<16)|(raw>>16); // T32 is stored as two little-endian halfwords.
@@ -469,7 +517,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         }
         if(changes)carry=uint32_t(a.operands[a.op_count-1].imm)>>31?"s.c=true;":"s.c=false;";
       }
-      auto rhs=val(a.op_count-1);
+      auto rhs=shifted(a.op_count-1,flags);
       std::string expr;if(unary)expr="~("+rhs+")";
       else{auto lhs=test?val(0):a.op_count==2?dst():val(1);auto oper=id==ARM_INS_ORR?"|":(id==ARM_INS_EOR||id==ARM_INS_TEQ)?"^":"&";expr="("+lhs+")"+oper+(id==ARM_INS_BIC?"~(":"(")+rhs+")";}
       if(test)op="s.nz("+expr+");"+carry;
@@ -492,7 +540,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     }
     else if(id==ARM_INS_MOV&&a.op_count==2){auto dest=dst();op=dest+"="+val(1)+";";if(a.update_flags)op+="s.nz("+dest+");";}
     else if((id==ARM_INS_ADD||id==ARM_INS_SUB)&&(a.op_count==2||a.op_count==3)){
-      auto dest=dst();auto lhs=a.op_count==2?dest:val(1);auto rhs=val(a.op_count-1);
+      auto dest=dst();auto lhs=a.op_count==2?dest:val(1);auto rhs=shifted(a.op_count-1,false);
       op=dest+"=s."+(id==ARM_INS_ADD?"add":"sub")+"("+lhs+","+rhs+","+(a.update_flags?"true":"false")+");";
     }else if(id==ARM_INS_RSB&&(a.op_count==2||a.op_count==3)){
       auto dest=dst(),lhs=a.op_count==2?dest:val(1),rhs=val(a.op_count-1);

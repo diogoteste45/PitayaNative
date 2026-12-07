@@ -73,3 +73,5 @@ The rotating cube closes the earlier static-cube Android uncertainty. See STATUS
 - Unknown executable magic is diagnosed separately from malformed known ELF/SELF; encryption remains undetermined. No CFG/NID report can be generated from an unknown-format executable. No retail bytes used in CI.
 
 - Module inspection now inventories ordinary function/variable entries even for SCE libraries with initializers or TLS tables. These libraries are marked inspection-only and explicitly rejected by the executable linker. TLS imports/exports and module initialization runtime are still blockers; this change helps identify which missing imports can be supplied by the game's own modules.
+
+- Conservative T32 TBB/TBH decoding for adjacent narrow CMP/BHI/PC-relative tables (bounded table entries and executable targets) and shifted ADD/ORR operand lifting. Unknown table forms remain explicit failures; no claim of arbitrary indirect branch coverage. Original switch fixture exercises both table widths and out-of-range default cases; CI validation pending at commit creation.
