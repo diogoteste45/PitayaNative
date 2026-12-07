@@ -54,3 +54,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - [Vita3K IO reference](https://github.com/Vita3K/Vita3K/blob/master/vita3k/io/src/io.cpp): observed device alias semantics, including `app0:relative` and `app0:/relative`, title-scoped application mount and private savedata. Independent path normalization and original regression tests; no source implementation copied.
 
 - Vita3K Android archive installer (https://github.com/Vita3K/Vita3K/blob/master/vita3k/android/jni/native_install.cpp): reference only for package-install workflow. Independent ZIP/VPK/7z import, Apache Commons Compress 1.28.0 and XZ for Java 1.10. No Vita3K GPL source copied, no license handling or protected-content decryption implemented.
+
+- ARM ARMv7-A/R instruction reference, VMOV immediate and Thumb modified immediates: https://support.arm.com/documentation/ddi0406/c/ . Original Thumb fixture assembled independently; no retail instructions or source copied.

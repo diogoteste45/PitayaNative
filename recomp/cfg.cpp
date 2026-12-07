@@ -196,7 +196,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
-    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB))fail();
+    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB))fail();
     auto cond=id==ARM_INS_IT?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
@@ -229,6 +229,25 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     else if(id==ARM_INS_NOP){}
     else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
       auto dest=dst();op=dest+"="+(id==ARM_INS_MOVT?"("+dest+"&65535u)|("+val(1)+"<<16)":val(1))+";";
+    }
+    else if((id==ARM_INS_VPUSH||id==ARM_INS_VPOP)&&a.op_count){
+      const bool pop=id==ARM_INS_VPOP;
+      std::vector<FReg> regs;
+      for(unsigned i=0;i<a.op_count;++i){
+        if(a.operands[i].type!=ARM_OP_REG)fail();
+        auto f=fregister(a.operands[i].reg);
+        if((f.size!=4&&f.size!=8)||(!regs.empty()&&(f.size!=regs[0].size||f.offset!=regs.back().offset+f.size)))fail();
+        regs.push_back(f);
+      }
+      unsigned bytes=regs.size()*regs[0].size;
+      if(bytes>256)fail();
+      op=fmt::format("{{uint32_t addr=s.r[13]{};if((addr&3u)||!s.valid(addr,{}))return finish(-2);",pop?"":"-"+std::to_string(bytes)+"u",bytes);
+      for(auto f:regs){
+        if(pop)op+=fmt::format("s.fput({}, {}, s.read(addr, {}));",f.offset,f.size,f.size);
+        else op+=fmt::format("s.write(addr,s.fget({},{}),{});",f.offset,f.size,f.size);
+        op+=fmt::format("addr+={}u;",f.size);
+      }
+      op+=fmt::format("s.r[13]{}={}u;}}",pop?"+":"-",bytes);
     }
     else if((id==ARM_INS_PUSH||id==ARM_INS_POP)&&a.op_count){
       bool pop=id==ARM_INS_POP;op="{uint32_t addr=s.r[13]"+std::string(pop?"":"-"+std::to_string(4*a.op_count)+"u")+";";
@@ -327,11 +346,32 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     }
     else if(id==ARM_INS_VMOV&&a.op_count==2){
       auto d=fregister(a.operands[0].reg),x=a.operands[1].type==ARM_OP_REG?fregister(a.operands[1].reg):FReg{0,0};
-      if(a.operands[0].type!=ARM_OP_REG||a.operands[0].neon_lane>=0||a.operands[1].neon_lane>=0)fail();
+      if(a.operands[0].type!=ARM_OP_REG||a.operands[0].neon_lane>=0||(a.operands[1].type==ARM_OP_REG&&a.operands[1].neon_lane>=0))fail();
       if(d.size&&x.size==d.size)op=fmt::format("s.vcopy({},{},{});",d.offset,x.offset,d.size);
       else if(d.size==4&&a.operands[1].type==ARM_OP_REG&&!x.size)op=fmt::format("s.fput({},4,{});",d.offset,val(1));
       else if(!d.size&&x.size==4)op=fmt::format("{}=uint32_t(s.fget({},4));",dst(),x.offset);
-      else if((d.size==4||d.size==8)&&a.operands[1].type==ARM_OP_FP)op=fmt::format("s.p{}({},{});",d.size*8,d.offset,a.operands[1].fp);
+      else if(a.operands[1].type==ARM_OP_FP||a.operands[1].type==ARM_OP_IMM){
+        if(instruction->size!=4)fail();
+        uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
+        if(thumb)raw=(raw<<16)|(raw>>16);
+        unsigned imm=0;bool vector=false;
+        if((raw&0x0fb00ef0u)==0x0eb00a00u&&(d.size==4||d.size==8)){
+          if(((raw>>8)&1)!=(d.size==8))fail();
+          imm=((raw>>16)&15)*16+(raw&15);
+        }else if(thumb&&(raw&0xefb80fb0u)==0xef800f10u&&(d.size==8||d.size==16)){
+          vector=true;imm=((raw>>28)&1)*128+((raw>>16)&7)*16+(raw&15);
+          if(((raw>>6)&1)!=(d.size==16))fail();
+        }else fail();
+        unsigned b=(imm>>6)&1,sign=imm>>7;
+        if(vector||d.size==4){
+          uint32_t bits=(sign<<31)|((1-b)<<30)|((b?31u:0u)<<25)|((imm&63)<<19);
+          if(vector)op=fmt::format("for(unsigned i=0;i<{};i+=4)s.fput({}+i,4,{}u);",d.size,d.offset,bits);
+          else op=fmt::format("s.fput({},4,{}u);",d.offset,bits);
+        }else{
+          uint64_t bits=(uint64_t(sign)<<63)|(uint64_t(1-b)<<62)|(uint64_t(b?255u:0u)<<54)|(uint64_t(imm&63)<<48);
+          op=fmt::format("s.fput({},8,{}ull);",d.offset,bits);
+        }
+      }
       else fail();
     }
     else if((id==ARM_INS_VLDR||id==ARM_INS_VSTR)&&a.op_count==2&&a.operands[0].type==ARM_OP_REG&&a.operands[1].type==ARM_OP_MEM){
@@ -408,12 +448,21 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       bool test=id==ARM_INS_TST||id==ARM_INS_TEQ,unary=id==ARM_INS_MVN,flags=test||a.update_flags;
       if((test||unary)?a.op_count!=2:(a.op_count!=2&&a.op_count!=3))fail();
       // ARM A32 immediate shifter carry: rotation zero preserves C; otherwise
-      // C becomes bit 31 of the expanded immediate. T32 modified immediates
-      // have different rules and remain rejected here.
+      // C becomes bit 31 of the expanded immediate. T32 replicated immediates preserve C.
       std::string carry;
       if(flags&&a.operands[a.op_count-1].type!=ARM_OP_REG){
-        if(thumb||a.operands[a.op_count-1].type!=ARM_OP_IMM||instruction->size!=4||!(instruction->bytes[3]&2))fail();
-        if(instruction->bytes[1]&15)carry=uint32_t(a.operands[a.op_count-1].imm)>>31?"s.c=true;":"s.c=false;";
+        if(a.operands[a.op_count-1].type!=ARM_OP_IMM||instruction->size!=4)fail();
+        bool changes=false;
+        if(thumb){
+          uint32_t w=uint32_t(instruction->bytes[1])<<24|uint32_t(instruction->bytes[0])<<16|uint32_t(instruction->bytes[3])<<8|instruction->bytes[2];
+          if((w&0xfa008000u)!=0xf0000000u)fail();
+          unsigned imm12=((w>>26)&1)*2048+((w>>12)&7)*256+(w&255);
+          changes=(imm12&0xc00)!=0;
+        }else{
+          if(!(instruction->bytes[3]&2))fail();
+          changes=(instruction->bytes[1]&15)!=0;
+        }
+        if(changes)carry=uint32_t(a.operands[a.op_count-1].imm)>>31?"s.c=true;":"s.c=false;";
       }
       auto rhs=val(a.op_count-1);
       std::string expr;if(unary)expr="~("+rhs+")";
