@@ -1,4 +1,4 @@
-name: Private template synthetic test
+name: Guest pipeline synthetic test
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  template-fixture:
+  guest-fixture:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -14,6 +14,23 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tools/check_public_inputs.py
+      - name: Confirm production guard denies public repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == false ]]; then
+            if bash tools/guest-build/guard.sh; then echo 'Public guard unexpectedly allowed'; exit 1; fi
+          else
+            bash tools/guest-build/guard.sh
+          fi
+      - name: Confirm tracked guest is rejected without revealing path
+        run: |
+          set -euo pipefail
+          trap 'git reset -q HEAD -- test-input.bin; rm -f test-input.bin' EXIT
+          printf 'synthetic denied file' >test-input.bin
+          git add -f test-input.bin
+          if python3 tools/check_public_inputs.py; then exit 1; fi
+
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:
@@ -35,10 +52,14 @@ jobs:
           yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
           "$MANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018"
       - name: Generate original fixture
-        run: python3 templates/private-build/fixture.py "$RUNNER_TEMP/original.elf"
-      - name: Exercise same build script
+        run: python3 tools/guest-build/fixture.py "$RUNNER_TEMP/original.elf"
+      - name: Exercise ingest validation, report and build with fixed original fixture
         run: |
-          bash templates/private-build/build.sh . "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/fixture-output"
+          python3 tools/guest-build/validate.py "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/local.sha256"
+          bash tools/guest-build/build.sh . "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/report-only" report
+          test ! -e "$RUNNER_TEMP/report-only/libguest.so"
+          grep -Fx loader=ok "$RUNNER_TEMP/report-only/compatibility.txt"
+          bash tools/guest-build/build.sh . "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/fixture-output"
           readelf -h "$RUNNER_TEMP/fixture-output/libguest.so" | grep AArch64
           (cd "$RUNNER_TEMP/fixture-output" && sha256sum -c SHA256SUMS)
           grep -Fx generation=success "$RUNNER_TEMP/fixture-output/compatibility.txt"

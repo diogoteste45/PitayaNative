@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Shared private pipeline. Public CI calls this only with its generated fixture.
+# Shared guest pipeline; production workflow gates privacy; synthetic CI uses fixed original input.
 set -euo pipefail
 umask 077
+mode=${4:-build}
+[[ "$mode" == build || "$mode" == report ]]
 src=$(realpath "$1")
 input=$(realpath "$2")
 mkdir -p "$3"
@@ -9,11 +11,12 @@ out=$(realpath "$3")
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/pitaya-build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 test -f "$input"
-test "$(stat -c %s "$input")" -le 268435456
+python3 "$src/tools/guest-build/validate.py" "$input" "$work/input.sha256"
 cmake -S "$src" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release >"$work/host.log" 2>&1 || { echo 'Host configuration failed'; exit 1; }
 cmake --build "$work/host" --target pitaya-recomp pitaya-compat --parallel 2 >>"$work/host.log" 2>&1 || { echo 'Host build failed'; exit 1; }
 # Static report is allowlisted metadata only; no guest execution.
 "$work/host/engine/pitaya-compat" "$input" "$out/compatibility.txt" >"$work/analysis.log" 2>&1 || { echo "Static loader rejected input"; exit 1; }
+if [[ "$mode" == report ]]; then exit 0; fi
 # Raw diagnostics may contain operands, bytes or module names; never upload.
 if ! "$work/host/recomp/pitaya-recomp" "$input" "$work/guest" >"$work/recomp.log" 2>&1; then
   printf 'generation=failed\n' >>"$out/compatibility.txt"

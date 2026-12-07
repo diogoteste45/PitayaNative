@@ -1,0 +1,25 @@
+name: Guest input ingestion
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require private repository and clean tracked tree
+        run: bash tools/guest-build/guard.sh
+      - name: Download and validate private release input
+        run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input"
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - name: Validate complete plaintext loader without executing
+        run: bash tools/guest-build/build.sh . "$RUNNER_TEMP/guest-input/eboot.bin" "$RUNNER_TEMP/guest-output" report
+      - name: Remove input and output
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/guest-output"
