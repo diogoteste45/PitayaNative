@@ -345,23 +345,20 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       }
     }
     else if(id==ARM_INS_VMOV&&a.op_count==2){
-      auto d=fregister(a.operands[0].reg),x=a.operands[1].type==ARM_OP_REG?fregister(a.operands[1].reg):FReg{0,0};
-      if(a.operands[0].type!=ARM_OP_REG||a.operands[0].neon_lane>=0||(a.operands[1].type==ARM_OP_REG&&a.operands[1].neon_lane>=0))fail();
-      if(d.size&&x.size==d.size)op=fmt::format("s.vcopy({},{},{});",d.offset,x.offset,d.size);
-      else if(d.size==4&&a.operands[1].type==ARM_OP_REG&&!x.size)op=fmt::format("s.fput({},4,{});",d.offset,val(1));
-      else if(!d.size&&x.size==4)op=fmt::format("{}=uint32_t(s.fget({},4));",dst(),x.offset);
-      else if(a.operands[1].type==ARM_OP_FP||a.operands[1].type==ARM_OP_IMM){
-        if(instruction->size!=4)fail();
-        uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
+      // Decode immediate encodings directly: Capstone operand lane/FP metadata
+      // differs across scalar and SIMD variants. Register moves keep strict checks.
+      uint32_t raw=0;
+      if(instruction->size==4){
+        for(unsigned i=0;i<4;++i)raw|=uint32_t(instruction->bytes[i])<<(8*i);
         if(thumb)raw=(raw<<16)|(raw>>16);
-        unsigned imm=0;bool vector=false;
-        if((raw&0x0fb00ef0u)==0x0eb00a00u&&(d.size==4||d.size==8)){
-          if(((raw>>8)&1)!=(d.size==8))fail();
-          imm=((raw>>16)&15)*16+(raw&15);
-        }else if(thumb&&(raw&0xefb80fb0u)==0xef800f10u&&(d.size==8||d.size==16)){
-          vector=true;imm=((raw>>28)&1)*128+((raw>>16)&7)*16+(raw&15);
-          if(((raw>>6)&1)!=(d.size==16))fail();
-        }else fail();
+      }
+      bool scalar=(raw&0x0fb00ef0u)==0x0eb00a00u;
+      bool vector=thumb&&(raw&0xefb80fb0u)==0xef800f10u;
+      if(scalar||vector){
+        unsigned imm=scalar?(((raw>>16)&15)*16+(raw&15)):(((raw>>28)&1)*128+((raw>>16)&7)*16+(raw&15));
+        unsigned vd=(raw>>12)&15,D=(raw>>22)&1;
+        FReg d=scalar?((raw&(1u<<8))?FReg{8*(16*D+vd),8}:FReg{4*(2*vd+D),4}):FReg{8*(16*D+vd),(raw&(1u<<6))?16u:8u};
+        if(d.offset+d.size>256||(vector&&d.size==16&&(vd&1)))fail();
         unsigned b=(imm>>6)&1,sign=imm>>7;
         if(vector||d.size==4){
           uint32_t bits=(sign<<31)|((1-b)<<30)|((b?31u:0u)<<25)|((imm&63)<<19);
@@ -371,8 +368,16 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
           uint64_t bits=(uint64_t(sign)<<63)|(uint64_t(1-b)<<62)|(uint64_t(b?255u:0u)<<54)|(uint64_t(imm&63)<<48);
           op=fmt::format("s.fput({},8,{}ull);",d.offset,bits);
         }
+      }else{
+        if(a.operands[0].type!=ARM_OP_REG||a.operands[1].type!=ARM_OP_REG)fail();
+        auto d=fregister(a.operands[0].reg),x=fregister(a.operands[1].reg);
+        // Only ordinary full-register transfers; lane transfers have other encodings.
+        if((a.operands[0].neon_lane>=0||a.operands[1].neon_lane>=0)&&!((raw&0x0fe00f7fu)==0x0e000a10u))fail();
+        if(d.size&&x.size==d.size)op=fmt::format("s.vcopy({},{},{});",d.offset,x.offset,d.size);
+        else if(d.size==4&&!x.size)op=fmt::format("s.fput({},4,{});",d.offset,val(1));
+        else if(!d.size&&x.size==4)op=fmt::format("{}=uint32_t(s.fget({},4));",dst(),x.offset);
+        else fail();
       }
-      else fail();
     }
     else if((id==ARM_INS_VLDR||id==ARM_INS_VSTR)&&a.op_count==2&&a.operands[0].type==ARM_OP_REG&&a.operands[1].type==ARM_OP_MEM){
       auto d=fregister(a.operands[0].reg);const auto& m=a.operands[1];if((d.size!=4&&d.size!=8)||m.mem.index!=ARM_REG_INVALID||m.shift.type!=ARM_SFT_INVALID)fail();
@@ -441,7 +446,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       if(id==ARM_INS_SBC)rhs="~("+rhs+")";
       // Capstone can mark A32 ADC/SBC as flag-writing because they read C.
       // The architectural S bit, not carry usage, controls NZCV writes.
-      bool setFlags=thumb?a.update_flags:((instruction->bytes[2]&0x10u)!=0);
+      bool setFlags=thumb?(instruction->size==4?((instruction->bytes[0]&0x10u)!=0):a.update_flags):((instruction->bytes[2]&0x10u)!=0);
       op=fmt::format("{}=s.adc({},{},{});",d,lhs,rhs,setFlags?"true":"false");
     }
     else if((id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC||id==ARM_INS_MVN||id==ARM_INS_TST||id==ARM_INS_TEQ)){
