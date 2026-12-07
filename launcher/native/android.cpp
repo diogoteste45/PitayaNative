@@ -19,7 +19,10 @@ void command(android_app* app,int32_t cmd){
         if(s.sdk==3){pitaya::engine::log("SDK audio diagnostic completed; return to launcher");}
         else if(s.sdk==7){
           s.input=pitaya::engine::sdk_input();
-          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));s.triangle->draw();
+          unsigned channel=frame.rgba[2]==255?2:frame.rgba[1]==255?1:0;
+          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),true);s.triangle->draw();
+          if(!s.triangle->verify_solid(channel))throw std::runtime_error("input framebuffer GPU readback mismatch");
+          pitaya::engine::log("SDK input frame GPU verified channel="+std::to_string(channel));
         }
         else if(s.sdk==6){
           if(frame.frames.size()!=12)throw std::runtime_error("matrix frame count");
@@ -62,7 +65,11 @@ void android_main(android_app* app){
     int result=ALooper_pollOnce(s.triangle&&(!s.matrices.empty()||s.sdk==7)?80:-1,nullptr,&events,&data);
     if(result>=0 && data)static_cast<android_poll_source*>(data)->process(app,static_cast<android_poll_source*>(data));
     if(result==ALOOPER_POLL_TIMEOUT&&s.triangle&&s.sdk==7&&s.input!=pitaya::engine::sdk_input())try{
-      s.input=pitaya::engine::sdk_input();auto frame=pitaya::engine::run_sdk_frame(7);s.triangle.reset();s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));s.triangle->draw();pitaya::engine::log("SDK input frame presented");
+      s.input=pitaya::engine::sdk_input();auto frame=pitaya::engine::run_sdk_frame(7);
+      unsigned channel=frame.rgba[2]==255?2:frame.rgba[1]==255?1:0;
+      s.triangle->update_pixels(frame.rgba);s.triangle->draw();
+      if(!s.triangle->verify_solid(channel))throw std::runtime_error("input framebuffer GPU readback mismatch");
+      pitaya::engine::log("SDK input frame GPU verified channel="+std::to_string(channel));
     }catch(const std::exception& e){pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}
     if(result==ALOOPER_POLL_TIMEOUT&&s.triangle&&!s.matrices.empty())try{s.triangle->set_matrix(s.matrices[s.frame++%s.matrices.size()]);s.triangle->draw();}catch(const std::exception& e){pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.matrices.clear();s.triangle.reset();}
   }

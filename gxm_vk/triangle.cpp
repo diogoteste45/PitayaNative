@@ -4,6 +4,7 @@
 #include <vector>
 #include <algorithm>
 #include <array>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <cstring>
@@ -20,7 +21,10 @@ struct Triangle::Impl {
   VkInstance instance{};VkSurfaceKHR surface{};VkPhysicalDevice physical{};VkDevice device{};VkQueue queue{};
   VkSwapchainKHR swap{};VkRenderPass pass{};VkPipelineLayout layout{};VkPipeline pipeline{};VkPipelineCache cache{};
   VkShaderModule vs{},fs{};VkCommandPool pool{};VkCommandBuffer cmd{};VkSemaphore acquired{},finished{};
-  VkImage texture{};VkDeviceMemory textureMemory{},stagingMemory{};VkBuffer staging{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
+  VkImage texture{};VkDeviceMemory textureMemory{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
+  struct UploadSlot {VkBuffer buffer{};VkDeviceMemory memory{};VkCommandBuffer command{};VkFence fence{};bool submitted=false;};
+  std::array<UploadSlot,3> uploads{};VkCommandPool uploadPool{};size_t uploadCursor=0;bool framebufferReadback=false;
+  bool readback_enabled()const{return sampled()||framebufferReadback;}
   std::filesystem::path cachePath;
   std::string deviceInfo;
   VkImage depthImage{};VkDeviceMemory depthMemory{};VkImageView depthView{};VkFormat depthFormat=VK_FORMAT_UNDEFINED;
@@ -59,8 +63,8 @@ struct Triangle::Impl {
       if(vertexBuffer)vkDestroyBuffer(device,vertexBuffer,nullptr);if(vertexMemory)vkFreeMemory(device,vertexMemory,nullptr);
       if(indexBuffer)vkDestroyBuffer(device,indexBuffer,nullptr);if(indexMemory)vkFreeMemory(device,indexMemory,nullptr);
       if(readback)vkDestroyBuffer(device,readback,nullptr);if(readbackMemory)vkFreeMemory(device,readbackMemory,nullptr);
-      if(staging)vkDestroyBuffer(device,staging,nullptr);
-      if(stagingMemory)vkFreeMemory(device,stagingMemory,nullptr);
+      for(auto& slot:uploads){if(slot.fence)vkDestroyFence(device,slot.fence,nullptr);if(slot.buffer)vkDestroyBuffer(device,slot.buffer,nullptr);if(slot.memory)vkFreeMemory(device,slot.memory,nullptr);}
+      if(uploadPool)vkDestroyCommandPool(device,uploadPool,nullptr);
       if(vs)vkDestroyShaderModule(device,vs,nullptr);if(fs)vkDestroyShaderModule(device,fs,nullptr);
       if(pass)vkDestroyRenderPass(device,pass,nullptr);
       for(auto x:views)if(x)vkDestroyImageView(device,x,nullptr);
@@ -86,13 +90,8 @@ struct Triangle::Impl {
     void* mapped=nullptr;check(vkMapMemory(device,mem,0,size,0,&mapped),"GXM map");std::memcpy(mapped,data,size);vkUnmapMemory(device,mem);
   }
   void initTexture(){
-    VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=VkDeviceSize(texWidth)*texHeight*4;bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;bc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
-    check(vkCreateBuffer(device,&bc,nullptr,&staging),"texture staging buffer");
-    VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,staging,&req);
-    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};alloc.allocationSize=req.size;alloc.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    check(vkAllocateMemory(device,&alloc,nullptr,&stagingMemory),"staging memory");check(vkBindBufferMemory(device,staging,stagingMemory,0),"bind staging");
-    const unsigned char pixels[16]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};
-    void* data=nullptr;check(vkMapMemory(device,stagingMemory,0,bc.size,0,&data),"map texture");std::memcpy(data,guestPixels.empty()?pixels:guestPixels.data(),size_t(bc.size));vkUnmapMemory(device,stagingMemory);
+    VkMemoryRequirements req{};
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};im.imageType=VK_IMAGE_TYPE_2D;im.format=VK_FORMAT_R8G8B8A8_UNORM;im.extent={texWidth,texHeight,1};im.mipLevels=1;im.arrayLayers=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.tiling=VK_IMAGE_TILING_OPTIMAL;im.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;im.sharingMode=VK_SHARING_MODE_EXCLUSIVE;im.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
     check(vkCreateImage(device,&im,nullptr,&texture),"texture image");vkGetImageMemoryRequirements(device,texture,&req);
     alloc.allocationSize=req.size;alloc.memoryTypeIndex=memoryType(req.memoryTypeBits,0);
@@ -113,13 +112,29 @@ struct Triangle::Impl {
     VkDescriptorImageInfo info{sampler,textureView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=set;write.dstBinding=0;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&info;vkUpdateDescriptorSets(device,1,&write,0,nullptr);
   }
-  void uploadTexture(){
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=texture;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+  // A bounded transfer ring. Queue ordering + image barriers protect the
+  // image; each staging allocation is reused only after its own submission fence.
+  void submitTexture(std::span<const uint8_t> pixels){
+    if(!texture||!uploadPool||pixels.size()!=size_t(texWidth)*texHeight*4)throw std::runtime_error("invalid texture upload");
+    auto& slot=uploads[uploadCursor++%uploads.size()];
+    if(slot.submitted){check(vkWaitForFences(device,1,&slot.fence,VK_TRUE,5000000000ULL),"texture staging fence");slot.submitted=false;}
+    if(!slot.buffer){
+      hostBuffer(slot.buffer,slot.memory,pixels.data(),pixels.size(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+      VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=uploadPool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&ca,&slot.command),"upload command");
+      VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};check(vkCreateFence(device,&fi,nullptr,&slot.fence),"upload fence");
+    }else{
+      void* dst=nullptr;check(vkMapMemory(device,slot.memory,0,pixels.size(),0,&dst),"map upload slot");std::memcpy(dst,pixels.data(),pixels.size());vkUnmapMemory(device,slot.memory);
+      check(vkResetCommandBuffer(slot.command,0),"reset upload command");check(vkResetFences(device,1,&slot.fence),"reset upload fence");
+    }
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(slot.command,&begin),"begin upload");
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=uploaded?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=texture;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};b.srcAccessMask=uploaded?VK_ACCESS_SHADER_READ_BIT:0;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(slot.command,uploaded?VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
     VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={texWidth,texHeight,1};
-    vkCmdCopyBufferToImage(cmd,staging,texture,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+    vkCmdCopyBufferToImage(slot.command,slot.buffer,texture,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
     b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+    vkCmdPipelineBarrier(slot.command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+    check(vkEndCommandBuffer(slot.command),"end upload");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
+    check(vkQueueSubmit(queue,1,&submit,slot.fence),"submit upload");slot.submitted=true;uploaded=true;
   }
   void initDepth(){
     VkFormatProperties props{};
@@ -159,26 +174,26 @@ struct Triangle::Impl {
     n=0;check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical,surface,&n,nullptr),"format count");
     if(!n)throw std::runtime_error("no surface formats");std::vector<VkSurfaceFormatKHR> formats(n);check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical,surface,&n,formats.data()),"formats");
     auto format=formats[0];if(format.format==VK_FORMAT_UNDEFINED)format.format=VK_FORMAT_R8G8B8A8_UNORM;
-    if(sampled()){
+    if(readback_enabled()){
       auto valid=[](VkFormat f){return f==VK_FORMAT_R8G8B8A8_UNORM||f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_SRGB||f==VK_FORMAT_B8G8R8A8_SRGB;};
       if(!valid(format.format)){auto it=std::find_if(formats.begin(),formats.end(),[&](auto x){return valid(x.format);});if(it==formats.end())throw std::runtime_error("no RGBA8 swapchain readback format");format=*it;}
       bgra=format.format==VK_FORMAT_B8G8R8A8_UNORM||format.format==VK_FORMAT_B8G8R8A8_SRGB;
     }
     extent=caps.currentExtent;if(extent.width==UINT32_MAX){extent.width=std::clamp(uint32_t(std::max(1,ANativeWindow_getWidth(w))),caps.minImageExtent.width,caps.maxImageExtent.width);extent.height=std::clamp(uint32_t(std::max(1,ANativeWindow_getHeight(w))),caps.minImageExtent.height,caps.maxImageExtent.height);}
     if(!extent.width||!extent.height||!(caps.supportedUsageFlags&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))throw std::runtime_error("invalid surface");
-    if(sampled()&&(!(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||uint64_t(extent.width)*extent.height>8*1024*1024))throw std::runtime_error("GXM diagnostic readback unavailable");
+    if(readback_enabled()&&(!(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||uint64_t(extent.width)*extent.height>8*1024*1024))throw std::runtime_error("GXM diagnostic readback unavailable");
     uint32_t count=caps.minImageCount+1;if(caps.maxImageCount)count=std::min(count,caps.maxImageCount);
-    VkSwapchainCreateInfoKHR sw{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};sw.surface=surface;sw.minImageCount=count;sw.imageFormat=format.format;sw.imageColorSpace=format.colorSpace;sw.imageExtent=extent;sw.imageArrayLayers=1;sw.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|(sampled()?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0);sw.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;sw.preTransform=caps.currentTransform;sw.presentMode=VK_PRESENT_MODE_FIFO_KHR;sw.clipped=VK_TRUE;
+    VkSwapchainCreateInfoKHR sw{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};sw.surface=surface;sw.minImageCount=count;sw.imageFormat=format.format;sw.imageColorSpace=format.colorSpace;sw.imageExtent=extent;sw.imageArrayLayers=1;sw.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|(readback_enabled()?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0);sw.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;sw.preTransform=caps.currentTransform;sw.presentMode=VK_PRESENT_MODE_FIFO_KHR;sw.clipped=VK_TRUE;
     for(auto a:{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})if(caps.supportedCompositeAlpha&a){sw.compositeAlpha=a;break;}
     check(vkCreateSwapchainKHR(device,&sw,nullptr,&swap),"swapchain");
     n=0;check(vkGetSwapchainImagesKHR(device,swap,&n,nullptr),"image count");std::vector<VkImage> images(n);check(vkGetSwapchainImagesKHR(device,swap,&n,images.data()),"images");
-    if(sampled()){
+    if(readback_enabled()){
       swapImages=images;VkBufferCreateInfo rb{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};rb.size=VkDeviceSize(extent.width)*extent.height*4;rb.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;rb.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
       check(vkCreateBuffer(device,&rb,nullptr,&readback),"readback buffer");VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,readback,&req);
       VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=req.size;a.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
       check(vkAllocateMemory(device,&a,nullptr,&readbackMemory),"readback memory");check(vkBindBufferMemory(device,readback,readbackMemory,0),"bind readback");
     }
-    VkAttachmentDescription attachment{};attachment.format=format.format;attachment.samples=VK_SAMPLE_COUNT_1_BIT;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;attachment.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachment.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachment.finalLayout=sampled()?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAttachmentDescription attachment{};attachment.format=format.format;attachment.samples=VK_SAMPLE_COUNT_1_BIT;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;attachment.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachment.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachment.finalLayout=readback_enabled()?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
     VkSubpassDependency dep{};dep.srcSubpass=VK_SUBPASS_EXTERNAL;dep.dstSubpass=0;dep.srcStageMask=dep.dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;dep.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     VkAttachmentDescription attachments[2]={attachment,{}};VkAttachmentReference depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
@@ -226,15 +241,16 @@ struct Triangle::Impl {
     VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cp.queueFamilyIndex=family;cp.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;check(vkCreateCommandPool(device,&cp,nullptr,&pool),"command pool");
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=pool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&ca,&cmd),"command buffer");
     VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};check(vkCreateSemaphore(device,&sem,nullptr,&acquired),"acquire semaphore");check(vkCreateSemaphore(device,&sem,nullptr,&finished),"present semaphore");
+    if(texture){check(vkCreateCommandPool(device,&cp,nullptr,&uploadPool),"texture upload pool");const uint8_t pixels[]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};if(guestPixels.empty())submitTexture(pixels);else submitTexture(guestPixels);}
   }
   void draw(){
     uint32_t i=0;check(vkAcquireNextImageKHR(device,swap,5000000000ULL,acquired,VK_NULL_HANDLE,&i),"acquire");
     check(vkResetCommandBuffer(cmd,0),"reset command");VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};check(vkBeginCommandBuffer(cmd,&begin),"begin command");
-    if(!uploaded&&(!guestDraw.queued||sampled()))uploadTexture();
+
     VkClearValue clear[2]{};clear[0].color.float32[0]=0.035f;clear[0].color.float32[1]=0.045f;clear[0].color.float32[2]=0.07f;clear[0].color.float32[3]=1;clear[1].depthStencil={guestDraw.clearDepth,0};
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=frames.at(i);rp.renderArea={{0,0},extent};rp.clearValueCount=guestDraw.depthEnabled?2:1;rp.pClearValues=clear;
     vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.matrixEnabled)vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,guestDraw.matrix.data());if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);
-    if(sampled()){
+    if(readback_enabled()){
       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=swapImages.at(i);b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
       vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
       VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={extent.width,extent.height,1};
@@ -248,16 +264,15 @@ struct Triangle::Impl {
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&acquired;submit.pWaitDstStageMask=&wait;submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&finished;
     check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit");
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};present.waitSemaphoreCount=1;present.pWaitSemaphores=&finished;present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&i;check(vkQueuePresentKHR(queue,&present),"present");check(vkQueueWaitIdle(queue),"queue idle");
-    if(sampled()){
+    if(readback_enabled()){
       size_t size=size_t(extent.width)*extent.height*4;readbackPixels.resize(size);void* mapped=nullptr;check(vkMapMemory(device,readbackMemory,0,size,0,&mapped),"readback map");std::memcpy(readbackPixels.data(),mapped,size);vkUnmapMemory(device,readbackMemory);
       if(bgra)for(size_t i=0;i<size;i+=4)std::swap(readbackPixels[i],readbackPixels[i+2]);
     }
-    uploaded=true;
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK",guestDraw.queued?"GXM indexed draw submitted and presented %ux%u":"textured triangle submitted and presented %ux%u",extent.width,extent.height);
   }
 };
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache):p(std::make_unique<Impl>()){p->cachePath=cache;p->init(w);}
-Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels):p(std::make_unique<Impl>()){if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");p->cachePath=cache;p->texWidth=width;p->texHeight=height;p->guestPixels=std::move(pixels);p->init(w);}
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic):p(std::make_unique<Impl>()){if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");p->cachePath=cache;p->framebufferReadback=diagnostic;p->texWidth=width;p->texHeight=height;p->guestPixels=std::move(pixels);p->init(w);}
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw):p(std::make_unique<Impl>()){
  if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24)||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
  if(!draw.texRgba.empty()){if(draw.stride!=24||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4)throw std::runtime_error("invalid GXM texture");p->texWidth=draw.texWidth;p->texHeight=draw.texHeight;p->guestPixels=draw.texRgba;}
@@ -265,6 +280,12 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw
 }
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
+void Triangle::update_pixels(std::span<const uint8_t> rgba){if(!p->framebufferReadback)throw std::runtime_error("not an updateable framebuffer diagnostic");p->submitTexture(rgba);}
+bool Triangle::verify_solid(unsigned channel)const{
+ if(channel>2||p->readbackPixels.empty())return false;
+ for(unsigned y:{1u,2u,3u})for(unsigned x:{1u,2u,3u}){size_t i=(size_t(p->extent.height*y/4)*p->extent.width+p->extent.width*x/4)*4;for(unsigned c=0;c<3;++c)if(std::abs(int(p->readbackPixels[i+c])-(c==channel?255:0))>4)return false;}
+ return true;
+}
 void Triangle::set_matrix(const std::array<float,16>& matrix){if(!p->guestDraw.matrixEnabled)throw std::runtime_error("matrix shader not bound");p->guestDraw.matrix=matrix;}
 std::vector<uint8_t> Triangle::pixels()const{return p->readbackPixels;}
 std::string Triangle::device_info() const{return p->deviceInfo;}
