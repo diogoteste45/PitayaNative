@@ -16,11 +16,10 @@ if [[ -n "$expected" && "$expected" != null ]]; then
   [[ "$expected" == "sha256:$(cat "$1/input.sha256")" ]] || failure 'release integrity mismatch' "${2:-}"
 fi
 # GitHub release assets are flat: only standalone .suprx files, never an archive or data/.
-module_list=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/assets-v1" --jq '.assets[] | select(.name | test("^[A-Za-z0-9_.-]+\\\\.suprx$";"i")) | [.name,.size,(.digest // "")] | @tsv' 2>/dev/null) || failure 'module metadata unavailable' "${2:-}"
+module_list=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/assets-v1" --jq '.assets[] | select(.name | test("^[A-Za-z0-9_.-]+[.]suprx$";"i")) | [.name,.size,(.digest // "")] | @tsv' 2>/dev/null) || failure 'module metadata unavailable' "${2:-}"
 mkdir -p "$1/sce_module"
 count=0;total=0
-while IFS=
-\t' read -r name size digest;do
+while IFS="$(printf '\t')" read -r name size digest;do
   [[ -n "$name" ]] || continue
   [[ "$name" =~ ^[A-Za-z0-9_.-]+\.[sS][uU][pP][rR][xX]$ && "$name" != .* && "$size" =~ ^[0-9]{1,8}$ ]] || failure 'invalid module metadata' "${2:-}"
   count=$((count+1));total=$((total+size))

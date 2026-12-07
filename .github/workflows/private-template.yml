@@ -60,6 +60,8 @@ jobs:
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
           "$MANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018"
+      - name: Check production shell syntax
+        run: bash -n tools/guest-build/download.sh && bash -n tools/guest-build/build.sh && bash -n tools/guest-build/ingest_test.sh
       - name: Test full ingestion with local synthetic release adapter
         run: bash tools/guest-build/ingest_test.sh
       - name: Generate original fixture
