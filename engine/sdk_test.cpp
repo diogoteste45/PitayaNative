@@ -7,15 +7,25 @@ extern "C" size_t pitaya_guest_size(),pitaya_guest_heap();
 extern "C" bool pitaya_guest_init(uint8_t*,size_t);
 extern "C" int pitaya_guest_run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 int main(int argc,char** argv){
- unsigned mode=argc==2?unsigned(std::stoi(argv[1])):0;if(mode>6)return 1;
+ unsigned mode=argc>=2?unsigned(std::stoi(argv[1])):0;if(mode>7)return 1;
+ unsigned input=argc>=3?unsigned(std::stoi(argv[2])):0;
  std::string logs;Bridge bridge([&](auto s){logs+=s+"\n";});
  std::vector<uint8_t> memory(pitaya_guest_size());
  if(!pitaya_guest_init(memory.data(),memory.size()))return 1;
  auto base=pitaya_guest_base();bridge.attach(memory.data(),base,memory.size(),pitaya_guest_heap());bridge.run=pitaya_guest_run;
+ if(mode==7){bridge.kernel.controller.buttons=(input&1)?0x4000:0;if(input&2){pitaya::hle::Kernel::TouchPoint p{0,128,960,544};bridge.kernel.set_touch(0,{&p,1});}}
  uint32_t r[16]{},f=0;r[0]=mode;r[13]=base+uint32_t(memory.size())-16;r[14]=0xffffffff;
  auto status=pitaya_guest_run(r,&f,memory.data(),base,memory.size(),1000000,0,Bridge::call,&bridge);
   bridge.finish_threads();
  std::cout<<logs<<"SDK mode="<<mode<<"\nSDK homebrew status="<<status<<" r0="<<r[0]<<" pc="<<std::hex<<r[15]<<"\n";
+ if(mode==7){
+  const auto& pixels=bridge.kernel.frame.rgba;
+  unsigned channel=(input&2)?2:(input&1)?1:0;
+  bool ok=pixels.size()==480*272*4;
+  for(size_t i=0;ok&&i<pixels.size();i+=4)for(unsigned c=0;c<4;++c)if(pixels[i+c]!=(c==channel||c==3?255:0))ok=false;
+  if(ok)std::cout<<"SDK guest controller/touch-driven color verified, channel="<<channel<<"\n";
+  return status||r[0]||!ok||logs.find("call sceCtrlPeekBufferPositive")==std::string::npos||logs.find("call sceTouchPeek")==std::string::npos;
+ }
  if(mode==3){
   auto pcm=bridge.kernel.audio.samples();
   bool ok=pcm.size()==128&&pcm[0]==0&&pcm[32]==20000&&pcm[33]==-20000&&pcm[96]==-20000&&pcm[97]==20000;

@@ -9,7 +9,7 @@
 #include <fstream>
 #include <stdexcept>
 namespace {
-struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;int sdk=0;std::vector<std::array<float,16>> matrices;size_t frame=0;};
+struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;int sdk=0;std::vector<std::array<float,16>> matrices;size_t frame=0;uint32_t input=0;};
 void command(android_app* app,int32_t cmd){
   auto& s=*static_cast<Session*>(app->userData);
   if(cmd==APP_CMD_INIT_WINDOW && app->window){
@@ -17,6 +17,10 @@ void command(android_app* app,int32_t cmd){
       if(s.sdk){
         auto frame=pitaya::engine::run_sdk_frame(s.sdk);
         if(s.sdk==3){pitaya::engine::log("SDK audio diagnostic completed; return to launcher");}
+        else if(s.sdk==7){
+          s.input=pitaya::engine::sdk_input();
+          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));s.triangle->draw();
+        }
         else if(s.sdk==6){
           if(frame.frames.size()!=12)throw std::runtime_error("matrix frame count");
           for(const auto& f:frame.frames){
@@ -55,8 +59,11 @@ void android_main(android_app* app){
   Session s;s.sdk=pitaya::engine::take_sdk_request();app->userData=&s;app->onAppCmd=command;
   while(!app->destroyRequested){
     int events=0;void* data=nullptr;
-    int result=ALooper_pollOnce(s.triangle&&!s.matrices.empty()?80:-1,nullptr,&events,&data);
+    int result=ALooper_pollOnce(s.triangle&&(!s.matrices.empty()||s.sdk==7)?80:-1,nullptr,&events,&data);
     if(result>=0 && data)static_cast<android_poll_source*>(data)->process(app,static_cast<android_poll_source*>(data));
+    if(result==ALOOPER_POLL_TIMEOUT&&s.triangle&&s.sdk==7&&s.input!=pitaya::engine::sdk_input())try{
+      s.input=pitaya::engine::sdk_input();auto frame=pitaya::engine::run_sdk_frame(7);s.triangle.reset();s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));s.triangle->draw();pitaya::engine::log("SDK input frame presented");
+    }catch(const std::exception& e){pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}
     if(result==ALOOPER_POLL_TIMEOUT&&s.triangle&&!s.matrices.empty())try{s.triangle->set_matrix(s.matrices[s.frame++%s.matrices.size()]);s.triangle->draw();}catch(const std::exception& e){pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.matrices.clear();s.triangle.reset();}
   }
   s.triangle.reset();app->userData=nullptr;

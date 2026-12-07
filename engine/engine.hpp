@@ -11,6 +11,8 @@ struct GuestFrame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;gxm::Draw
 #ifdef __ANDROID__
 bool has_sdk_guest();
 void request_sdk(int mode);
+void set_sdk_input(uint32_t bits);
+uint32_t sdk_input();
 int take_sdk_request();
 GuestFrame run_sdk_frame(int mode);
 #endif

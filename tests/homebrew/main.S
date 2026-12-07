@@ -12,6 +12,8 @@ module_start:
   mov r5,r0
   cmp r5,#3
   beq sdk_audio_only
+  cmp r5,#7
+  beq sdk_input_only
   mov r0,#0
   mov r1,#0
   mov r2,#1
@@ -80,6 +82,11 @@ fill_bottom:
   b sdk_success
 sdk_quad_only:
   bl quad_probe
+  cmp r0,#0
+  bne fail
+  b sdk_success
+sdk_input_only:
+  bl input_probe
   cmp r0,#0
   bne fail
   b sdk_success
@@ -746,6 +753,50 @@ quad_done:
   add sp,sp,#24
   pop {r4,r6,r7,pc}
  .align 2
+input_probe:
+  push {r4,lr}
+  mov r0,#0
+  ldr r1,=input_ctrl
+  mov r2,#1
+  bl sceCtrlPeekBufferPositive
+  cmp r0,#1
+  bne input_fail
+  ldr r0,=input_ctrl
+  ldr r0,[r0,#8]
+  tst r0,#0x4000
+  ldreq r4,=0xff0000ff
+  ldrne r4,=0xff00ff00
+  mov r0,#0
+  mov r1,#1
+  bl sceTouchSetSamplingState
+  cmp r0,#0
+  bne input_fail
+  mov r0,#0
+  ldr r1,=input_touch
+  mov r2,#1
+  bl sceTouchPeek
+  cmp r0,#1
+  bne input_fail
+  ldr r0,=input_touch
+  ldr r0,[r0,#12]
+  cmp r0,#0
+  ldrne r4,=0xffff0000
+  ldr r0,=framebuffer
+  ldr r1,=139264
+input_fill:
+  str r4,[r0]
+  add r0,r0,#4
+  subs r1,r1,#1
+  bne input_fill
+  ldr r0,=frame_desc
+  mov r1,#1
+  mov r2,#0
+  bl _sceDisplaySetFrameBuf
+  pop {r4,pc}
+input_fail:
+  mov r0,#1
+  pop {r4,pc}
+.align 2
 audio_probe:
   push {r4,lr}
   mov r0,#0
@@ -1055,3 +1106,8 @@ rotation_matrices:
 .balign 16
 matrix_uniform: .space 64
 matrix_parameter: .space 4
+
+.bss
+.balign 8
+input_ctrl: .space 32
+input_touch: .space 144

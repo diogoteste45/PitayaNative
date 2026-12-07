@@ -1,6 +1,8 @@
 package com.pitaya.nativeapp
 import android.content.Intent
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -133,6 +135,31 @@ class SdkFrameTest {
             assertTrue(trace,trace.contains("call sceGxmDisplayQueueAddEntry"))
             assertFalse(trace,trace.contains("call _sceDisplaySetFrameBuf"))
             assertTrue(trace,trace.contains("SDK GXM matrix cube two GPU frames verified"))
+        }
+    }
+    @Test fun guestInputColorChanges(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val file=File(context.filesDir,"pitaya-engine.log");val offset=file.length().toInt()
+        ActivityScenario.launch<VulkanActivity>(Intent(context,VulkanActivity::class.java).putExtra("sdkInput",true)).use { scenario ->
+            fun awaitChannel(c:Int){
+                val end=SystemClock.elapsedRealtime()+20000L
+                var trace=""
+                while(SystemClock.elapsedRealtime()<end){
+                    val bytes=file.readBytes();trace=if(bytes.size>=offset)String(bytes,offset,bytes.size-offset,Charsets.UTF_8) else String(bytes,Charsets.UTF_8)
+                    if(trace.contains("SDK input color verified channel=$c")||trace.contains("Vulkan error:"))break
+                    SystemClock.sleep(100)
+                }
+                assertTrue(trace,trace.contains("SDK input color verified channel=$c"))
+                assertTrue(trace,trace.contains("call sceCtrlPeekBufferPositive")&&trace.contains("call sceTouchPeek"))
+                assertFalse(trace,trace.contains("Vulkan error:"))
+            }
+            awaitChannel(0)
+            scenario.onActivity{it.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BUTTON_A))}
+            awaitChannel(1)
+            scenario.onActivity{val now=SystemClock.uptimeMillis();val ev=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,100f,100f,0);it.dispatchTouchEvent(ev);ev.recycle()}
+            awaitChannel(2)
         }
     }
 }
