@@ -9,6 +9,8 @@ Scope: original fixtures only; no commercial game has been executed. All evidenc
 - [ARM64 Linux native tests](https://github.com/diogoteste45/PitayaNative/actions/runs/47795461406): 16/16 CTests; runner reports no KVM and no installed Android emulator. This is not Android/Adreno validation.
 - [SDK separated modes and coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628): SDK CTest job green: combined, display-only, GXM-only and import-test; GXM-only rejects any SceDisplay framebuffer call. Android jobs must be checked independently. [Coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628/artifacts/16049755353) and [missing NID/opcode frequency](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628/artifacts/16050200299).
 
+- [Full strict GXM-only Android run](https://github.com/diogoteste45/PitayaNative/actions/runs/47795908566): all jobs successful; 10 Android instrumentation tests finished, including the GXM-only draw and absence of SceDisplay. [Verified ARM64 SDK test APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47795908566/artifacts/16049511694). [Standard build on the same commit](https://github.com/diogoteste45/PitayaNative/actions/runs/47795908605) also green. The later CTest/report workflow and documentation changes do not alter the Android guest renderer.
+
 ## A–F implementation ledger
 
 | Item | Status | Implemented/tested and limits |
