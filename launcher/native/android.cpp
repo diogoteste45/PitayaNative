@@ -4,10 +4,12 @@
 #include "engine.hpp"
 #include "triangle.hpp"
 #include <memory>
+#include <chrono>
+#include <array>
 #include <fstream>
 #include <stdexcept>
 namespace {
-struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;int sdk=0;};
+struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;int sdk=0;std::vector<std::array<float,16>> matrices;size_t frame=0;};
 void command(android_app* app,int32_t cmd){
   auto& s=*static_cast<Session*>(app->userData);
   if(cmd==APP_CMD_INIT_WINDOW && app->window){
@@ -15,6 +17,22 @@ void command(android_app* app,int32_t cmd){
       if(s.sdk){
         auto frame=pitaya::engine::run_sdk_frame(s.sdk);
         if(s.sdk==3){pitaya::engine::log("SDK audio diagnostic completed; return to launcher");}
+        else if(s.sdk==6){
+          if(frame.frames.size()!=12)throw std::runtime_error("matrix frame count");
+          for(const auto& f:frame.frames){
+            if(!f.matrixEnabled||f.vertices!=frame.frames[0].vertices||f.indices!=frame.frames[0].indices||f.vs!=frame.frames[0].vs||f.fs!=frame.frames[0].fs||f.texRgba!=frame.frames[0].texRgba)throw std::runtime_error("matrix capture resource mismatch");
+            s.matrices.push_back(f.matrix);
+          }
+          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.frames[0]));
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();
+          if(!s.triangle->verify_cube())throw std::runtime_error("matrix identity depth pixels mismatch");
+          auto first=s.triangle->pixels();s.triangle->set_matrix(s.matrices[1]);s.triangle->draw();auto second=s.triangle->pixels();
+          if(first.size()!=second.size()||first.empty())throw std::runtime_error("matrix readback extent mismatch");
+          size_t changed=0;for(size_t i=0;i<first.size();i+=4)if(first[i]!=second[i]||first[i+1]!=second[i+1]||first[i+2]!=second[i+2])++changed;
+          if(changed<first.size()/400)throw std::runtime_error("matrix rotation produced no substantial pixel change");
+          pitaya::engine::log("SDK GXM matrix cube two GPU frames verified; changed pixels="+std::to_string(changed));
+          s.frame=2;
+        }
         else if(s.sdk==2||s.sdk==4||s.sdk==5){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw));
           pitaya::engine::log(s.triangle->device_info());s.triangle->draw();if(s.sdk==4){if(!s.triangle->verify_quad())throw std::runtime_error("GXM textured quad pixel mismatch");pitaya::engine::log("SDK GXM textured quad GPU pixels verified (4 quadrants)");}
@@ -28,8 +46,8 @@ void command(android_app* app,int32_t cmd){
         s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path());pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (system Vulkan)");
       }
     }
-    catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"PitayaVK","%s",e.what());pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}
-  } else if(cmd==APP_CMD_TERM_WINDOW)s.triangle.reset();
+    catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"PitayaVK","%s",e.what());pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();s.matrices.clear();}
+  } else if(cmd==APP_CMD_TERM_WINDOW){s.triangle.reset();s.matrices.clear();}
 }
 
 }
@@ -37,8 +55,9 @@ void android_main(android_app* app){
   Session s;s.sdk=pitaya::engine::take_sdk_request();app->userData=&s;app->onAppCmd=command;
   while(!app->destroyRequested){
     int events=0;void* data=nullptr;
-    int result=ALooper_pollOnce(-1,nullptr,&events,&data);
+    int result=ALooper_pollOnce(s.triangle&&!s.matrices.empty()?80:-1,nullptr,&events,&data);
     if(result>=0 && data)static_cast<android_poll_source*>(data)->process(app,static_cast<android_poll_source*>(data));
+    if(result==ALOOPER_POLL_TIMEOUT&&s.triangle&&!s.matrices.empty())try{s.triangle->set_matrix(s.matrices[s.frame++%s.matrices.size()]);s.triangle->draw();}catch(const std::exception& e){pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.matrices.clear();s.triangle.reset();}
   }
   s.triangle.reset();app->userData=nullptr;
 }
