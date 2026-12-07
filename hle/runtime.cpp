@@ -56,6 +56,21 @@ bool Semaphore::wait(unsigned n,std::chrono::milliseconds t){
 bool Semaphore::signal(unsigned n){
   std::lock_guard lk(m);if(!n || n>maximum-count)return false;count+=n;cv.notify_all();return true;
 }
+int32_t Event::wait(uint32_t mask,uint32_t mode,uint32_t& matched,std::chrono::microseconds timeout,bool poll){
+ if(!mask)return int32_t(0x8002000du);
+ if((mode&~7u)||(mode&6u)==6u)return int32_t(0x80020005u);
+ std::unique_lock g(m);if(deleted)return int32_t(0x80028006u);
+ if(!multiple&&waiting)return int32_t(0x800280e2u);
+ auto ready=[&]{return deleted||((mode&1)?(bits&mask)!=0:(bits&mask)==mask);};
+ if(!ready()){
+  if(poll)return int32_t(0x800280e3u);
+  ++waiting;bool ok=cv.wait_for(g,timeout,ready);--waiting;
+  if(!ok)return int32_t(0x80028005u);
+ }
+ if(deleted)return int32_t(0x80028006u);
+ matched=bits;if(mode&2)bits=0;else if(mode&4)bits&=~mask;return 0;
+}
+void Event::destroy(){std::lock_guard g(m);deleted=true;cv.notify_all();}
 void Event::set(uint32_t mask){std::lock_guard lk(m);bits|=mask;cv.notify_all();}
 void Event::clear(uint32_t keep){std::lock_guard lk(m);bits&=keep;}
 uint32_t Event::snapshot(){std::lock_guard lk(m);return bits;}

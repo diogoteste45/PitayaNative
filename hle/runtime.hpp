@@ -42,8 +42,11 @@ public:
   bool signal(unsigned n);
 };
 class Event {
-  std::mutex m; std::condition_variable cv; uint32_t bits=0;
+  std::mutex m; std::condition_variable cv; uint32_t bits=0; bool deleted=false,multiple=false; unsigned waiting=0;
 public:
+  explicit Event(bool multi=false):multiple(multi){}
+  int32_t wait(uint32_t mask,uint32_t mode,uint32_t& matched,std::chrono::microseconds timeout,bool poll=false);
+  void destroy();
   void set(uint32_t mask);
   void clear(uint32_t keep);
   uint32_t snapshot();

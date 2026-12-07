@@ -57,10 +57,27 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     return ok?0:waitTimeout;
   });
   bind(0xDB32948A,"sceKernelDeleteSema",1,[this](auto a){return remove(semas,a[0]);});
-  bind(0x38AA5E8E,"_sceKernelCreateEventFlag",4,[this](auto a){if(a[1]||a[3])return unsupported;auto e=std::make_shared<Event>();e->set(a[2]);return int32_t(insert(events,e));});
+  bind(0x38AA5E8E,"_sceKernelCreateEventFlag",4,[this](auto a)->int32_t{if(a[1]&~0x1000u||a[3])return int32_t(0x8002000eu);auto e=std::make_shared<Event>(bool(a[1]&0x1000u));e->set(a[2]);return int32_t(insert(events,e));});
+  imports.bind(0x8516D040,[this](auto a){return imports.invoke(0x38AA5E8E,a);});
+  imports.name(0x8516D040,"sceKernelCreateEventFlag");
   bind(0xEC94DFF7,"sceKernelSetEventFlag",2,[this](auto a){get(events,a[0])->set(a[1]);return 0;});
   bind(0x4CB87CA7,"sceKernelClearEventFlag",2,[this](auto a){get(events,a[0])->clear(a[1]);return 0;});
-  bind(0x5840162C,"sceKernelDeleteEventFlag",1,[this](auto a){return remove(events,a[0]);});
+  bind(0x5840162C,"sceKernelDeleteEventFlag",1,[this](auto a)->int32_t{
+    std::shared_ptr<Event> e;{std::lock_guard g(guard);auto it=events.find(a[0]);if(it==events.end())return int32_t(0x800280e1u);e=it->second;events.erase(it);}e->destroy();return 0;
+  });
+  auto waitEvent=[this](auto a,bool poll)->int32_t{
+    std::shared_ptr<Event> e;try{e=get(events,a[0]);}catch(...){return int32_t(0x800280e1u);}
+    uint32_t ptr=poll?0:a[4];uint32_t us=poll?0:(ptr?getword(memory,ptr):5000000);
+    if(us>5000000)return invalid;if(a[3])memory.view(a[3],4);
+    auto start=std::chrono::steady_clock::now();uint32_t matched=0;
+    auto status=e->wait(a[1],a[2],matched,std::chrono::microseconds(us),poll);
+    if(ptr){auto dt=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();putword(memory,ptr,dt>=us?0:us-uint32_t(dt));}
+    if(!status&&a[3])putword(memory,a[3],matched);return status;
+  };
+  bind(0xFCE2F728,"_sceKernelWaitEventFlag",5,[=](auto a){return waitEvent(a,false);});
+  bind(0x83C0E2AF,"sceKernelWaitEventFlag",5,[=](auto a){return waitEvent(a,false);});
+  bind(0xDAB1B1C8,"_sceKernelPollEventFlag",4,[=](auto a){return waitEvent(a,true);});
+  bind(0x1FBB0FE1,"sceKernelPollEventFlag",4,[=](auto a){return waitEvent(a,true);});
   bind(0x92667AE5,"_sceKernelCreateMutex",4,[this](auto a){
     if(a[1]||a[2]||a[3])return unsupported;return int32_t(insert(mutexes,std::make_shared<Mutex>()));
   });
@@ -140,7 +157,7 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     std::lock_guard g(guard);auto it=blocks.find(a[0]);if(it==blocks.end())return unknownUid;
     memory.release(it->second->address);blocks.erase(it);return 0;
   });
-  imports.name(0xFCE2F728,"_sceKernelWaitEventFlag");
+
   auto open=[this](auto a)->int32_t{
     if(!filesystem||!(a[1]&3u)||(a[1]&~0xf03u))return io_error(EINVAL);
     auto guest=guest_string(a[0]);if(a[1]!=1&&!filesystem->writable(guest))return io_error(EACCES);
