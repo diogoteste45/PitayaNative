@@ -16,6 +16,8 @@ jobs:
         run: |
           git clone --no-checkout https://github.com/frangarcj/open-shacccg.git "$RUNNER_TEMP/open-shacccg"
           git -C "$RUNNER_TEMP/open-shacccg" checkout 26da8ebc44717147d002c60d4a80cd6604aace7f
+          # Upstream pinned revision lacks a direct <array> include on GCC.
+          sed -i '1i#include <array>' "$RUNNER_TEMP/open-shacccg/src/backend/shader_profiles.cpp"
           cmake -S "$RUNNER_TEMP/open-shacccg" -B "$RUNNER_TEMP/shacccg-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSHACCG_BUILD_TESTS=OFF
           cmake --build "$RUNNER_TEMP/shacccg-build" --target openshacccg_compile --parallel 2
           mkdir -p generated/sdk
