@@ -14,11 +14,13 @@ jobs:
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - name: Compile original textured shaders with pinned open-shacccg
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y glslang-dev glslang-tools spirv-tools
           git clone --no-checkout https://github.com/frangarcj/open-shacccg.git "$RUNNER_TEMP/open-shacccg"
           git -C "$RUNNER_TEMP/open-shacccg" checkout 26da8ebc44717147d002c60d4a80cd6604aace7f
           # Upstream pinned revision lacks a direct <array> include on GCC.
           sed -i '1i#include <array>' "$RUNNER_TEMP/open-shacccg/src/backend/shader_profiles.cpp"
-          cmake -S "$RUNNER_TEMP/open-shacccg" -B "$RUNNER_TEMP/shacccg-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSHACCG_BUILD_TESTS=OFF
+          cmake -S "$RUNNER_TEMP/open-shacccg" -B "$RUNNER_TEMP/shacccg-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSHACCG_BUILD_TESTS=OFF -DOPENSHACCG_ENABLE_GLSLANG=ON
           cmake --build "$RUNNER_TEMP/shacccg-build" --target openshacccg_compile --parallel 2
           mkdir -p generated/sdk
           "$RUNNER_TEMP/shacccg-build/openshacccg_compile" --stage vertex tests/homebrew/texture_v.cg generated/sdk/texture.vert.gxp
