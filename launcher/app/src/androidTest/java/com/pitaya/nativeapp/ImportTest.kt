@@ -106,6 +106,32 @@ class ImportTest {
         assertEquals(before,store.list().map{it.folder}.toSet())
         assertFalse(File(context.filesDir,"games").listFiles().orEmpty().any{it.name.startsWith(".import-")})
     }
+    @Test fun unknownExecutableRejectedBeforeInstallation(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val store=GameStore(context)
+        val root=File(context.filesDir,"games")
+        val before=root.listFiles().orEmpty().map{it.name}.toSet()
+        val out=ByteArrayOutputStream()
+        ZipOutputStream(out).use{archive->
+            archive.putNextEntry(ZipEntry("app/TEST00001/data/fixture.bin"));archive.write(ByteArray(1024*1024));archive.closeEntry()
+            archive.putNextEntry(ZipEntry("app/TEST00001/eboot.bin"));archive.write(ByteArray(128){0x5a.toByte()});archive.closeEntry()
+        }
+        try{
+            store.importArchive(ByteArrayInputStream(out.toByteArray()),"Unknown fixture");fail("unknown executable installed")
+        }catch(expected:IllegalArgumentException){assertTrue(expected.message.orEmpty().contains("antes da extração"))}
+        assertEquals(before,root.listFiles().orEmpty().map{it.name}.toSet())
+        val file=File.createTempFile("unknown-fixture-",".7z",context.cacheDir)
+        try{
+            SevenZOutputFile(file).use{archive->
+                val entry=SevenZArchiveEntry().apply{name="app/TEST00001/eboot.bin";size=128}
+                archive.putArchiveEntry(entry);archive.write(ByteArray(128){0x5a.toByte()});archive.closeArchiveEntry()
+            }
+            try{
+                file.inputStream().use{store.importArchive(it,"Unknown 7z fixture")};fail("unknown 7z executable installed")
+            }catch(expected:IllegalArgumentException){assertTrue(expected.message.orEmpty().contains("antes da extração"))}
+            assertEquals(before,root.listFiles().orEmpty().map{it.name}.toSet())
+        }finally{file.delete()}
+    }
     @Test fun rejectTraversal() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val store=GameStore(context)

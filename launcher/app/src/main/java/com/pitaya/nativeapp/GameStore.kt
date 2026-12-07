@@ -174,6 +174,44 @@ class GameStore(private val context: Context) {
                 val buf=ByteArray(65536);var total=0L
                 while(true){val n=source.read(buf);if(n<0)break;total+=n;require(total<=8L*1024*1024*1024){"Pacote excede 8 GiB"};out.write(buf,0,n)}
             }
+            // Inspect only executable magic before creating any installation files.
+            // Unknown format must not waste time extracting large game assets.
+            if(zip){
+                ZipFile(temp).use{archive->
+                    require(archive.size() in 1..40000){"Quantidade de entradas inválida"}
+                    val entries=archive.entries()
+                    var executable:java.util.zip.ZipEntry?=null
+                    while(entries.hasMoreElements()){
+                        val entry=entries.nextElement()
+                        if(!entry.isDirectory&&entry.name.substringAfterLast('/').equals("eboot.bin",true)){
+                            require(executable==null){"Mais de um executável no pacote"}
+                            executable=entry
+                        }
+                    }
+                    val entry=executable?:error("Nenhum eboot.bin encontrado")
+                    require(knownHeader(archive.getInputStream(entry))){"Instalação interrompida antes da extração: eboot.bin não é ELF/SELF reconhecido. Use arquivos já legíveis."}
+                }
+            }else{
+                SevenZFile.builder().setFile(temp).setMaxMemoryLimitKiB(65536).get().use{archive->
+                    val entries=archive.entries
+                    var count=0;var matches=0
+                    for(entry in entries){
+                        require(++count<=40000){"Quantidade de entradas inválida"}
+                        if(!entry.isDirectory&&entry.name.orEmpty().substringAfterLast('/').equals("eboot.bin",true))matches++
+                    }
+                    require(matches==1){"O pacote deve conter exatamente um eboot.bin"}
+                    while(true){
+                        val entry=archive.nextEntry?:error("Nenhum eboot.bin encontrado")
+                        if(!entry.isDirectory&&entry.name.orEmpty().substringAfterLast('/').equals("eboot.bin",true)){
+                            require(knownHeader(object:InputStream(){
+                                override fun read():Int=archive.read()
+                                override fun read(b:ByteArray,off:Int,len:Int):Int=archive.read(b,off,len)
+                            })){"Instalação interrompida antes da extração: eboot.bin não é ELF/SELF reconhecido. Use arquivos já legíveis."}
+                            break
+                        }
+                    }
+                }
+            }
             transact(title){state->
                 if(zip){
                     ZipFile(temp).use{archive->

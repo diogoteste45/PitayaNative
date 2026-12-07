@@ -10,8 +10,8 @@ android {
         applicationId = "com.pitaya.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.1.8-dev"
+        versionCode = 10
+        versionName = "0.1.9-dev"
         val commit = providers.environmentVariable("GITHUB_SHA").orElse("unknown").get().let { if(it.matches(Regex("[0-9a-fA-F]{40}"))) it else "unknown" }
         buildConfigField("String","ENGINE_COMMIT","\"$commit\"")
         ndk { abiFilters += (providers.gradleProperty("pitayaAbi").orElse("arm64-v8a").get()) }
