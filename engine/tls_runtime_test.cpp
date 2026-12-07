@@ -32,6 +32,7 @@ int main(){
  if(bridge.execute(regs,&flags,1000,base+20)!=-1||regs[15]!=base+20||fault.find("status=-1 thread=1 pc=0x81000014")==std::string::npos)return 10;
  pitaya_guest_set_watchdog_ms(1);
  if(bridge.execute(regs,&flags,UINT32_MAX,base+20)!=-5||fault.find("status=-5 thread=1 pc=0x81000014")==std::string::npos)return 11;
+ if(bridge.execute(regs,&flags,UINT32_MAX,base+32)!=-5||fault.find("pc=0x81000024")==std::string::npos||fault.find("nid=0xdeadbeef")==std::string::npos||fault.find("library=0x11223344")==std::string::npos)return 16;
  pitaya_guest_set_watchdog_ms(10000);
  std::cout<<"TLS initialization, zero fill, TPIDRURO, independent worker storage and bounded loop verified\n";return 0;
 }

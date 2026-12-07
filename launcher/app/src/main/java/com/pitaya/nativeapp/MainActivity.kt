@@ -85,6 +85,7 @@ class MainActivity : Activity() {
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
     external fun nativeDiagnostics(kind:Int):String
+    external fun nativeWatchdogProbe():Boolean
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")
     companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
@@ -311,6 +312,7 @@ class MainActivity : Activity() {
             7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
+          option("Teste watchdog","Guest sintético: TLS, NID e loop infinito"){task("Testando watchdog…"){if(nativeWatchdogProbe())"Watchdog e TLS: teste passou. Exporte o diagnóstico." else "ERROR: teste watchdog falhou"}}
                 if(nativeHasSdkGuest()){
                     option("Jogar homebrew de teste","Triângulo GXM original"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGxm",true))}
                     option("Teste quad GXM","Textura do guest e comparação dos pixels da GPU"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkTextured",true))}

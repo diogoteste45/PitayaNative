@@ -40,6 +40,17 @@ class DiagnosticZipTest {
     }}
   }finally{fixture.delete()}
  }
+ @Test fun watchdogGuestStopsInAndroid(){
+  androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java).use{scenario->scenario.onActivity{activity->
+   val start=android.os.SystemClock.elapsedRealtime()
+   assertTrue(activity.nativeWatchdogProbe())
+   assertTrue(android.os.SystemClock.elapsedRealtime()-start<5000)
+   val fault=activity.nativeDiagnostics(3)
+   assertTrue(fault,fault.contains("status=-5 thread=1 pc=0x81000024"))
+   assertTrue(fault,fault.contains("nid=0xdeadbeef"))
+   assertTrue(fault,fault.contains("library=0x11223344"))
+  }}
+ }
  @Test fun exportHasReports(){
   val data=ByteArrayOutputStream()
   val log="[HLE] unimplemented NID 0xdeadbeef\n[HLE] unimplemented NID 0xdeadbeef\nunsupported at 81000000: vadd\nUSSE word 2 0x1234567890abcdef\n[Vulkan] loader=system GPU=test\n"

@@ -10,6 +10,7 @@ std::filesystem::path cache_path();
 struct GuestFrame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;gxm::Draw draw;std::vector<gxm::Draw> frames;};
 #ifdef __ANDROID__
 bool has_sdk_guest();
+bool run_watchdog_probe();
 void request_sdk(int mode);
 void set_sdk_input(uint32_t bits);
 uint32_t sdk_input();

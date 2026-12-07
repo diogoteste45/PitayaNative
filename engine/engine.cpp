@@ -37,6 +37,32 @@ static std::atomic<uint32_t> sdkInput=0;
 void set_sdk_input(uint32_t bits){sdkInput.store(bits);}
 uint32_t sdk_input(){return sdkInput.load();}
 struct GuestHandle {void* h;const char* name;~GuestHandle(){if(h){dlclose(h);diagnostics.unloaded(name);log(std::string("[MODULE] unloaded ")+name);}}};
+bool run_watchdog_probe(){
+  const char* library="libpitaya_guest_tls_probe.so";
+  void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);if(!handle)return false;
+  GuestHandle close{handle,library};diagnostics.loaded(library);
+  using Size=size_t(*)();using Base=uint32_t(*)();using Init=bool(*)(uint8_t*,size_t);
+  auto baseFn=reinterpret_cast<Base>(dlsym(handle,"pitaya_guest_base"));
+  auto sizeFn=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_size"));
+  auto heapFn=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_heap"));
+  auto init=reinterpret_cast<Init>(dlsym(handle,"pitaya_guest_init"));
+  auto entry=reinterpret_cast<Bridge::Entry>(dlsym(handle,"pitaya_guest_run"));
+  auto tlsSize=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_tls_size"));
+  auto tlsInit=reinterpret_cast<Bridge::TlsInit>(dlsym(handle,"pitaya_guest_tls_init"));
+  auto tlsSet=reinterpret_cast<Bridge::TlsSet>(dlsym(handle,"pitaya_guest_set_tls"));
+  auto watchdog=reinterpret_cast<void(*)(uint32_t)>(dlsym(handle,"pitaya_guest_set_watchdog_ms"));
+  if(!baseFn||!sizeFn||!heapFn||!init||!entry||!tlsSize||!tlsInit||!tlsSet||!watchdog)return false;
+  auto base=baseFn();auto size=sizeFn();if(size<65536||size>34*1024*1024||uint64_t(base)+size>UINT32_MAX)return false;
+  std::vector<uint8_t> memory(size);if(!init(memory.data(),size))return false;
+  Bridge bridge([](const std::string&){});bridge.attach(memory.data(),base,size,heapFn());bridge.run=entry;
+  if(!bridge.configure_tls(tlsSize(),tlsInit,tlsSet))return false;
+  uint32_t regs[16]{},flags=0;regs[14]=0xffffffffu;
+  if(bridge.execute(regs,&flags,100)!=0||regs[0]!=42)return false;
+  std::string fault;bridge.fault=[&](const std::string& value){fault=value;diagnostics.fault(value);};
+  watchdog(1);auto result=bridge.execute(regs,&flags,UINT32_MAX,base+32);watchdog(10000);
+  bool ok=result==-5&&fault.find("pc=0x81000024")!=std::string::npos&&fault.find("nid=0xdeadbeef")!=std::string::npos&&fault.find("library=0x11223344")!=std::string::npos;
+  if(ok)log("Synthetic guest watchdog and TLS verified");return ok;
+}
 static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr,int mode=0){
   void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);
   if(!handle){log(std::string("guest load failed: ")+library);return false;}

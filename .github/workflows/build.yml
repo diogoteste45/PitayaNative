@@ -60,9 +60,10 @@ jobs:
       - name: Recompile synthetic ARM ELF on host
         run: |
           cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-host --target cfg-fixture import-fixture --parallel 2
+          cmake --build build-host --target cfg-fixture import-fixture tls-fixture --parallel 2
           build-host/recomp/cfg-fixture generated/fixture
           build-host/recomp/import-fixture generated/import
+          build-host/recomp/tls-fixture generated/tls
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -106,9 +107,10 @@ jobs:
       - name: Recompile synthetic ARM ELF on host
         run: |
           cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-host --target cfg-fixture import-fixture --parallel 2
+          cmake --build build-host --target cfg-fixture import-fixture tls-fixture --parallel 2
           build-host/recomp/cfg-fixture generated/fixture
           build-host/recomp/import-fixture generated/import
+          build-host/recomp/tls-fixture generated/tls
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

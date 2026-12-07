@@ -21,3 +21,5 @@ extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativ
 extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetDriverPath(JNIEnv* e,jobject,jstring path){Utf p(e,path);pitaya::engine::request_driver(p.p?std::filesystem::path(p.p):std::filesystem::path{});}
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeDiagnostics(JNIEnv* e,jobject,jint kind){return e->NewStringUTF(pitaya::engine::diagnostic_snapshot(unsigned(kind)).c_str());}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeWatchdogProbe(JNIEnv*,jobject){try{return pitaya::engine::run_watchdog_probe()?JNI_TRUE:JNI_FALSE;}catch(...){return JNI_FALSE;}}
