@@ -9,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.RippleDrawable
+import android.view.MotionEvent
 import android.provider.DocumentsContract
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -40,6 +42,12 @@ class MainActivity : Activity() {
     private lateinit var shell:FrameLayout
     private lateinit var header:LinearLayout
     private var drawer:View?=null
+    private var drawerPanel:View?=null
+    private var drawerShade:View?=null
+    private var drawerClosing=false
+    private var lastScreen=""
+    private var lastSetupStep=-2
+    private val motion by lazy {PitayaMotion {prefs.getBoolean("motion_enabled",true)}}
     private var setupView:View?=null
     private var step=-1
     private var section=0
@@ -89,9 +97,9 @@ class MainActivity : Activity() {
     private fun card()=column().apply {background=shape(surface,18,edge);setPadding(dp(16),dp(14),dp(16),dp(14))}
     private fun action(label:String,primary:Boolean=false,enabled:Boolean=true,run:()->Unit)=TextView(this).apply {
         text=label;textSize=14f;setTypeface(typeface,Typeface.BOLD);gravity=Gravity.CENTER
-        setTextColor(if(primary)bg else ink);background=shape(if(primary)pink else surface,12,if(primary)null else edge)
+        setTextColor(if(primary)bg else ink);background=RippleDrawable(ColorStateList.valueOf(if(primary)0x33000000 else 0x44FF679F),shape(if(primary)pink else surface,12,if(primary)null else edge),shape(Color.WHITE,12))
         minHeight=dp(46);setPadding(dp(12),dp(8),dp(12),dp(8));isEnabled=enabled;alpha=if(enabled)1f else .45f
-        isClickable=enabled;isFocusable=enabled;setOnClickListener { if(isEnabled)run() }
+        isClickable=enabled;isFocusable=enabled;setOnClickListener { if(isEnabled)run() };motion.press(this)
     }
     private fun pair(parent:LinearLayout,a:View,b:View){
         val r=row();r.addView(a,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(8)})
@@ -120,13 +128,16 @@ class MainActivity : Activity() {
     }
     override fun onSaveInstanceState(outState:Bundle){outState.putInt("page",page);outState.putInt("step",step);super.onSaveInstanceState(outState)}
     private fun render(){
+        val screen="$page:$section"
+        val changed=screen!=lastScreen
+        lastScreen=screen
         body.removeAllViews();header.removeAllViews()
         if(page==0){
             header.addView(logo(44))
             header.addView(column().apply {
                 setPadding(dp(10),0,0,0)
                 addView(text("Pitaya Native",23f,ink,true))
-                addView(text("pitaya-native-0.1.2",11f,pink,true))
+                addView(text("pitaya-native-0.1.3",11f,pink,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             header.addView(action("?",false,!busy){page=2;section=7;render()}.apply{contentDescription="Ajuda"},LinearLayout.LayoutParams(dp(44),dp(46)))
             header.addView(action("⚙",false,!busy){page=2;section=0;render()}.apply{contentDescription="Configurações"},LinearLayout.LayoutParams(dp(48),dp(46)).apply{marginStart=dp(6)})
@@ -139,6 +150,7 @@ class MainActivity : Activity() {
             header.addView(action("⌂",false,!busy){page=0;render()}.apply{contentDescription="Voltar à biblioteca"},LinearLayout.LayoutParams(dp(46),dp(46)))
             if(page==1)importPage() else sectionPage()
         }
+        if(changed){motion.enter(header,0f,dp(8).toFloat(),170);motion.enter(body,0f,dp(14).toFloat(),230)}
     }
     private fun library(){
         val all=games.list()
@@ -169,13 +181,29 @@ class MainActivity : Activity() {
         }
         body.addView(tabs);gap(body,10);list=column();body.addView(list);refreshGames()
     }
-    private fun closeDrawer(){drawer?.let{shell.removeView(it)};drawer=null}
+    private fun closeDrawer(){
+        val overlay=drawer?:return
+        if(drawerClosing)return
+        drawerClosing=true
+        val finish={
+            if(drawer===overlay){shell.removeView(overlay);drawer=null;drawerPanel=null;drawerShade=null;drawerClosing=false}
+        }
+        val panel=drawerPanel
+        if(panel==null||!motion.enabled()){finish();return}
+        overlay.isClickable=false
+        drawerShade?.animate()?.cancel()
+        drawerShade?.animate()?.alpha(0f)?.setDuration(170)?.start()
+        panel.animate().cancel()
+        panel.animate().translationX(-panel.layoutParams.width.toFloat()).setInterpolator(PitayaMotion.exitCurve).setDuration(210).withEndAction{finish()}.start()
+    }
     private fun openDrawer(){
         if(drawer!=null)return
-        val overlay=FrameLayout(this).apply{setBackgroundColor(0x99000000.toInt());setOnClickListener{closeDrawer()}}
+        val overlay=FrameLayout(this).apply{isClickable=true}
+        val shade=View(this).apply{setBackgroundColor(0x99000000.toInt());setOnClickListener{closeDrawer()}}
+        overlay.addView(shade,FrameLayout.LayoutParams(-1,-1))
         val panel=column().apply{background=shape(surface,24,edge);setPadding(dp(12),dp(18),dp(12),dp(14));isClickable=true}
         val title=row();title.addView(logo(44))
-        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.2",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
+        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.3",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
         title.addView(action("×"){closeDrawer()},LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(title);gap(panel,16)
         val links=column()
         sections.forEachIndexed {i,name->
@@ -185,23 +213,33 @@ class MainActivity : Activity() {
                 setTextColor(if(selected)bg else ink);gravity=Gravity.CENTER_VERTICAL
                 background=shape(if(selected)pink else Color.TRANSPARENT,14)
                 setPadding(dp(16),0,dp(12),0);minHeight=dp(52)
-                setOnClickListener{page=2;section=i;closeDrawer();render()}
+                setOnClickListener{if(!drawerClosing){page=2;section=i;closeDrawer();render()}};motion.press(this)
             });gap(links,3)
         }
         panel.addView(ScrollView(this).apply{addView(links)},LinearLayout.LayoutParams(-1,0,1f))
         panel.addView(action("←  Voltar aos jogos"){closeDrawer();page=0;render()})
         overlay.addView(panel,FrameLayout.LayoutParams((resources.displayMetrics.widthPixels*.76f).toInt().coerceAtMost(dp(360)),-1,Gravity.START))
-        shell.addView(overlay,FrameLayout.LayoutParams(-1,-1));drawer=overlay
+        shell.addView(overlay,FrameLayout.LayoutParams(-1,-1));drawer=overlay;drawerPanel=panel;drawerShade=shade
+        if(motion.enabled()){
+            shade.alpha=0f;shade.animate().alpha(1f).setDuration(220).start()
+            motion.enter(panel,-panel.layoutParams.width.toFloat(),0f,280,fade=false)
+        }
     }
     private fun pickLibrary(){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply{addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)},4)}
     private fun showSetup(){
+        val direction=if(step>=lastSetupStep)1f else -1f
+        val changed=step!=lastSetupStep||setupView==null
+        lastSetupStep=step
         setupView?.let{shell.removeView(it)}
         val outer=column().apply{background=pattern();setPadding(dp(20),dp(16),dp(20),dp(16))}
         val inner=column()
         val hero=logo(144);val hp=LinearLayout.LayoutParams(dp(144),dp(144)).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(24);bottomMargin=dp(24)}
         hero.background=shape(surface,90);hero.setPadding(dp(14),dp(14),dp(14),dp(14));inner.addView(hero,hp)
         if(step>=0){
-            val line=row();line.addView(action("←"){step--;showSetup()});line.addView(text("  ETAPA ${step+1} DE 4",13f,muted,true));inner.addView(line);gap(inner)
+            val line=row();line.addView(action("←",false,!busy){step--;showSetup()});line.addView(text("  ETAPA ${step+1} DE 4",13f,muted,true));inner.addView(line);gap(inner)
+            val dots=row()
+            repeat(4){i->dots.addView(View(this).apply{background=shape(if(i<=step)pink else edge,4)},LinearLayout.LayoutParams(0,dp(4),1f).apply{marginEnd=dp(5)})}
+            inner.addView(dots);gap(inner,18)
         }else{inner.addView(text("BEM-VINDO",14f,mint,true));gap(inner,8)}
         val titles=listOf("Acesso aos arquivos","Seus jogos do Vita","Teste de gráficos","Onde estão seus jogos?")
         val descriptions=listOf(
@@ -224,13 +262,14 @@ class MainActivity : Activity() {
         })
         gap(outer,8);outer.addView(text("Arquivos e pastas permanecem neste dispositivo.",12f,muted).apply{gravity=Gravity.CENTER})
         shell.addView(outer,FrameLayout.LayoutParams(-1,-1));setupView=outer
+        if(changed){motion.enter(inner,direction*dp(20),0f,260);motion.hero(hero)}
     }
     private fun group(label:String,build:LinearLayout.()->Unit){body.addView(text(label,12f,muted,true));gap(body,6);body.addView(card().apply(build));gap(body,18)}
     private fun LinearLayout.option(title:String,description:String,run:(()->Unit)?=null){
         val r=row()
         r.addView(column().apply{addView(text(title,17f,ink,true));gap(this,3);addView(text(description,13f,muted))},LinearLayout.LayoutParams(0,-2,1f))
         if(run!=null)r.addView(text("›",24f,pink,true))
-        r.setPadding(0,dp(9),0,dp(9));if(run!=null){r.isEnabled=!busy;r.setOnClickListener{if(!busy)run()}}
+        r.setPadding(dp(5),dp(9),dp(5),dp(9));if(run!=null){r.isEnabled=!busy;r.background=RippleDrawable(ColorStateList.valueOf(0x44FF679F),null,shape(Color.WHITE,12));r.setOnClickListener{if(!busy)run()};motion.press(r)}
         addView(r)
     }
     private fun sectionPage(){
@@ -263,14 +302,14 @@ class MainActivity : Activity() {
             3->group("CONTROLES"){option("Layout por jogo","Arraste e salve as posições na prévia."){chooseProfile()};option("Entrada","Integração com jogo ainda pendente.")}
             4->group("TELAS"){option("Resolução por jogo","Preferências 360p, 480p ou 960 × 544"){chooseProfile()};option("Modo de exibição","Diagnóstico Vulkan em paisagem.")}
             5->group("PERFIL"){option("Usuário local","A biblioteca é armazenada no perfil Android atual.");option("Múltiplos usuários","Não implementado no aplicativo.")}
-            6->group("APLICATIVO"){option("Configuração inicial","Reabrir o assistente de boas-vindas"){step=-1;showSetup()};option("Dispositivo",Build.MANUFACTURER+" "+Build.MODEL+" • Android "+Build.VERSION.RELEASE)}
+            6->group("APLICATIVO"){addView(Switch(this@MainActivity).apply {text="Animações da interface";setTextColor(ink);isChecked=prefs.getBoolean("motion_enabled",true);minHeight=dp(52);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("motion_enabled",checked).apply()}});option("Configuração inicial","Reabrir o assistente de boas-vindas"){step=-1;showSetup()};option("Dispositivo",Build.MANUFACTURER+" "+Build.MODEL+" • Android "+Build.VERSION.RELEASE)}
             7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
                 option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
                 option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(logs.toString().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
-            9->group("PITAYA NATIVE"){option("Versão","0.1.2-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
+            9->group("PITAYA NATIVE"){option("Versão","0.1.3-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
         }
     }
     private fun chooseProfile(){
@@ -309,7 +348,8 @@ class MainActivity : Activity() {
                 addView(text("Importe um VPK ou uma pasta de jogo do PS Vita. Seus arquivos ficam no dispositivo.",14f,muted))
             });return
         }
-        for((game,meta) in entries){
+        for((index,pair) in entries.withIndex()){
+            val (game,meta)=pair
             val generated=File(game.folder,"generated/guest.cpp").isFile
             val c=card();val r=row()
             val art=ImageView(this).apply {
@@ -326,6 +366,7 @@ class MainActivity : Activity() {
             c.addView(r);gap(c,12)
             pair(c,action("Preparar",true,!busy){compile(game)},action("Detalhes",false,!busy){details(game,meta)})
             list.addView(c);gap(list,10)
+            if(!showSearch && index<6)motion.enter(c,0f,dp(10).toFloat(),200,delay=index*25L)
         }
     }
     private fun details(game:Game,meta:Map<String,String>){
@@ -395,5 +436,5 @@ class MainActivity : Activity() {
             3->try{contentResolver.openOutputStream(uri)?.use{it.write(logs.toString().toByteArray())}?:error("Não foi possível escrever");status.text="Logs exportados"}catch(e:Exception){status.text=e.message}
         }
     }
-    override fun onDestroy(){worker.shutdown();super.onDestroy()}
+    override fun onDestroy(){drawerPanel?.animate()?.cancel();drawerShade?.animate()?.cancel();worker.shutdown();super.onDestroy()}
 }

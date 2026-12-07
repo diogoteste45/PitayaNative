@@ -10,8 +10,8 @@ android {
         applicationId = "com.pitaya.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.1.2-dev"
+        versionCode = 4
+        versionName = "0.1.3-dev"
         ndk { abiFilters += (providers.gradleProperty("pitayaAbi").orElse("arm64-v8a").get()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared"; targets += "pitaya_android" } }

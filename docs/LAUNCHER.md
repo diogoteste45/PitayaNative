@@ -11,3 +11,7 @@ Original dark navy, dragon-fruit pink and leaf-green branding, vector launcher i
 ## 0.1.2 — reference-driven launcher
 
 The supplied Peanuts screenshots guide the layout, not copied source/assets. The home screen has a header, help/settings shortcuts and a sparse empty library. A patterned background uses the Pitaya vector; first-run setup has a welcome screen and four steps. Existing game libraries skip first-run setup. Settings use a scrollable left drawer with ten sections. The storage-access step uses Android SAF rather than all-files permission; no Switch keys/firmware workflow is copied. A saved library folder grants persistent read access and scans for a root dump, direct child VPKs and direct child dump folders. Successful source imports are remembered to avoid duplicate imports from the same URI; this is not recursive discovery of arbitrary nested collections or update/DLC management. Original files are not deleted. Unimplemented runtime features appear as explanatory text, not functioning switches. Native Vulkan code is unchanged.
+
+## 0.1.3 — motion
+
+Short Android property animations: sliding settings drawer with independent scrim fade, page fades and vertical motion, directional setup steps with progress segments and animated fruit logo, limited staggered game cards, press feedback and ripples. A persistent option in Aplicativo disables custom motion; system animator disabling is respected. No continuous animation loop, game rendering changes, or extra animation dependencies. Device frame pacing has not been measured.
