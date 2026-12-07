@@ -33,11 +33,13 @@ jobs:
           build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot 2>&1 | tee generated/sdk/recomp.log
           build/recomp/pitaya-recomp generated/sdk/abi/eboot.bin generated/sdk/abi/aot 2>&1 | tee generated/sdk/abi/recomp.log
       - run: |
+          set -o pipefail
           cat generated/sdk/aot/coverage.txt
           python3 tools/instruction_coverage.py generated/sdk/disassembly.txt generated/sdk/aot/decoded.tsv | tee generated/sdk/instruction-coverage.txt
           cat generated/sdk/abi/aot/coverage.txt
           python3 tools/instruction_coverage.py generated/sdk/abi/disassembly.txt generated/sdk/abi/aot/decoded.tsv | tee generated/sdk/abi/instruction-coverage.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: sdk-coverage
           path: |

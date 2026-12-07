@@ -55,5 +55,7 @@ def main():
         print("Unexpected locations (review mapping/data classification):")
         for address, width in sorted(extra):
             print(f"  {address:08x} {width}")
+    if len(matched)*100 < len(expected)*95 or extra:
+        raise SystemExit("FAIL: original fixture coverage below 95% or unexpected decoded addresses")
 if __name__ == "__main__":
     main()

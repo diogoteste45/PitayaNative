@@ -4,7 +4,7 @@
 #include <algorithm>
 using namespace pitaya::hle;
 int main(){
- auto dir=std::filesystem::temp_directory_path()/"pitaya-io-fixture";std::filesystem::remove_all(dir);std::filesystem::create_directories(dir);
+ auto dir=std::filesystem::temp_directory_path()/"pitaya-io-fixture";std::filesystem::remove_all(dir);std::filesystem::create_directories(dir/"savedata");
  {std::ofstream f(dir/"hello.txt");f<<"pitaya";}
  Kernel k(65536);k.mount(dir,dir);
  auto put=[&](std::string s){auto a=k.memory.allocate(s.size()+1,4);auto b=k.memory.view(a,s.size()+1);std::copy(s.begin(),s.end(),b.begin());b.back()=0;return a;};
