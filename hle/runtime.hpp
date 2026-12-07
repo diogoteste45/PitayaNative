@@ -49,7 +49,7 @@ public:
   uint32_t snapshot();
   bool wait_all(uint32_t mask,std::chrono::milliseconds timeout);
 };
-struct Controller { std::atomic<uint32_t> buttons{0}; std::atomic<uint8_t> lx{128},ly{128},rx{128},ry{128}; };
+struct Controller { std::atomic<uint32_t> mode{1};std::atomic<uint32_t> buttons{0}; std::atomic<uint8_t> lx{128},ly{128},rx{128},ry{128}; };
 class Filesystem {
   std::filesystem::path app,data,savedata;
 public:

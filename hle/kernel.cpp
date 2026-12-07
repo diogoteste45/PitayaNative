@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <ctime>
 #include <system_error>
+#include <cstring>
 namespace pitaya::hle {
 namespace {
 int32_t io_error(int e){return int32_t(0x80010000u|uint32_t(e));}
@@ -175,7 +176,35 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x8F1ACC32,"_sceIoMkdir",2,mkdir);bind(0x9670D39F,"sceIoMkdir",2,mkdir);
   auto unlink=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);if(!filesystem->writable(guest))return io_error(EACCES);return ::unlink(filesystem->resolve(guest).c_str())?io_error(errno):0;};
   bind(0x78955C65,"_sceIoRemove",1,unlink);bind(0xE20ED0F3,"sceIoRemove",1,unlink);
-  imports.name(0xA9C3CED6,"sceCtrlPeekBufferPositive");
+  auto ctrl=[this](auto a)->int32_t{
+    if(a[0]>1||!a[2]||a[2]>64)return int32_t(0x80340001u);
+    auto b=memory.view(a[1],32);std::fill(b.begin(),b.end(),0);
+    auto t=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    auto buttons=controller.buttons.load()&0xffffu;write_le(b,0,t,8);write_le(b,8,buttons,4);
+    b[12]=controller.mode?controller.lx.load():128;b[13]=controller.mode?controller.ly.load():128;
+    b[14]=controller.mode?controller.rx.load():128;b[15]=controller.mode?controller.ry.load():128;
+    const uint32_t masks[]={0x10,0x20,0x40,0x80,0x100,0x200,0x400,0x800,0x1000,0x2000,0x4000,0x8000};
+    for(unsigned i=0;i<12;++i)b[16+i]=buttons&masks[i]?255:0;
+    return 1; // one current sample, no invented history
+  };
+  bind(0xA9C3CED6,"sceCtrlPeekBufferPositive",3,ctrl);
+  bind(0x67E7AB83,"sceCtrlReadBufferPositive",3,ctrl);
+  bind(0xA497B150,"sceCtrlSetSamplingMode",1,[this](auto a)->int32_t{if(a[0]>2)return int32_t(0x80340022u);return int32_t(controller.mode.exchange(a[0]));});
+  bind(0x247EE33B,"_sceRtcGetCurrentTick",1,[this](auto a)->int32_t{
+    auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    write_le(memory.view(a[0],8),0,uint64_t(now+62135596800000000LL),8);return 0;
+  });
+  auto copy=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]),src=memory.view(a[1],a[2]);std::memmove(dst.data(),src.data(),src.size());return int32_t(a[0]);};
+  auto set=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]);std::fill(dst.begin(),dst.end(),uint8_t(a[1]));return int32_t(a[0]);};
+  bind(0x7205BFDB,"memcpy",3,copy);bind(0x14E9DBD7,"sceClibMemcpy",3,copy);bind(0x736753C8,"sceClibMemmove",3,copy);
+  bind(0x6DC1F0D8,"memset",3,set);bind(0x632980D7,"sceClibMemset",3,set);
+  bind(0x8AECC873,"strlen",1,[this](auto a)->int32_t{for(uint32_t i=0;i<1048576;++i){if(uint64_t(a[0])+i>UINT32_MAX)return invalid;if(!memory.view(a[0]+i,1)[0])return int32_t(i);}return invalid;});
+  bind(0x9CC2BFDF,"sceClibMemcmp",3,[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto x=memory.view(a[0],a[2]),y=memory.view(a[1],a[2]);return std::memcmp(x.data(),y.data(),x.size());});
+  imports.name(0x5BC341E4,"sceAudioOutOpenPort");
+  imports.name(0x02DB3F5F,"sceAudioOutOutput");
+  imports.name(0x69E2E6B5,"sceAudioOutReleasePort");
+  imports.name(0xEB03E265,"sceNetInit");imports.name(0xEA3CC286,"sceNetTerm");imports.name(0xF084FCE3,"sceNetSocket");
+  imports.name(0x79A0160A,"sceSysmoduleLoadModule");imports.name(0x53099B7A,"sceSysmoduleIsLoaded");imports.name(0x31D87805,"sceSysmoduleUnloadModule");
   imports.name(0xFF082DF0,"sceTouchPeek");
 }
 }
