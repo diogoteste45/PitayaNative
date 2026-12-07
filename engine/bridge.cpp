@@ -28,13 +28,19 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
 uint32_t Bridge::allocate_module_tls(){
  if(!moduleTlsSize)return 0;
  auto p=kernel.memory.allocate(moduleTlsSize,16);
- try{auto bytes=kernel.memory.view(p,moduleTlsSize);if(!moduleTlsInit(bytes.data(),bytes.size()))throw std::runtime_error("TLS initialization rejected");}
+ try{auto bytes=kernel.memory.view(p,moduleTlsSize);if(localGuest){std::fill(bytes.begin(),bytes.end(),0);std::copy(localTlsInitial.begin(),localTlsInitial.end(),bytes.begin());}
+ else if(!moduleTlsInit(bytes.data(),bytes.size()))throw std::runtime_error("TLS initialization rejected");}
  catch(...){kernel.memory.release(p);throw;}return p;
 }
 bool Bridge::configure_tls(size_t size,TlsInit init,TlsSet set){
  if(size>1024*1024||(!init&&size)||(!set&&size)||mainModuleTls||!threads.empty())return false;
  moduleTlsSize=size;moduleTlsInit=init;moduleTlsSet=set;
  try{mainModuleTls=allocate_module_tls();if(set)set(mainModuleTls);return true;}catch(...){return false;}
+}
+bool Bridge::configure_local_tls(size_t size,std::vector<uint8_t> initial,TlsSet set){
+ if(size>1024*1024||initial.size()>size||!localGuest||!set||mainModuleTls||!threads.empty())return false;
+ localTlsInitial=std::move(initial);moduleTlsSize=size;moduleTlsSet=set;
+ try{mainModuleTls=allocate_module_tls();set(mainModuleTls);return true;}catch(...){return false;}
 }
 void Bridge::finish_threads(){
   // Close creation/start under the same map lock before joining all workers.
