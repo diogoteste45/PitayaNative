@@ -14,3 +14,10 @@ arm-vita-eabi-gcc -marm -mcpu=cortex-a9 -O1 -fno-builtin -fno-stack-protector -n
 vita-elf-create -m module_start,, generated/sdk/abi/abi.elf generated/sdk/abi/abi.velf
 vita-make-fself generated/sdk/abi/abi.velf generated/sdk/abi/eboot.bin
 arm-vita-eabi-objdump -d generated/sdk/abi/abi.elf > generated/sdk/abi/disassembly.txt
+
+# Original multi-file C stress sample with worker thread, texture ABI, input and PCM.
+mkdir -p generated/sdk/stress
+arm-vita-eabi-gcc -marm -mcpu=cortex-a9 -O1 -fno-builtin -fno-stack-protector -nostdlib -Wl,-q,-e,module_start -o generated/sdk/stress/stress.elf tests/homebrew/stress_start.S tests/homebrew/stress_main.c tests/homebrew/stress_worker.c tests/homebrew/stress_media.c -lSceKernelThreadMgr_stub -lSceLibKernel_stub -lSceGxm_stub -lSceAudio_stub -lSceCtrl_stub -lSceTouch_stub
+vita-elf-create -m module_start,, generated/sdk/stress/stress.elf generated/sdk/stress/stress.velf
+vita-make-fself generated/sdk/stress/stress.velf generated/sdk/stress/eboot.bin
+arm-vita-eabi-objdump -d generated/sdk/stress/stress.elf > generated/sdk/stress/disassembly.txt

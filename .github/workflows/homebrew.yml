@@ -33,12 +33,14 @@ jobs:
           set -o pipefail
           build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot 2>&1 | tee generated/sdk/recomp.log
           build/recomp/pitaya-recomp generated/sdk/abi/eboot.bin generated/sdk/abi/aot 2>&1 | tee generated/sdk/abi/recomp.log
+          build/recomp/pitaya-recomp generated/sdk/stress/eboot.bin generated/sdk/stress/aot 2>&1 | tee generated/sdk/stress/recomp.log
       - run: |
           set -o pipefail
           cat generated/sdk/aot/coverage.txt
           python3 tools/instruction_coverage.py generated/sdk/disassembly.txt generated/sdk/aot/decoded.tsv | tee generated/sdk/instruction-coverage.txt
           cat generated/sdk/abi/aot/coverage.txt
           python3 tools/instruction_coverage.py generated/sdk/abi/disassembly.txt generated/sdk/abi/aot/decoded.tsv | tee generated/sdk/abi/instruction-coverage.txt
+          python3 tools/instruction_coverage.py generated/sdk/stress/disassembly.txt generated/sdk/stress/aot/decoded.tsv | tee generated/sdk/stress/instruction-coverage.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -49,11 +51,14 @@ jobs:
             generated/sdk/aot/decoded.tsv
             generated/sdk/abi/aot/coverage.txt
             generated/sdk/abi/aot/decoded.tsv
+            generated/sdk/stress/aot/coverage.txt
+            generated/sdk/stress/aot/decoded.tsv
+            generated/sdk/stress/instruction-coverage.txt
             generated/sdk/abi/instruction-coverage.txt
       - name: Build and execute generated code in CTest
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target sdk-test sdk-abi-test import-test --parallel 2
+          cmake --build build --target sdk-test sdk-abi-test sdk-stress-test import-test --parallel 2
           set -o pipefail
           ctest --test-dir build -V -R sdk- 2>&1 | tee generated/sdk/ctest.log
           ctest --test-dir build -V -R import-test 2>&1 | tee -a generated/sdk/ctest.log
@@ -61,7 +66,7 @@ jobs:
         if: always()
         run: |
           mkdir -p generated/sdk
-          python3 tools/report_missing.py generated/sdk/recomp.log generated/sdk/abi/recomp.log generated/sdk/ctest.log > generated/sdk/missing.txt
+          python3 tools/report_missing.py generated/sdk/recomp.log generated/sdk/abi/recomp.log generated/sdk/stress/recomp.log generated/sdk/ctest.log > generated/sdk/missing.txt
           cat generated/sdk/missing.txt
       - uses: actions/upload-artifact@v4
         if: always()
