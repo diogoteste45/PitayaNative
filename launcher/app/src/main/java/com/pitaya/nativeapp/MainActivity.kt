@@ -475,7 +475,9 @@ class MainActivity : Activity() {
                 val title=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"VPK"
                 val input=contentResolver.openInputStream(uri)?:error("Não foi possível abrir")
                 val game=input.use{games.importArchive(it,title)}
-                "Importado: ${game.title}"
+                if(games.state(game)=="EXECUTÁVEL NÃO RECONHECIDO")
+                    "Importado: ${game.title} • Arquivos instalados; executável incompatível."
+                else "Importado: ${game.title} • Arquivos instalados; pronto para análise."
             }
             2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}
             5->task("Importando driver Vulkan…"){

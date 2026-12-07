@@ -10,7 +10,9 @@ import org.json.JSONObject
 import android.content.Intent
 import android.util.AtomicFile
 import java.security.MessageDigest
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
+import java.util.zip.CRC32
+import java.util.Locale
 import java.io.BufferedInputStream
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 
@@ -70,26 +72,42 @@ class GameStore(private val context: Context) {
     private inner class Import(val staging: File) {
         var total = 0L
         var entries = 0
+        private val names=HashMap<String,String>()
+        private val explicit=HashSet<String>()
         fun target(name: String): File {
             require(++entries <= 40000) { "Too many entries" }
             require(name.isNotBlank() && !name.startsWith("/") && !name.contains('\\') && name.split('/').none { it.isEmpty() || it == ".." || it == "." || it.startsWith(".pitaya-") || it == ".analysis-ok" || it == ".unknown-executable" }) { "Unsafe path" }
+            val components=name.split('/')
+            require(name.length<=1024&&components.size<=32&&!name.contains('\u0000')){"Caminho inválido"}
+            for(i in components.indices){
+                val prefix=components.take(i+1).joinToString("/")
+                val key=prefix.lowercase(Locale.ROOT)
+                val previous=names.putIfAbsent(key,prefix)
+                require(previous==null||previous==prefix){"Nomes ambíguos no pacote"}
+            }
+            require(explicit.add(name)){"Entrada duplicada no pacote"}
             val f = File(staging,name).canonicalFile
             require(f.path.startsWith(staging.canonicalPath + File.separator)) { "Path outside import directory" }
             return f
         }
-        fun copy(input: InputStream, file: File) {
+        fun copy(input: InputStream, file: File, expectedSize:Long=-1, expectedCrc:Long=-1) {
             require(!file.exists()) { "Duplicate entry" }
+            require(expectedSize<0||expectedSize<=8L*1024*1024*1024-total){"Pacote excede 8 GiB"}
             file.parentFile?.mkdirs()
+            val crc=CRC32();var size=0L
             file.outputStream().use { out ->
                 val buf = ByteArray(64*1024)
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    total += n
+                    total += n;size+=n;crc.update(buf,0,n)
+                    require(expectedSize<0||size<=expectedSize){"Tamanho ZIP inválido"}
                     require(total <= 8L*1024*1024*1024) { "Import exceeds 8 GiB" }
                     out.write(buf,0,n)
                 }
             }
+            require(expectedSize<0||size==expectedSize){"Arquivo incompleto"}
+            require(expectedCrc<0||crc.value==expectedCrc){"CRC inválido: pacote corrompido"}
         }
     }
     private fun transact(title: String, block: (Import)->Unit): Game {
@@ -105,6 +123,11 @@ class GameStore(private val context: Context) {
                 require(matches.size<=1){"Nomes de arquivos ambíguos"}
                 val f=matches.singleOrNull()?:continue
                 if(f.name!=name)check(f.renameTo(File(candidate,name))){"Não foi possível normalizar a pasta"}
+            }
+            val sys=File(candidate,"sce_sys")
+            for(name in listOf("param.sfo","icon0.png")){
+                val f=sys.listFiles()?.singleOrNull{it.isFile&&it.name.equals(name,true)}?:continue
+                if(f.name!=name)check(f.renameTo(File(sys,name))){"Não foi possível normalizar metadados"}
             }
             val meta=VitaMetadata.read(File(candidate,"sce_sys/param.sfo"))
             val display=meta["TITLE"]?.takeIf{it.isNotBlank()}?.take(120)?:title.take(120)
@@ -143,24 +166,33 @@ class GameStore(private val context: Context) {
         val seven=got==6&&header.contentEquals(byteArrayOf(0x37,0x7a,0xbc.toByte(),0xaf.toByte(),0x27,0x1c))
         val zip=got>=4&&header[0]==0x50.toByte()&&header[1]==0x4b.toByte()&&header[2]==3.toByte()&&header[3]==4.toByte()
         require(seven||zip){"Formato de pacote desconhecido: use ZIP, VPK ou 7z"}
-        transact(title){state->
-            if(zip){
-                ZipInputStream(source).use{archive->
-                    while(true){
-                        val entry=archive.nextEntry?:break
-                        val out=state.target(entry.name.trimEnd('/'))
-                        if(entry.isDirectory)check(out.isDirectory||out.mkdirs()) else state.copy(archive,out)
-                        archive.closeEntry()
+        // Both formats need a complete, seekable archive; ZIP central directory
+        // validation prevents committing a truncated streaming ZIP as installed.
+        val temp=File.createTempFile("pitaya-archive-",if(zip)".zip" else ".7z",context.cacheDir)
+        try{
+            temp.outputStream().use{out->
+                val buf=ByteArray(65536);var total=0L
+                while(true){val n=source.read(buf);if(n<0)break;total+=n;require(total<=8L*1024*1024*1024){"Pacote excede 8 GiB"};out.write(buf,0,n)}
+            }
+            transact(title){state->
+                if(zip){
+                    ZipFile(temp).use{archive->
+                        require(archive.size() in 1..40000){"Quantidade de entradas inválida"}
+                        val entries=archive.entries()
+                        while(entries.hasMoreElements()){
+                            val entry=entries.nextElement()
+                            val name=entry.name.trimEnd('/')
+                            val out=state.target(name)
+                            if(entry.isDirectory){
+                                require(entry.size==0L){"Diretório ZIP inválido"}
+                                check(out.isDirectory||out.mkdirs())
+                            }else{
+                                require(entry.size>=0&&entry.crc>=0){"Metadados ZIP incompletos"}
+                                archive.getInputStream(entry).use{state.copy(it,out,entry.size,entry.crc)}
+                            }
+                        }
                     }
-                }
-            }else{
-                // 7z needs random access; keep only a bounded temporary archive.
-                val temp=File.createTempFile("pitaya-archive-",".7z",context.cacheDir)
-                try{
-                    temp.outputStream().use{out->
-                        val buf=ByteArray(65536);var total=0L
-                        while(true){val n=source.read(buf);if(n<0)break;total+=n;require(total<=8L*1024*1024*1024){"Pacote excede 8 GiB"};out.write(buf,0,n)}
-                    }
+                }else{
                     SevenZFile.builder().setFile(temp).setMaxMemoryLimitKiB(65536).get().use{archive->
                         while(true){
                             val entry=archive.nextEntry?:break
@@ -170,12 +202,12 @@ class GameStore(private val context: Context) {
                             else state.copy(object:InputStream(){
                                 override fun read():Int=archive.read()
                                 override fun read(b:ByteArray,off:Int,len:Int):Int=archive.read(b,off,len)
-                            },out)
+                            },out,entry.size)
                         }
                     }
-                }finally{temp.delete()}
+                }
             }
-        }
+        }finally{temp.delete()}
     }
     fun importTree(tree:Uri,title:String):Game {
         context.contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -67,6 +67,45 @@ class ImportTest {
             try{assertTrue(File(game.folder,"eboot.bin").isFile);assertEquals("original",File(game.folder,"data/fixture.txt").readText())}finally{game.folder.deleteRecursively()}
         }finally{file.delete()}
     }
+    @Test fun fullZipInstallAndRollback(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val store=GameStore(context)
+        val before=store.list().map{it.folder}.toSet()
+        val out=ByteArrayOutputStream()
+        val s=ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
+        s.putInt(0,0x46535000);s.putInt(8,52);s.putInt(12,72);s.putInt(16,2)
+        s.putShort(20,0.toShort());s.putShort(22,0x0204.toShort());s.putInt(24,7);s.putInt(28,8);s.putInt(32,0)
+        s.putShort(36,6.toShort());s.putShort(38,0x0204.toShort());s.putInt(40,10);s.putInt(44,12);s.putInt(48,8)
+        s.position(52);s.put("TITLE\u0000TITLE_ID\u0000".toByteArray());s.position(72);s.put("Pitaya\u0000".toByteArray());s.position(80);s.put("TEST00001\u0000".toByteArray())
+        val png=ByteArrayOutputStream()
+        val bitmap=android.graphics.Bitmap.createBitmap(32,32,android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.CYAN)
+        assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png));bitmap.recycle()
+        val files=mapOf("EBOOT.BIN" to fixture(),"sce_sys/PARAM.SFO" to s.array(),"sce_sys/ICON0.PNG" to png.toByteArray(),
+            "sce_module/fixture.suprx" to fixture(),"data/texture.bin" to "original texture".toByteArray(),"sce_pfs/fixture.txt" to "metadata only".toByteArray())
+        ZipOutputStream(out).use{archive->
+            for((name,bytes) in files){
+                archive.putNextEntry(ZipEntry("app/TEST00001/"+name));archive.write(bytes);archive.closeEntry()
+            }
+        }
+        val bytes=out.toByteArray()
+        val game=store.importArchive(ByteArrayInputStream(bytes),"fallback")
+        try{
+            assertEquals("Pitaya",game.title);assertEquals("TEST00001",store.metadata(game)["TITLE_ID"])
+            assertEquals("IMPORTADO",store.state(game))
+            assertArrayEquals(fixture(),File(game.folder,"eboot.bin").readBytes())
+            assertEquals("original texture",File(game.folder,"data/texture.bin").readText())
+            val icon=store.icon(game);assertNotNull(icon);assertEquals(android.graphics.Color.CYAN,icon!!.getPixel(0,0));icon.recycle()
+            store.withAnalysisInput(game){input,modules,pfs->
+                assertArrayEquals(fixture(),input.readBytes());assertTrue(File(modules,"module-0.suprx").isFile);assertTrue(pfs)
+            }
+        }finally{game.folder.deleteRecursively()}
+        try{
+            store.importArchive(ByteArrayInputStream(bytes.copyOf(bytes.size-22)),"truncated");fail("truncated ZIP accepted")
+        }catch(expected:java.io.IOException){}
+        assertEquals(before,store.list().map{it.folder}.toSet())
+        assertFalse(File(context.filesDir,"games").listFiles().orEmpty().any{it.name.startsWith(".import-")})
+    }
     @Test fun rejectTraversal() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val store=GameStore(context)
