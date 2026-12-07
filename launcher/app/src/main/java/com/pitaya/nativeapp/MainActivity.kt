@@ -314,7 +314,7 @@ class MainActivity : Activity() {
                 option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
                 option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(diagnosticLogs().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
-            9->group("PITAYA NATIVE"){option("Versão","0.1.5-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
+            9->group("PITAYA NATIVE"){option("Versão","0.1.6-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
         }
     }
     private fun chooseProfile(){

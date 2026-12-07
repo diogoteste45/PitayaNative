@@ -48,6 +48,7 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   bridge.attach(memory.data(),base,size,heapFn());bridge.run=entry;
   uint32_t r[16]{},f=0;r[13]=base+uint32_t(size)-16;r[14]=0xffffffff;
   auto status=entry(r,&f,memory.data(),base,size,sdk?1000000u:10000u,0,Bridge::call,&bridge);
+  bridge.finish_threads();
   bool ok=status==0&&r[0]==(sdk?0u:0xffffffffu)&&trace.find("call _sceKernelCreateSema")!=std::string::npos&&trace.find("call _sceKernelWaitSema")!=std::string::npos;
   if(sdk){
     const auto& frame=bridge.kernel.frame;

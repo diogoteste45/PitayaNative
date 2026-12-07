@@ -13,6 +13,7 @@ int main(){
  auto base=pitaya_guest_base();bridge.attach(memory.data(),base,memory.size(),pitaya_guest_heap());bridge.run=pitaya_guest_run;
  uint32_t r[16]{},f=0;r[13]=base+uint32_t(memory.size())-16;r[14]=0xffffffff;
  auto status=pitaya_guest_run(r,&f,memory.data(),base,memory.size(),1000000,0,Bridge::call,&bridge);
+  bridge.finish_threads();
  std::cout<<logs<<"SDK homebrew status="<<status<<" r0="<<r[0]<<" pc="<<std::hex<<r[15]<<"\n";
  const auto& frame=bridge.kernel.frame;
  bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;

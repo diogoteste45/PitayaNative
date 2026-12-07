@@ -10,8 +10,8 @@ android {
         applicationId = "com.pitaya.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.1.5-dev"
+        versionCode = 7
+        versionName = "0.1.6-dev"
         ndk { abiFilters += (providers.gradleProperty("pitayaAbi").orElse("arm64-v8a").get()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         if (providers.gradleProperty("pitayaSdkGuest").orNull == "true") testInstrumentationRunnerArguments["pitayaSdkGuest"] = "true"

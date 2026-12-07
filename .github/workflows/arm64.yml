@@ -1,0 +1,23 @@
+name: ARM64 native host
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64-host:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - name: Verify native ARM64 runner
+        run: |
+          test "$(uname -m)" = aarch64
+          echo "Native ARM64 Linux host; this is NOT Android or Adreno."
+          if test -c /dev/kvm; then echo "KVM available"; else echo "KVM not available"; fi
+          if command -v emulator >/dev/null; then emulator -version; else echo "Android emulator not installed"; fi
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure

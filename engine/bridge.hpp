@@ -22,10 +22,12 @@ struct Bridge {
   std::mutex threadLock;
   std::unordered_map<uint32_t,std::shared_ptr<Thread>> threads;
   uint32_t nextThread=2,mainTls=0;
+  bool closing=false;
   Entry run=nullptr;uint8_t* guestMemory=nullptr;uint32_t guestBase=0;size_t guestSize=0;
   static thread_local uint32_t currentThread;
   explicit Bridge(std::function<void(const std::string&)> sink):logger(std::move(sink)),kernel(0,[this](const std::string& s){record(s);}){}
   ~Bridge();
+  void finish_threads();
   void record(const std::string& s){std::lock_guard g(logLock);if(logger)logger(s);}
   void attach(uint8_t* mem,uint32_t base,size_t size,size_t heapStart){guestMemory=mem;guestBase=base;guestSize=size;kernel.memory.attach({mem,size},base,heapStart,65536);}
   int32_t thread_call(uint32_t nid,std::span<const uint32_t> args);

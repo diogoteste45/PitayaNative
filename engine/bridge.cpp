@@ -10,11 +10,17 @@ constexpr int32_t invalid=int32_t(0x80020005u),unknown=int32_t(0x80028021u),notD
 uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
 void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
-Bridge::~Bridge(){
-  // No guest or guest library is released until every bounded worker returns.
+Bridge::~Bridge(){finish_threads();}
+void Bridge::finish_threads(){
+  // Close creation/start under the same map lock before joining all workers.
   std::vector<std::shared_ptr<Thread>> all;
-  {std::lock_guard g(threadLock);for(auto& [id,t]:threads)all.push_back(t);}
-  for(auto& t:all)if(t->host.joinable())t->host.join();
+  {std::lock_guard g(threadLock);closing=true;for(auto& [id,t]:threads)all.push_back(t);}
+  for(auto& t:all){
+    std::thread host;
+    {std::lock_guard g(t->lock);if(t->host.joinable())host=std::move(t->host);}
+    if(host.joinable())host.join();
+    else {std::unique_lock g(t->lock);if(t->started)t->cv.wait(g,[&]{return t->done;});}
+  }
 }
 int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
  try{
@@ -29,6 +35,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     record("[HLE] call sceKernelCreateThread");
     if(!run||!a[1]||a[3]<4096||a[3]>512*1024||a[4]||a[5]||a[6])return invalid;
     std::lock_guard g(threadLock);
+    if(closing)return invalid;
     if(threads.size()>=16)return noMemory;
     auto t=std::make_shared<Thread>();t->address=a[1];t->stackSize=(a[3]+15)&~15u;t->priority=a[2];t->stack=kernel.memory.allocate(t->stackSize,16);
     auto b=kernel.memory.view(t->stack,t->stackSize);std::fill(b.begin(),b.end(),0);auto id=nextThread++;threads.emplace(id,t);return int32_t(id);
@@ -37,6 +44,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
   {std::lock_guard g(threadLock);auto it=threads.find(a[0]);if(it==threads.end())return unknown;t=it->second;}
   if(nid==0xF08DE149||nid==0xC30B1745){
     record("[HLE] call sceKernelStartThread");
+    std::unique_lock mapLock(threadLock);if(closing||!threads.contains(a[0]))return invalid;
     std::lock_guard g(t->lock);if(t->started)return notDormant;
     if(a[1]>t->stackSize/2)return invalid;
     auto argp=t->stack+t->stackSize-((a[1]+15)&~15u);
@@ -64,7 +72,8 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
   if(nid==0x1BBDE3D9){
     record("[HLE] call sceKernelDeleteThread");std::unique_lock g(t->lock);
     if(t->started&&!t->done)return notDormant;
-    if(t->host.joinable())t->host.join();
+    std::thread host=std::move(t->host);g.unlock();
+    if(host.joinable())host.join();
     std::lock_guard mapLock(threadLock);if(threads.erase(a[0])){kernel.memory.release(t->stack);if(t->tls)kernel.memory.release(t->tls);}return 0;
   }
   if(nid==0xBD0139F2){record("[HLE] call sceKernelChangeThreadPriority");return invalid;} // no pretend OS priority mapping
