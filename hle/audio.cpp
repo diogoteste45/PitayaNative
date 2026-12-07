@@ -12,10 +12,22 @@ struct Audio::Impl {
   uint32_t frames=0,channels=0,rate=0;
 #ifdef __ANDROID__
   AAudioStream* stream=nullptr;
+  int64_t guestEnd=0;
   ~Port(){if(stream){AAudioStream_requestStop(stream);AAudioStream_close(stream);}}
   bool drain(){
    auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-   while(AAudioStream_getFramesRead(stream)<AAudioStream_getFramesWritten(stream)){
+   // A short final guest write may not satisfy the platform's start threshold.
+   // Pad the hardware queue with silence, but require consumption of all guest frames.
+   if(AAudioStream_getFramesRead(stream)<guestEnd){
+    int32_t size=AAudioStream_getBufferSizeInFrames(stream);
+    int64_t queued=std::max<int64_t>(0,AAudioStream_getFramesWritten(stream)-AAudioStream_getFramesRead(stream));
+    if(size>0&&size<=65536&&queued<size){
+     int32_t count=int32_t(size-queued);std::vector<int16_t> silence(size_t(count)*channels,0);
+     auto n=AAudioStream_write(stream,silence.data(),count,1000000000LL);
+     if(n<0){__android_log_print(ANDROID_LOG_ERROR,"PitayaAudio","drain padding: %s",AAudio_convertResultToText(n));return false;}
+    }
+   }
+   while(AAudioStream_getFramesRead(stream)<guestEnd){
     if(AAudioStream_getState(stream)==AAUDIO_STREAM_STATE_DISCONNECTED||std::chrono::steady_clock::now()>=end){__android_log_print(ANDROID_LOG_ERROR,"PitayaAudio","drain failed state=%d read=%lld written=%lld",int(AAudioStream_getState(stream)),(long long)AAudioStream_getFramesRead(stream),(long long)AAudioStream_getFramesWritten(stream));return false;}
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
    }return true;
@@ -42,7 +54,8 @@ int32_t Audio::open(uint32_t type,uint32_t frames,uint32_t rate,uint32_t mode){
  AAudioStreamBuilder_setFormat(builder,AAUDIO_FORMAT_PCM_I16);
  AAudioStreamBuilder_setChannelCount(builder,port->channels);
  AAudioStreamBuilder_setSampleRate(builder,rate);
- AAudioStreamBuilder_setPerformanceMode(builder,AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+ AAudioStreamBuilder_setSharingMode(builder,AAUDIO_SHARING_MODE_SHARED);
+ AAudioStreamBuilder_setPerformanceMode(builder,AAUDIO_PERFORMANCE_MODE_NONE);
  auto result=AAudioStreamBuilder_openStream(builder,&port->stream);AAudioStreamBuilder_delete(builder);
  if(result!=AAUDIO_OK||!port->stream)return err(2);
  if(AAudioStream_getSampleRate(port->stream)!=int32_t(rate)||AAudioStream_getChannelCount(port->stream)!=int32_t(port->channels)||AAudioStream_getFormat(port->stream)!=AAUDIO_FORMAT_PCM_I16)return err(7);
@@ -68,6 +81,7 @@ int32_t Audio::output(Memory& mem,uint32_t id,uint32_t address){
   auto n=AAudioStream_write(port.stream,pcm.data()+size_t(written)*port.channels,port.frames-written,left);
   if(n<0){__android_log_print(ANDROID_LOG_ERROR,"PitayaAudio","AAudio write failed: %s",AAudio_convertResultToText(n));return err(2);}written+=uint32_t(n);
  }
+ port.guestEnd=AAudioStream_getFramesWritten(port.stream);
 #endif
  p->last=std::move(pcm);return 0;
 }

@@ -84,7 +84,7 @@ class MainActivity : Activity() {
     private external fun nativeCompile(input:String,output:String):String
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
-    internal external fun nativeDiagnostics(kind:Int):String
+    external fun nativeDiagnostics(kind:Int):String
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")+logs.toString()
     companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
