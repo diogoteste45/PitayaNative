@@ -19,6 +19,14 @@ uint32_t getword(Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0
 void putword(Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
 
+uint32_t Kernel::errno_slot(){
+ std::lock_guard lk(guard);auto id=std::this_thread::get_id();
+ auto it=errnoSlots.find(id);if(it!=errnoSlots.end())return it->second;
+ auto p=memory.allocate(4,4);try{errnoSlots.emplace(id,p);}catch(...){memory.release(p);throw;}return p;
+}
+void Kernel::clear_thread_errno(){
+ std::lock_guard lk(guard);auto it=errnoSlots.find(std::this_thread::get_id());if(it!=errnoSlots.end()){memory.release(it->second);errnoSlots.erase(it);}
+}
 Kernel::File::~File(){if(fd>=0)::close(fd);}
 void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path){
  struct stat st{};if(::lstat(path.c_str(),&st)<0)throw std::system_error(errno,std::generic_category());
@@ -255,6 +263,47 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x1B58FA3B,"strcmp",2,[=](auto a){return cmp(a,1048576);});
   bind(0xE4299DCB,"strncmp",3,[=](auto a){return cmp(a,a[2]);});
   bind(0x85B924B7,"strcpy",2,[this](auto a)->int32_t{auto s=guest_string(a[1]);auto dst=memory.view(a[0],s.size()+1);std::copy(s.begin(),s.end(),dst.begin());dst[s.size()]=0;return int32_t(a[0]);});
+  // NIDs: VitaSDK vita-headers db/360/SceLibc.yml. Guest long is 32 bits.
+  bind(0x9E248B76,"_sceLibcErrnoLoc",0,[this](auto){return int32_t(errno_slot());});
+  bind(0x006B54BA,"realloc",2,[=,this](auto a)->int32_t{
+    if(!a[0])return allocate(a[1]);
+    std::lock_guard lk(guard);auto it=heap.find(a[0]);if(it==heap.end())return 0;
+    if(!a[1]){memory.release(a[0]);heap.erase(it);return 0;}
+    if(a[1]>16*1024*1024)return 0;
+    auto oldSize=it->second;uint32_t p=0;
+    try{p=memory.allocate(a[1],8);auto src=memory.view(a[0],std::min<size_t>(oldSize,a[1]));auto dst=memory.view(p,src.size());std::copy(src.begin(),src.end(),dst.begin());heap.emplace(p,a[1]);}
+    catch(...){if(p)memory.release(p);return 0;}
+    memory.release(a[0]);heap.erase(a[0]);return int32_t(p);
+  });
+  bind(0x9F87712D,"strncpy",3,[this](auto a)->int32_t{
+    if(a[2]>1048576)return invalid;auto dst=memory.view(a[0],a[2]);bool ended=false;
+    for(uint32_t i=0;i<a[2];++i){if(ended){dst[i]=0;continue;}if(uint64_t(a[1])+i>UINT32_MAX)return invalid;auto c=memory.view(a[1]+i,1)[0];dst[i]=c;ended=!c;}return int32_t(a[0]);
+  });
+  auto findChar=[this](auto a,bool last)->int32_t{
+    uint32_t found=0;for(uint32_t i=0;i<1048576;++i){if(uint64_t(a[0])+i>UINT32_MAX)return invalid;auto c=memory.view(a[0]+i,1)[0];
+      if(c==uint8_t(a[1])){found=a[0]+i;if(!last)return int32_t(found);}if(!c)return int32_t(found);
+    }return invalid;
+  };
+  bind(0xB9336E16,"strchr",2,[=](auto a){return findChar(a,false);});
+  bind(0xCEFDD143,"strrchr",2,[=](auto a){return findChar(a,true);});
+  auto parseLong=[this](uint32_t address,uint32_t endp,uint32_t radix,bool sign)->int32_t{
+    if(endp)memory.view(endp,4);
+    if(radix==1||radix>36){putword(memory,errno_slot(),22);if(endp)putword(memory,endp,address);return 0;}
+    auto input=guest_string(address);size_t i=0;
+    while(i<input.size()&&(input[i]==' '||(input[i]>='\t'&&input[i]<='\r')))++i;
+    bool neg=false;if(i<input.size()&&(input[i]=='+'||input[i]=='-')){neg=input[i]=='-';++i;}
+    auto digit=[](char c)->unsigned{return c>='0'&&c<='9'?unsigned(c-'0'):c>='A'&&c<='Z'?unsigned(c-'A'+10):c>='a'&&c<='z'?unsigned(c-'a'+10):99u;};
+    if((!radix||radix==16)&&i+2<input.size()&&input[i]=='0'&&(input[i+1]=='x'||input[i+1]=='X')&&digit(input[i+2])<16){radix=16;i+=2;}
+    if(!radix)radix=i<input.size()&&input[i]=='0'?8:10;
+    size_t first=i;uint64_t value=0,limit=sign?(neg?0x80000000ull:0x7fffffffull):0xffffffffull;bool overflow=false;
+    while(i<input.size()&&digit(input[i])<radix){auto d=digit(input[i++]);if(value>(limit-d)/radix)overflow=true;else if(!overflow)value=value*radix+d;}
+    if(endp)putword(memory,endp,first==i?address:address+uint32_t(i));
+    if(first==i)return 0;
+    if(overflow){putword(memory,errno_slot(),34);return int32_t(uint32_t(limit)*(sign&&neg?uint32_t(-1):1u));}
+    return int32_t(neg?0u-uint32_t(value):uint32_t(value));
+  };
+  bind(0x181827ED,"strtol",3,[=](auto a){return parseLong(a[0],a[1],a[2],true);});
+  bind(0xF34AE312,"strtoul",3,[=](auto a){return parseLong(a[0],a[1],a[2],false);});
   imports.name(0x9A004680,"printf");
   bind(0x5BC341E4,"sceAudioOutOpenPort",4,[this](auto a){return audio.open(a[0],a[1],a[2],a[3]);});
   bind(0x02DB3F5F,"sceAudioOutOutput",2,[this](auto a){return audio.output(memory,a[0],a[1]);});

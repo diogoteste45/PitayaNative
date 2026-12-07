@@ -54,6 +54,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     try{t->host=std::thread([this,t,id,len,argp]{
       currentThread=id;uint32_t r[16]{},f=0;r[0]=len;r[1]=len?argp:0;r[13]=argp-16;r[14]=0xffffffffu;
       int status=-3;try{status=run(r,&f,guestMemory,guestBase,guestSize,1000000,t->address,call,this);}catch(...){}
+      kernel.clear_thread_errno();
       record("[HLE] guest worker completed status="+std::to_string(status));
       {std::lock_guard g(t->lock);t->result=(status==0||status==2)?int32_t(r[0]):status;t->done=true;}
       t->cv.notify_all();

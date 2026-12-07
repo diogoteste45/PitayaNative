@@ -12,6 +12,8 @@ class Kernel {
   struct MemBlock {uint32_t address,size,type;};
   std::unordered_map<uint32_t,std::shared_ptr<MemBlock>> blocks;
   std::unordered_map<uint32_t,size_t> heap;
+  std::map<std::thread::id,uint32_t> errnoSlots;
+  uint32_t errno_slot();
   std::mutex guard;uint32_t next=1;
   std::unordered_map<uint32_t,std::shared_ptr<Semaphore>> semas;
   std::unordered_map<uint32_t,std::shared_ptr<Event>> events;
@@ -41,6 +43,7 @@ public:
   struct TouchPoint {uint8_t id,force;uint16_t x,y;};
   struct TouchPanel {std::mutex guard;bool sampling=false;std::vector<TouchPoint> points;};
   std::array<TouchPanel,2> touch;
+  void clear_thread_errno();
   void set_touch(unsigned port,std::span<const TouchPoint> points);
   Display display;
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};
