@@ -239,7 +239,7 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(!a[0]||!a[1])return int32_t(0x805b0004u);
     if(a[1]&3)return int32_t(0x805b0005u);
     gxm::TextureDesc d{a[3],a[4],a[2],layout};
-    try{auto w=gxm::texture_words(d,a[1]);memcpy(memory.view(a[0],16).data(),w.data(),16);memory.view(a[1],gxm::texture_bytes(d));return 0;}
+    try{auto w=gxm::texture_words(d,a[1]);memory.view(a[1],gxm::texture_bytes(d));auto b=memory.view(a[0],16);for(unsigned i=0;i<4;++i)write_le(b,i*4,w[i],4);return 0;}
     catch(const std::exception&){return int32_t(0x805b0003u);}
   };
   bind(0x4811AECB,"sceGxmTextureInitLinear",6,[=](auto a){return initTexture(a,gxm::Layout::Linear);});
@@ -254,7 +254,7 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x4281763E,"sceGxmTextureSetUAddrMode",2,[=](auto a){return sampler(a,6,3,2);});
   bind(0x126CDAA3,"sceGxmTextureSetVAddrMode",2,[=](auto a){return sampler(a,3,3,2);});
   imports.name(0x11DC8DC9,"sceGxmTextureInitCube");
-  imports.name(0x29C34DF5,"sceGxmSetFragmentTexture"); // never claim binding works without sampling shader
+  bind(0x29C34DF5,"sceGxmSetFragmentTexture",3,[this](auto a){return gxm.invoke(0x29C34DF5,a);});
   imports.name(0xFF082DF0,"sceTouchPeek");
 }
 }

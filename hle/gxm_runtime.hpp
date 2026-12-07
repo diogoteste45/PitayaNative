@@ -4,6 +4,7 @@
 #include "../gxm_vk/gxp.hpp"
 #include <map>
 #include <set>
+#include <array>
 namespace pitaya::hle {
 // A deliberately restricted, single-context GXM command capture backend.
 // Guest render target memory is not updated; only host presentation is supported.
@@ -15,7 +16,9 @@ class Gxm {
  bool initialized=false,scene=false,ended=false;
  std::map<uint32_t,gxm::Program> programs;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
- std::set<uint32_t> syncs;
+ std::set<uint32_t> syncs,texturedFragments;
+ std::map<uint32_t,uint32_t> strides;
+ std::array<uint32_t,4> texture{};bool textureBound=false;
  uint32_t word(uint32_t p);
  void put(uint32_t p,uint32_t x);
  uint32_t handle();

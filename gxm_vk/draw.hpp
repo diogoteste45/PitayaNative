@@ -8,5 +8,7 @@ struct Draw {
  std::vector<uint16_t> indices;
  uint32_t width=0,height=0;
  bool queued=false;
+ uint32_t stride=16,texWidth=0,texHeight=0,minFilter=0,magFilter=0,uAddr=2,vAddr=2;
+ std::vector<uint8_t> texRgba;
 };
 }
