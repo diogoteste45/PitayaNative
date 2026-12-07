@@ -380,7 +380,10 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     else if((id==ARM_INS_ADC||id==ARM_INS_SBC)&&(a.op_count==2||a.op_count==3)){
       auto d=dst(),lhs=a.op_count==2?d:val(1),rhs=val(a.op_count-1);
       if(id==ARM_INS_SBC)rhs="~("+rhs+")";
-      op=fmt::format("{}=s.adc({},{},{});",d,lhs,rhs,a.update_flags?"true":"false");
+      // Capstone can mark A32 ADC/SBC as flag-writing because they read C.
+      // The architectural S bit, not carry usage, controls NZCV writes.
+      bool setFlags=thumb?a.update_flags:((instruction->bytes[2]&0x10u)!=0);
+      op=fmt::format("{}=s.adc({},{},{});",d,lhs,rhs,setFlags?"true":"false");
     }
     else if((id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC||id==ARM_INS_MVN||id==ARM_INS_TST||id==ARM_INS_TEQ)){
       bool test=id==ARM_INS_TST||id==ARM_INS_TEQ,unary=id==ARM_INS_MVN,flags=test||a.update_flags;
