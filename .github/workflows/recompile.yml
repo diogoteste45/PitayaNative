@@ -1,6 +1,11 @@
 name: Guest ARM64 recompile
 on:
   workflow_dispatch:
+    inputs:
+      first_boot:
+        description: 'Build private APK to attempt guest startup (explicit traps)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -36,11 +41,29 @@ jobs:
             MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
           "$MANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018"
       - name: Compile without exposing input or raw output
-        run: bash tools/guest-build/build.sh . "$RUNNER_TEMP/guest-input/eboot.bin" "$RUNNER_TEMP/guest-output" build
+        env:
+          FIRST_BOOT: ${{ inputs.first_boot }}
+        run: |
+          mode=build
+          if [[ "$FIRST_BOOT" == true ]];then mode=boot;fi
+          bash tools/guest-build/build.sh . "$RUNNER_TEMP/guest-input/eboot.bin" "$RUNNER_TEMP/guest-output" "$mode"
+      - uses: gradle/actions/setup-gradle@v4
+        if: inputs.first_boot
+        with:
+          gradle-version: '8.9'
+      - name: Install Android platform for private APK
+        if: inputs.first_boot
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1"
+      - name: Package first boot APK privately
+        if: inputs.first_boot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/guest-build/package.sh "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/guest-output"
       - name: Recheck live privacy before any output
         if: always()
         id: privacy
@@ -63,6 +86,14 @@ jobs:
           path: |
             ${{ runner.temp }}/guest-output/libguest.so
             ${{ runner.temp }}/guest-output/SHA256SUMS
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload private first boot APK
+        if: success() && steps.privacy.outcome == 'success' && inputs.first_boot
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-first-boot-apk
+          path: ${{ runner.temp }}/guest-output/PitayaNative-first-boot.apk
           retention-days: 7
           if-no-files-found: error
       - name: Remove input and output
