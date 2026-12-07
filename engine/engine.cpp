@@ -5,6 +5,7 @@
 #include "kernel.hpp"
 #include "bridge.hpp"
 #include "diagnostic_state.hpp"
+#include "compatibility.hpp"
 #include <vector>
 #include <atomic>
 #include <fstream>
@@ -18,7 +19,7 @@
 #endif
 namespace pitaya::engine {
 namespace {std::mutex lock;std::filesystem::path logFile;DiagnosticState diagnostics;}
-std::string diagnostic_snapshot(unsigned kind){return kind==0?diagnostics.modules_text():kind==1?diagnostics.hle_text():std::string{};}
+std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==2){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/"compatibility.txt";std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
 std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
 void log(const std::string& message){
   std::lock_guard guard(lock);
@@ -137,7 +138,12 @@ std::string initialize(const std::filesystem::path& path){
   return "engine loaded";
 }
 std::string prepare(const std::filesystem::path& in,const std::filesystem::path& out){
-  try{auto module=load_guest_file(in);log("Loaded module "+module.name+", NID entries="+std::to_string(module.symbols.size()));size_t imports=0;for(const auto& n:module.symbols)if(n.imported){if(imports++<64){std::ostringstream msg;msg<<"[loader] import library=0x"<<std::hex<<n.library<<" NID=0x"<<n.nid;log(msg.str());}}generate_module(module,out);log("guest C++ generated");return "C++ generated. Native game build and execution unavailable.";}
-  catch(const std::exception& e){std::string msg="ERROR: ";msg+=e.what();log(msg);return msg;}
+ (void)out; // Static analysis only. No generated C++ or guest execution on phone.
+ auto report=compatibility_file(in);
+ {std::lock_guard guard(lock);if(logFile.empty())return "ERROR: engine not initialized";
+ auto path=logFile.parent_path()/"compatibility.txt";auto temp=path;temp+=".tmp";
+ std::ofstream file(temp);if(!(file<<report))return "ERROR: report write failed";file.close();std::error_code ec;std::filesystem::rename(temp,path,ec);if(ec)return "ERROR: report save failed";}
+ log("Compatibility report generated; no guest execution");
+ return report.find("loader=ok\n")!=std::string::npos?"Relatório de compatibilidade pronto. Exporte o ZIP.":"Formato não suportado. Exporte o ZIP para ver a categoria.";
 }
 }

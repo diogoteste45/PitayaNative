@@ -86,6 +86,14 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
  }catch(const std::bad_alloc&){return noMemory;}catch(const std::exception& e){record(std::string("[HLE] thread error: ")+e.what());return invalid;}
 }
 
+const char* Bridge::direct_import_status(uint32_t nid){
+ switch(nid){
+ case 0xBD0139F2:return "stub"; // explicitly rejects priority change
+ case 0xA604764A:case 0x99BA173E:case 0xF4EE4FA9:case 0x7595D9AA:case 0xC053DC6B:case 0x0C8A38E1:
+ case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0x0FB972F9:case 0xB295EB61:return "hle";
+ default:return nullptr;
+ }
+}
 int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,uint32_t,size_t){
   if(!ctx||!r)return -4;
   auto& self=*static_cast<Bridge*>(ctx);

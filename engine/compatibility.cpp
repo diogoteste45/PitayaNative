@@ -1,0 +1,74 @@
+#include "compatibility.hpp"
+#include "cfg.hpp"
+#include "bridge.hpp"
+#include "../gxm_vk/usse.hpp"
+#include <algorithm>
+#include <map>
+#include <sstream>
+#include <iomanip>
+#include <string_view>
+namespace pitaya::engine {
+namespace {
+template<class K> auto ordered(const std::map<K,uint64_t>& map){
+ std::vector<std::pair<K,uint64_t>> result(map.begin(),map.end());
+ std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.second!=b.second?a.second>b.second:a.first<b.first;});return result;
+}
+std::string hex(uint32_t v){std::ostringstream s;s<<"0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<v;return s.str();}
+std::string loader_error(std::string_view e){
+ // Allowlisted categories only: no exception contents, paths, raw data or names.
+ for(auto label:{"encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","bad module info","unsupported module table record","guest file size limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
+   if(e.find(label)!=std::string_view::npos)return label;
+ return "invalid or unsupported ELF/SELF layout";
+}
+}
+std::string compatibility_report(VitaModule& module){
+ std::ostringstream out;out<<"pitaya-compat-v1\nloader=ok\n";
+ out<<"tls_memory_bytes="<<module.tls.memorySize<<"\n";
+ try{
+   auto a=analyze_cfg(module);
+   out<<"decoded_instructions="<<a.decoded<<"\nlifted_instructions="<<a.lifted<<"\ncovered_executable_bytes="<<a.coveredBytes<<"\nexecutable_bytes="<<a.executableBytes<<"\nblocked_targets="<<a.blockedTargets<<"\ncfg_truncated="<<a.truncated<<"\n";
+   out<<"unsupported_instruction_count\tmnemonic\n";
+   for(auto& [name,n]:ordered(a.unsupported))out<<n<<'\t'<<name<<'\n';
+ }catch(const std::exception&){out<<"cfg_status=structural_failure\n";}
+ out<<"instruction_scope=reachable CFG lower bound; not a whole executable census\n";
+ Bridge bridge([](const std::string&){});
+ using Key=std::tuple<uint32_t,uint32_t,std::string,std::string>;
+ std::map<Key,uint64_t> imports;
+ for(auto& n:module.symbols)if(n.imported){
+   std::string name=bridge.kernel.imports.label(n.nid),status="missing";
+   if(n.variable)status="variable_unsupported";
+   else if(n.target)status="linked";
+   else if(auto direct=Bridge::direct_import_status(n.nid))status=direct;
+   else if(bridge.kernel.imports.bound(n.nid))status="hle";
+   else if(!name.empty())status="stub";
+   if(name.empty())name="-";
+   ++imports[{n.library,n.nid,status,name}];
+ }
+ out<<"import_count\tlibrary_nid\tfunction_nid\tstatus\tname\n";
+ for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;out<<count<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<status<<'\t'<<name<<'\n';}
+ out<<"import_scope=static import entries; HLE may support only a subset; library namespaces not fully checked\n";
+ // Inspect only valid embedded GXP headers, bounded to 256 candidates and 64 MiB.
+ uint64_t candidates=0,valid=0,rejected=0,translated=0,failed=0,scanned=0;
+ std::map<unsigned,uint64_t> candidateOpcodes;
+ for(auto& region:module.image.regions){
+   for(size_t i=0;i+4<=region.data.size()&&scanned<64*1024*1024&&candidates<256;i+=4,scanned+=4){
+     auto* p=region.data.data()+i;if(p[0]!='G'||p[1]!='X'||p[2]!='P'||p[3])continue;
+     ++candidates;
+     try{
+       auto shader=gxm::parse_gxp(std::span<const uint8_t>(p,region.data.size()-i));++valid;
+       try{gxm::translate_spirv(shader);++translated;}
+       catch(const std::exception&){++failed;for(auto w:shader.primary)++candidateOpcodes[unsigned(w>>59)];for(auto w:shader.secondary)++candidateOpcodes[unsigned(w>>59)];}
+     }catch(const std::exception&){++rejected;}
+   }
+ }
+ out<<"embedded_gxp_valid="<<valid<<"\nembedded_gxp_translated="<<translated<<"\nembedded_gxp_failed="<<failed<<"\nembedded_gxp_rejected_headers="<<rejected<<"\ngxp_scan_limited="<<(scanned>=64*1024*1024||candidates>=256)<<"\n";
+ out<<"failed_shader_opcode_count\topcode_class\n";
+ for(auto& [opcode,count]:ordered(candidateOpcodes))out<<count<<'\t'<<opcode<<'\n';
+ out<<"gxp_scope=opcode classes in failed programs; not proven unsupported per opcode; external assets not scanned\n";
+ return out.str();
+}
+std::string compatibility_file(const std::filesystem::path& input){
+ try{auto module=load_guest_file(input);return compatibility_report(module);}
+ catch(const std::exception& e){return "pitaya-compat-v1\nloader=failed\nreason="+loader_error(e.what())+"\n";}
+}
+}

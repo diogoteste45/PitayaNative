@@ -11,14 +11,16 @@ trap 'rm -rf -- "$work"' EXIT
 test -f "$input"
 test "$(stat -c %s "$input")" -le 268435456
 cmake -S "$src" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release >"$work/host.log" 2>&1 || { echo 'Host configuration failed'; exit 1; }
-cmake --build "$work/host" --target pitaya-recomp --parallel 2 >>"$work/host.log" 2>&1 || { echo 'Host build failed'; exit 1; }
+cmake --build "$work/host" --target pitaya-recomp pitaya-compat --parallel 2 >>"$work/host.log" 2>&1 || { echo 'Host build failed'; exit 1; }
+# Static report is allowlisted metadata only; no guest execution.
+"$work/host/engine/pitaya-compat" "$input" "$out/compatibility.txt" >"$work/analysis.log" 2>&1 || { echo "Static loader rejected input"; exit 1; }
 # Raw diagnostics may contain operands, bytes or module names; never upload.
 if ! "$work/host/recomp/pitaya-recomp" "$input" "$work/guest" >"$work/recomp.log" 2>&1; then
-  printf 'generation=failed\n' >"$out/compatibility.txt"
+  printf 'generation=failed\n' >>"$out/compatibility.txt"
   echo 'Guest generation failed (raw output suppressed)'
   exit 1
 fi
-printf 'generation=success\n' >"$out/compatibility.txt"
+printf 'generation=success\n' >>"$out/compatibility.txt"
 cmake -S "$work/guest" -B "$work/native" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 >"$work/native.log" 2>&1 || { echo 'ARM64 configuration failed'; exit 1; }
 cmake --build "$work/native" --parallel 2 >>"$work/native.log" 2>&1 || { echo 'ARM64 compilation failed'; exit 1; }
 cp "$work/native/libguest.so" "$out/libguest.so"

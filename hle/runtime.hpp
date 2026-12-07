@@ -23,6 +23,8 @@ public:
   void name(uint32_t nid,std::string label){names[nid]=std::move(label);}
   void bind(uint32_t nid,std::function<int32_t(std::span<const uint32_t>)> fn);
   int32_t invoke(uint32_t nid,std::span<const uint32_t> args) const;
+  bool bound(uint32_t nid)const{return handlers.contains(nid);}
+  std::string label(uint32_t nid)const{auto it=names.find(nid);return it==names.end()?std::string{}:it->second;}
 };
 class Memory {
   std::vector<uint8_t> bytes; std::span<uint8_t> external; uint32_t base=0; size_t next=0x1000,limit=0; std::mutex lock;

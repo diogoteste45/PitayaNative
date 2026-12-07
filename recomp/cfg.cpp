@@ -129,7 +129,7 @@ extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint3
   auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28)|(uint32_t(s.q)<<27);return result;};
 )CPP";
 }
-static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr){
+static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr){
   const uint32_t entry=image.entry;
   Decoder arm(false),thumbDecoder(true);
   std::set<uint32_t> pending{entry};std::map<uint32_t,std::string> cases;std::set<uint32_t> interiors;
@@ -139,7 +139,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   std::map<uint32_t,unsigned> decodedWidths;
   size_t decoded=0,linked=0,pointerSeeds=0;
   for(const auto& n:symbols){
-    if(n.variable){if(n.imported)throw std::runtime_error("variable imports unsupported");continue;}
+    if(n.variable){if(n.imported&&!analysis)throw std::runtime_error("variable imports unsupported");continue;}
     if(n.imported){auto [it,ok]=imports.emplace(n.address&~1u,n);if(!ok&&(it->second.nid!=n.nid||it->second.library!=n.library))throw std::runtime_error("ambiguous import address");}
     else if(n.nid!=0x935CD196u && n.nid!=0x79F8E492u && n.nid!=0x913482A9u) {
       // Export records can also contain metadata; only executable function addresses are seeds.
@@ -169,7 +169,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     uint32_t key=*pending.begin();pending.erase(pending.begin());
     if(cases.contains(key))continue;
     bool thumb=key&1;uint32_t pc=key&~1u;auto& d=thumb?thumbDecoder:arm;
-    if(cases.size()>=65536||interiors.contains(key)||(!thumb&&pc%4))throw std::runtime_error(fmt::format("CFG limit or invalid target at {:08x}",key));
+    if(cases.size()>=65536){if(analysis){analysis->truncated=true;break;}throw std::runtime_error("CFG instruction limit");}
+    if(interiors.contains(key)||(!thumb&&pc%4)){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error(fmt::format("CFG invalid target at {:08x}",key));}
     if(auto it=imports.find(pc);it!=imports.end()){
       ++linked;
       if(it->second.target){enqueue(it->second.target);cases.emplace(key,fmt::format("pc={}u;break;",it->second.target));continue;}
@@ -177,15 +178,16 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       continue;
     }
     auto r=std::find_if(image.regions.begin(),image.regions.end(),[&](const Region& a){return (a.flags&1)&&pc>=a.base&&uint64_t(pc)-a.base<a.data.size();});
-    if(r==image.regions.end())throw std::runtime_error(fmt::format("CFG target outside executable segment at {:08x}",key));
+    if(r==image.regions.end()){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error(fmt::format("CFG target outside executable segment at {:08x}",key));}
     auto member=itMembers.find(key);uint32_t decodeStart=member==itMembers.end()?pc:member->second.first;
     unsigned count=member==itMembers.end()?1:member->second.second+1;
-    if(decodeStart<r->base)throw std::runtime_error("IT block crosses segment");
+    if(decodeStart<r->base){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error("IT block crosses segment");}
     const uint8_t* data=r->data.data()+(decodeStart-r->base);size_t left=r->data.size()-(decodeStart-r->base);
     Ins ins;ins.count=cs_disasm(d.h,data,left,decodeStart,count,&ins.p);
-    if(ins.count!=count||ins.p[count-1].address!=pc||uint64_t(pc)+ins.p[count-1].size>UINT32_MAX)throw std::runtime_error(fmt::format("CFG decode failed at {:08x}",key));
+    if(ins.count!=count||ins.p[count-1].address!=pc||uint64_t(pc)+ins.p[count-1].size>UINT32_MAX){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error(fmt::format("CFG decode failed at {:08x}",key));}
     auto* instruction=&ins.p[count-1];uint32_t addr=pc+instruction->size;
     ++decoded;decodedWidths.emplace(key,instruction->size);for(uint32_t x=pc;x<addr;++x)coveredBytes.insert(x);
+    try{
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
@@ -470,14 +472,25 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       if(more&&(id==ARM_INS_B||id==ARM_INS_BX||id==ARM_INS_BL||id==ARM_INS_BLX||id==ARM_INS_POP))fail();
       op=fmt::format("if(s.itNext!={}u)return finish(-3);s.itNext={}u;",key,more?next:0)+op;
     }else if(id!=ARM_INS_IT)op="if(s.itNext)return finish(-3);"+op;
-    cases.emplace(key,std::move(op));
+    cases.emplace(key,analysis?std::string{}:std::move(op));
+    if(analysis)++analysis->lifted;
+    }catch(const std::runtime_error&){
+      if(!analysis)throw;
+      // Stop at unknown control-flow/semantics; do not guess fallthrough.
+      // Continue only independent CFG work already queued.
+      std::string mnemonic=instruction->mnemonic;
+      if(mnemonic.empty()||mnemonic.size()>40||mnemonic.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")!=std::string::npos)mnemonic="unknown";
+      ++analysis->unsupported[mnemonic];cases.emplace(key,std::string{});
+    }
   }
+  if(analysis){analysis->decoded=decoded;analysis->coveredBytes=coveredBytes.size();for(auto& region:image.regions)if(region.flags&1)analysis->executableBytes+=region.data.size();return {};}
   if(decodedReport){*decodedReport="address\twidth\tmode\n";for(auto [pc,width]:decodedWidths)*decodedReport+=fmt::format("{:08x}\t{}\t{}\n",pc&~1u,width,pc&1?"Thumb":"ARM");}
   if(report){uint64_t total=0;for(const auto& r:image.regions)if(r.flags&1)total+=r.data.size();*report=fmt::format("Decoded guest instructions: {}\nLinked import addresses: {}\nConservative pointer/prologue seeds: {}\nUnique decoded executable bytes: {} / {} ({:.2f}%)\nByte coverage is not instruction coverage: executable regions may include data, stubs and padding.\n",decoded,linked,pointerSeeds,coveredBytes.size(),total,total?100.0*coveredBytes.size()/total:0.0);}
   std::string out=prefix;out+=fmt::format("uint32_t pc=start?start:{}u;while(budget--){{if(pc==0xffffffffu)return finish(0);s.r[15]=pc;switch(pc){{\n",entry);
   for(auto& [pc,code]:cases)out+=fmt::format("case {}u:{{{}}}\n",pc,code);
   return out+"default:std::fprintf(stderr,\"[AOT] undiscovered guest PC 0x%08x\\n\",unsigned(pc));return finish(-3);}}return finish(-1);}\nextern \"C\" int pitaya_guest_entry(uint32_t* r,uint32_t* f,uint8_t* m,uint32_t b,size_t n,uint32_t budget){if(!r)return -3;r[14]=0xffffffffu;return pitaya_guest_run(r,f,m,b,n,budget,0,nullptr,nullptr);}\n";
 }
+CfgAnalysis analyze_cfg(VitaModule& module){CfgAnalysis result;lift(module.image,module.symbols,nullptr,nullptr,&result);return result;}
 std::string lift_cfg(MappedElf& image){return lift(image,{});}
 static void emit(const std::string& code,const std::filesystem::path& dir){
   std::filesystem::create_directories(dir);

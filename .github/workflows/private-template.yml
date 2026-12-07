@@ -28,6 +28,8 @@ jobs:
           readelf -h "$RUNNER_TEMP/fixture-output/libguest.so" | grep AArch64
           (cd "$RUNNER_TEMP/fixture-output" && sha256sum -c SHA256SUMS)
           grep -Fx generation=success "$RUNNER_TEMP/fixture-output/compatibility.txt"
+          grep -Fx decoded_instructions=2 "$RUNNER_TEMP/fixture-output/compatibility.txt"
+          grep -Fx lifted_instructions=2 "$RUNNER_TEMP/fixture-output/compatibility.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: synthetic-compatibility-report

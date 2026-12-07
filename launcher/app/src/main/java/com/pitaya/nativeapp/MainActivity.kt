@@ -395,9 +395,9 @@ class MainActivity : Activity() {
             setPadding(dp(18),dp(12),dp(18),dp(12))
             addView(text(meta["TITLE_ID"]?:"Dump local",14f,mint,true));gap(this,8)
             addView(text("Versão: "+(meta["APP_VER"]?:"Não informada"),14f))
-            addView(text("Execução nativa ainda indisponível. Preparar gera somente C++.",14f,muted));gap(this)
+            addView(text("Execução nativa ainda indisponível. Análise estática sem executar o jogo.",14f,muted));gap(this)
             addView(action("Perfil e controles"){GameProfiles.edit(this@MainActivity,game)});gap(this,8)
-            addView(action("Preparar jogo",true){compile(game)})
+            addView(action("Relatório de compatibilidade",true){compile(game)})
         }
         val dialog=AlertDialog.Builder(this).setTitle(title(game,meta)).setView(content).setNegativeButton("Fechar",null).create()
         // Dismiss before starting a background task so the progress stays visible.
@@ -406,7 +406,7 @@ class MainActivity : Activity() {
         dialog.show()
     }
     private fun compile(game:Game){
-        task("Gerando C++ de ${game.title}…") {
+        task("Analisando compatibilidade…") {
             nativeCompile(File(game.folder,"eboot.bin").absolutePath,File(game.folder,"generated").absolutePath)
         }
     }
@@ -467,7 +467,7 @@ class MainActivity : Activity() {
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
                 val log=diagnosticLogs()
                 task("Exportando diagnóstico…"){
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1))}?:error("Não foi possível escrever")
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}
