@@ -18,5 +18,5 @@ int main(){
  uint32_t r[16]{},f=0;r[13]=base+uint32_t(memory.size())-16;r[14]=0xffffffffu;
  auto status=pitaya_guest_run(r,&f,memory.data(),base,memory.size(),1000000,0,Bridge::call,&bridge);bridge.finish_threads();
  std::cout<<logs<<"Independent SDK C ABI fixture status="<<status<<" r0="<<r[0]<<"\n";
- return status||r[0]||logs.find("unimplemented NID")!=std::string::npos||std::filesystem::exists(root/"data"/"savedata"/"abi-test.txt");
+ return status||r[0]||logs.find("unimplemented NID")!=std::string::npos||std::filesystem::exists(root/"data"/"savedata"/"abi-test.txt")||std::filesystem::exists(root/"data"/"savedata"/"abi-dir");
 }

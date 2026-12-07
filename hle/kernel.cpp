@@ -226,6 +226,24 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x8F1ACC32,"_sceIoMkdir",2,mkdir);bind(0x9670D39F,"sceIoMkdir",2,mkdir);
   auto unlink=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);if(!filesystem->writable(guest))return io_error(EACCES);return ::unlink(filesystem->resolve(guest).c_str())?io_error(errno):0;};
   bind(0x78955C65,"_sceIoRemove",1,unlink);bind(0xE20ED0F3,"sceIoRemove",1,unlink);
+  auto renameFile=[this](auto a)->int32_t{
+    if(!filesystem)return io_error(EINVAL);
+    auto old=guest_string(a[0]),target=guest_string(a[1]);
+    if(!filesystem->writable(old)||!filesystem->writable(target))return io_error(EACCES);
+    if(old.starts_with("savedata0:/")!=target.starts_with("savedata0:/"))return io_error(EXDEV);
+    try{auto from=filesystem->mutation_path(old),to=filesystem->mutation_path(target);return ::rename(from.c_str(),to.c_str())?io_error(errno):0;}
+    catch(const std::exception&){return io_error(EACCES);}
+  };
+  auto removeDir=[this](auto a)->int32_t{
+    if(!filesystem)return io_error(EINVAL);
+    auto path=guest_string(a[0]);if(!filesystem->writable(path))return io_error(EACCES);
+    try{return ::rmdir(filesystem->mutation_path(path).c_str())?io_error(errno):0;}
+    catch(const std::exception&){return io_error(EACCES);}
+  };
+  bind(0xF737E369,"sceIoRename",2,renameFile);
+  bind(0x4912F748,"_sceIoRename",3,[this,renameFile](auto a)->int32_t{if(!a[2])return io_error(EINVAL);try{memory.view(a[2],16);}catch(...){return io_error(EFAULT);}return renameFile(a);});
+  bind(0xE9F91EC8,"sceIoRmdir",1,removeDir);
+  bind(0xFFFB4D76,"_sceIoRmdir",2,[this,removeDir](auto a)->int32_t{if(!a[1])return io_error(EINVAL);try{memory.view(a[1],8);}catch(...){return io_error(EFAULT);}return removeDir(a);});
   auto ctrl=[this](auto a)->int32_t{
     if(a[0]>1||!a[2]||a[2]>64)return int32_t(0x80340001u);
     auto b=memory.view(a[1],32);std::fill(b.begin(),b.end(),0);

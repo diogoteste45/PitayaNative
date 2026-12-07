@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 int abi_probe(void){
     const char *source=" -0x2a!";
     char *end=0;
@@ -21,7 +22,12 @@ int abi_probe(void){
     if(fd<0)return 7;
     if(sceIoRead(fd,p,7)!=7||sceIoClose(fd)!=0)return 8;
     if(strcmp(p,"pitaya")!=0)return 9;
-    if(sceIoRemove(path)!=0)return 10;
+    const char *folder="savedata0:/abi-dir";
+    const char *renamed="savedata0:/abi-dir/renamed.txt";
+    if(sceIoMkdir(folder,0700)!=0)return 11;
+    if(sceIoRename(path,renamed)!=0)return 12;
+    if(sceIoRemove(renamed)!=0)return 10;
+    if(sceIoRmdir(folder)!=0)return 13;
     free(p);
     return 0;
 }

@@ -93,6 +93,13 @@ std::filesystem::path Filesystem::resolve(const std::string& guest) const {
   if(i!=root->end())throw std::runtime_error("path escape");
   return resolved;
 }
+std::filesystem::path Filesystem::mutation_path(const std::string& guest)const{
+  if(!writable(guest))throw std::runtime_error("read-only mount");
+  auto path=resolve(guest);
+  // Never rename/remove either mount root, even through '.' or a symlink alias.
+  if(path==data||path==savedata)throw std::runtime_error("mount root mutation");
+  return path;
+}
 std::vector<uint8_t> Filesystem::read(const std::string& guest,size_t max) const {
   std::ifstream f(resolve(guest),std::ios::binary|std::ios::ate);
   if(!f)throw std::runtime_error("open failed");

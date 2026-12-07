@@ -61,6 +61,7 @@ public:
   Filesystem(std::filesystem::path a,std::filesystem::path d);
   bool writable(const std::string& guest) const;
   std::filesystem::path resolve(const std::string& guest) const;
+  std::filesystem::path mutation_path(const std::string& guest) const;
   std::vector<uint8_t> read(const std::string& guest,size_t max) const;
 };
 struct Display { static constexpr unsigned width=960,height=544; std::atomic<uint64_t> frames{0}; };

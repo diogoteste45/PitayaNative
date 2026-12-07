@@ -28,6 +28,13 @@ int main(){
  auto sf=call(0x6C60AC61,{sd,0x603,0600});if(sf<=0)return 14;
  if(call(0x34EFD876,{uint32_t(sf),buf,6})!=6||call(0xC70B8886,{uint32_t(sf)}))return 15;
  if(call(0x6C60AC61,{put("savedata0:/../escape.bin"),0x603,0600})>=0)return 16;
+ auto renamed=put("savedata0:/renamed.bin");
+ if(call(0xF737E369,{sd,renamed})||std::filesystem::exists(dir/"savedata"/"slot.bin")||!std::filesystem::exists(dir/"savedata"/"renamed.bin"))return 18;
+ auto opt=k.memory.allocate(16,4);if(call(0x4912F748,{renamed,sd,opt})||call(0x4912F748,{sd,renamed,0})>=0)return 19;
+ if(call(0xF737E369,{path,renamed})>=0||call(0xF737E369,{sd,save})>=0||call(0xF737E369,{sd,put("savedata0:/../escape")})>=0)return 20;
+ auto folder=put("savedata0:/slotdir");
+ if(call(0x9670D39F,{folder,0700})||call(0xFFFB4D76,{folder,0})>=0||call(0xFFFB4D76,{folder,opt}))return 21;
+ if(call(0xE9F91EC8,{put("savedata0:/")})>=0||call(0xE9F91EC8,{put("savedata0:/." )})>=0||!std::filesystem::exists(dir/"savedata"))return 22;
  if(call(0xE20ED0F3,{sd}))return 17;
  std::filesystem::remove_all(dir);std::cout<<"guest read-only IO, directory handles and path confinement verified\n";
 }
