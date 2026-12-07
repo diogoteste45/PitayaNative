@@ -1,35 +1,37 @@
-# Pitaya Native — engine development after v0.1.6-dev
+# Pitaya Native — engine status, 2026-12-07
 
-No commercial game has been run. Native Linux ARM64 CTest, Android ARM64 packaging and x86_64 emulator tests are separate evidence. No physical Adreno 610 test or FPS claims.
+No commercial game has been run. Native Linux ARM64 CTest, Android ARM64 packaging and x86_64 emulator execution are separate evidence. No physical Adreno 610 test or FPS claim.
 
-## Verified evidence
+## Evidence
 
-- [Build 47801722697](https://github.com/diogoteste45/PitayaNative/actions/runs/47801722697): desktop/SPIR-V validation, Android build and emulator green, commit 9d4210ea.
-- [SDK 47801722622](https://github.com/diogoteste45/PitayaNative/actions/runs/47801722622): SDK AOT and four SDK tests (combined, display, GXM, audio) plus import fixture green. Android packaging and 11 emulator tests green. [ARM64 APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47801722622/artifacts/16051871538).
-- [ARM64 47800975424](https://github.com/diogoteste45/PitayaNative/actions/runs/47800975424): 19/19 native CTests green. [ARM64 47802707546](https://github.com/diogoteste45/PitayaNative/actions/runs/47802707546): later heap and touch tests green.
-- [Quad experimental SDK 47803067778](https://github.com/diogoteste45/PitayaNative/actions/runs/47803067778): genuine GXP produced by pinned open-shacccg IR backend, SDK SELF linked and recompiled, four of five SDK CTests green. Quad failed at GXP interface bounds. Fix 900ae6b3 permits v1.4 interface at 0x98; [retest 47803379099](https://github.com/diogoteste45/PitayaNative/actions/runs/47803379099) passed all five SDK host modes and import test, including real captured quad geometry/guest texels. Android GPU readback still pending at snapshot.
+- Baseline 5616246d: [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47803872752), [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47803872893), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47803873055) green. Twelve Android instrumentation tests including textured quad GPU readback and diagnostic ZIP. [SDK APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47803872752/artifacts/16052698153).
+- 17959ce9: [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47806173091), [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47806173114), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47806173115) green. [Fully verified SDK APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47806173091/artifacts/16054306427) (before cube/cache work).
+- 08380dc6: [SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47807832570) seven SDK CTests + one import test green; [native ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47807832458) green after savedata test setup correction. [Coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/47807832570/artifacts/16053368355).
+- 713bd4b1: [native ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47808047464) 20/20 green including persistent shader cache, corruption fallback and changed shader keys. [SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47808047467) seven SDK modes + import test green; Android packaging and emulator not yet confirmed at this snapshot. [Coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/47808047467/artifacts/16054446521). [Failure/HLE frequency report](https://github.com/diogoteste45/PitayaNative/actions/runs/47808047467/artifacts/16052998931).
 
-## A–F ledger (requested 14 items)
+## A–H ledger
 
-| Step | Status | Evidence and remaining scope |
+| Step | State | What actually works / what remains |
 |---|---|---|
-| 1 GXM textures | Partial | Linear, Morton swizzled, 32x32 tiled conversion and format tests; U8/R8, RGB565, RGBA8, scalar F16/F32 decode. Texture init/binding, nearest/linear and wrap state, RGBA8 sampled draw path implemented. Cube, mipmaps, PVRTC missing. SDK quad capture/guest texel comparison green; actual GPU readback test pending at snapshot. |
-| 2 3D | Not implemented | One scene/indexed draw/context only. No depth/stencil, blending, dynamic raster state, multi-stream, uniform matrix execution or offscreen render targets. No rotating cube. |
-| 3 USSE | Partial | VMOV, literal F16 color, bounded UV passthrough and non-dependent sampler query profiles; validated SPIR-V and rejection tests. Bounded failed shader dumps. General float ALU, comparisons, select, loops and uniform lowering missing. |
-| 4 performance | Partial | Existing UUID-checked Vulkan pipeline cache, current staging and descriptor setup. No new persistent translated SPIR-V cache, async transfer ring, measured barrier optimization, or device performance result. |
-| 5 audio | Partial | MAIN PCM16 48 kHz mono/stereo, AAudio blocking output/drain on Android, explicit errors. Host SDK sine sample comparison passed; host sink is not audio playback. Resampling/mixing, guest clock integration and real Android playback verification missing. |
-| 6 input | Partial | Controller snapshot and analog fields; front/rear 0x90-byte touch snapshot/sampling tested in native CTest. No live Android touch routing, blocking touch read, per-game input mapping into a running guest or complete triggers. |
-| 7 coverage | Partial | ADC/SBC, limited logical operations, SSAT/USAT, VEXT/VZIP added and SDK assertions green. Original fixture now has five modes including audio/quad; not a broad game corpus. 95% goal not demonstrated. Failure reports preserved in CI. |
-| 8 kernel | Partial | Existing real threads, mutex/semaphore, new eventflag AND/OR, clear modes, timeout/delete wakeups. Native tests green. Full priority scheduling, lwmutex, condvar, MsgPipe, timers, LoadStartModule missing. |
-| 9 libc/modules | Partial | Existing memcpy/memset/RTC, guest malloc/calloc/free, memmove/memcmp, strcmp/strncmp/strcpy tested. printf/strto*/libm and AppUtil lifecycle not implemented; net/sysmodule unsupported named stubs. |
-| 10 play | Partial | Bundled SDK modes only, guest PC/last NID logged; not general game loading, continuous frames, pause/resume or crash UI. |
-| 11 ZIP | Working for tested subset | Launcher SAF export includes engine.log, missing-nids.txt, unsupported-instructions.txt, unsupported-usse.txt, device-vulkan.txt. Android instrumentation passed in 47801722622; actual user phone not tested. |
-| 12 FSR/FG/Turnip | Not implemented | No final offscreen compute graph or continuous frame stream. System Vulkan only; no custom driver loader. |
-| 13 private build | Template/guard verified | Copy-ready private workflows and instructions; public guard self-test passed in CI. Owner private repo not created or exercised. |
-| 14 final validation | Partial | Latest fully green SDK APK above; experimental quad revision still undergoing tests at snapshot. |
+| A CPU | Fixture target met; general CPU partial | CBZ/CBNZ, RSB, CMN, bounded indexed memory operands added. Original assembly includes FP/NEON and thread tests; independent VitaSDK C ABI/file fixture executes. Each original fixture is gated at 95% independent instruction census. No general game/ISA/dynamic coverage claim. |
+| B loader | Partial | PT_LOAD bounds/alignment and TLS template metadata validated. Existing plaintext loader; compact SCE relocation encodings 3–9, per-module TLS linking and multi-module reloc/link lifecycle not complete. |
+| C HLE | Partial | Guest-width strtol/strtoul, thread errno, realloc, strncpy, strchr/rchr and savedata file confinement tested. Original synchronization, audio, RTC, input and memory tests retained. Unknown NIDs logged, but complete kernel/libm/AppUtil/sysmodule lifecycle, true live input and other services are absent. |
+| D GXM | Partial | Quad GPU readback on baseline Android emulator. New static indexed cube (24 vertices, 36 indices) and bounded DF32 depth state captured in native SDK test. Real Vulkan depth attachment/compare/write and cube GPU pixel assertion added; Android cube execution pending at snapshot. One scene/draw/context, limited VMOV/texture shaders and single RGBA8 sampled upload; no stencil/blend/cull/dynamic viewport, multiple streams, general uniforms, rotating cube, PVRTC, mipmaps or full display queue. |
+| E performance | Partial | Existing device-UUID-checked Vulkan pipeline cache; new versioned persistent app-private translated SPIR-V cache (64 slots, full keys and corruption fallback), ARM64 unit test green. Async transfer ring, barrier tuning and device timing remain. |
+| F FSR/FG/Turnip | Not implemented | No continuous offscreen render graph, complete EASU/RCAS, frame generation or custom ICD loader. No placeholder advertised as working. |
+| G private build | Template ready | Phone instructions, private workflow templates and tracked-tree guard; no private repo provisioned/tested, no commercial executable used. |
+| H delivery | Partial | Public code pushed, research/reference docs and reports updated. New Android cube/cache CI completion must be checked; use only a fully green run as verified APK. |
 
-## Measured coverage and missing frequencies
+## Coverage — independent denominator
 
-[Green SDK report](https://github.com/diogoteste45/PitayaNative/actions/runs/47801722622/artifacts/16051596601): **441 decoded instructions, 1764/3212 executable bytes = 54.92%**; one intentionally missing synthetic NID 0xDEADBEEF, zero unsupported CPU instructions observed in successful logs. The expanded quad SELF was recompiled in [47802847990](https://github.com/diogoteste45/PitayaNative/actions/runs/47802847990/artifacts/16051762123): **618 decoded instructions, 2472/3996 executable bytes = 61.86%**, initial quad test failed; the same coverage and all five SDK host modes subsequently passed in 47803379099. Byte coverage includes stubs, literal data and padding in the denominator; neither figure is ISA coverage or 95% title compatibility. Failed previous CPU runs observed VEXT.64 alias; fixed by byte-width scaling in b60c67f7. No observed retail frequency; no commercial inputs. USSE word frequencies are counted only from observed failures, not invented for untested opcodes.
+| Original fixture | Decoded instructions / SDK objdump instruction rows | Raw executable bytes |
+|---|---:|---:|
+| Assembly, six modes | 678/679 (99.85%) | 2692/4332 (62.14%) |
+| Independent C ABI/file program | 137/138 (99.28%) | 548/1308 (41.90%) |
+| Combined | 815/817 (99.76%) | 3240/5640 (57.45%) |
 
-See [BLOCKERS](BLOCKERS.md) for attempts, [PRIVATE_BUILD](PRIVATE_BUILD.md) for phone setup. Earlier untextured GXM validation and native thread tests remain available in repository history.
+The oracle disassembles the original ELF with VitaSDK objdump; counts instruction address+width, excludes import stub sections and explicit data directives, reports unmatched and unexpected locations, and fails CI below 95% or for unexpected decoded locations. The previous 61.86% was raw segment-byte coverage, not the same denominator. Raw bytes include literal pools, padding and stubs. Static instruction coverage does not establish runtime path, ISA or retail title compatibility.
+
+Observed HLE call counts from SDK modes: sceGxmShaderPatcherRegisterProgram and sceGxmSyncObjectCreate 8 each; _sceKernelCreateSema and _sceKernelWaitSema 6 each; thread create/start/wait/delete and system time 5 each. These reflect test workload only, not game-wide priorities. Missing-opcode/USSE frequencies are measured only from test logs, never inferred. 0xDEADBEEF is an intentional synthetic missing import.
+
+See [research](RESEARCH.md), [references](REFERENCES.md), [blockers](BLOCKERS.md), [performance](PERF.md) and [private setup](PRIVATE_BUILD.md).

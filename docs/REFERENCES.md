@@ -23,3 +23,6 @@ Reference-only policy: no external implementation, opcode table, shader source o
 | [open-shacccg](https://github.com/frangarcj/open-shacccg) | MIT | Existing CI-only pinned dependency for original GXP test generation; not linked into APK |
 
 The previous CI already builds open-shacccg externally from a pinned revision, and embeds resulting shaders generated for original test inputs in its test-only guest artifact. This is distinct from importing upstream shader sources. Existing third-party submodules are not claimed to be original Pitaya code. This is a provenance record, not a legal clearance or an independent two-team clean-room audit.
+
+## Change review
+Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree, submodule, imported shader source or generated third-party implementation. New implementation and fixtures were written for this project using public ABI facts. Existing third-party dependencies remain separately licensed. This review covers this change set, not a formal independent clean-room audit of all history or patent clearance.
