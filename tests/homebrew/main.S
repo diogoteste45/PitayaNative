@@ -150,6 +150,29 @@ integer_probe:
   bne int_fail
   cmp r5,r3
   bne int_fail
+  mov r1,#3
+  mov r2,#5
+  cmp r1,r1
+  adcs r3,r1,r2
+  cmp r3,#9
+  bne int_fail
+  cmp r1,r1
+  sbcs r3,r2,r1
+  cmp r3,#2
+  bne int_fail
+  and r3,r1,r2
+  cmp r3,#1
+  bne int_fail
+  eor r3,r1,r2
+  cmp r3,#6
+  bne int_fail
+  mov r1,#255
+  ssat r3,#8,r1
+  cmp r3,#127
+  bne int_fail
+  usat r3,#4,r1
+  cmp r3,#15
+  bne int_fail
   mov r0,#0
   b int_done
 int_fail:
@@ -196,6 +219,26 @@ fp_probe:
   vst1.32 {d2,d3},[sp]
   ldr r0,[sp,#8]
   cmp r0,#60
+  bne fp_fail
+  mov r0,#3
+  vdup.8 q0,r0
+  mov r0,#7
+  vdup.8 q1,r0
+  vext.8 q2,q0,q1,#8
+  vst1.8 {d4,d5},[sp]
+  ldrb r0,[sp,#7]
+  cmp r0,#3
+  bne fp_fail
+  ldrb r0,[sp,#8]
+  cmp r0,#7
+  bne fp_fail
+  vzip.8 q0,q1
+  vst1.8 {d0,d1},[sp]
+  ldrb r0,[sp,#1]
+  cmp r0,#7
+  bne fp_fail
+  ldrb r0,[sp,#2]
+  cmp r0,#3
   bne fp_fail
   mov r0,#0
   b fp_done

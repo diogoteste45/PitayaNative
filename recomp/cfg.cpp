@@ -54,7 +54,7 @@ constexpr auto prefix=R"CPP(#include <cstdint>
 struct State {
   uint32_t r[16]{};
   uint8_t fp[256]{};uint32_t fpscr=0;
-  bool n=false,z=false,c=false,v=false;
+  bool n=false,z=false,c=false,v=false,q=false;
   uint8_t* mem=nullptr;
   uint32_t base=0;
   size_t size=0;
@@ -65,6 +65,21 @@ struct State {
   }
   uint32_t sub(uint32_t a,uint32_t b,bool flags){
     uint32_t x=a-b;if(flags){nz(x);c=a>=b;v=(((a^b)&(a^x))>>31)!=0;}return x;
+  }
+  uint32_t adc(uint32_t a,uint32_t b,bool flags){
+    auto wide=uint64_t(a)+b+uint32_t(c);auto signedWide=int64_t(int32_t(a))+int64_t(int32_t(b))+uint32_t(c);uint32_t x=uint32_t(wide);
+    if(flags){nz(x);c=wide>UINT32_MAX;v=signedWide>INT32_MAX||signedWide<INT32_MIN;}return x;
+  }
+  uint32_t sat(uint32_t value,unsigned width,bool sign){
+    auto x=int64_t(int32_t(value));auto hi=sign?(int64_t(1)<<(width-1))-1:(int64_t(1)<<width)-1;auto lo=sign?-(int64_t(1)<<(width-1)):0;
+    if(x<lo){x=lo;q=true;}if(x>hi){x=hi;q=true;}return uint32_t(x);
+  }
+  void vext(unsigned d,unsigned a,unsigned b,unsigned len,unsigned off){
+    uint8_t tmp[16];for(unsigned i=0;i<len;++i){unsigned j=i+off;tmp[i]=j<len?fp[a+j]:fp[b+j-len];}for(unsigned i=0;i<len;++i)fp[d+i]=tmp[i];
+  }
+  void vzip(unsigned a,unsigned b,unsigned len,unsigned lane){
+    uint8_t tmp[32];for(unsigned i=0;i<len;i+=lane)for(unsigned j=0;j<lane;++j){tmp[2*i+j]=fp[a+i+j];tmp[2*i+lane+j]=fp[b+i+j];}
+    for(unsigned i=0;i<len;++i){fp[a+i]=tmp[i];fp[b+i]=tmp[i+len];}
   }
   uint32_t shift(uint32_t x,uint32_t count,unsigned kind,bool set,bool byReg){
     if(byReg)count&=255u;
@@ -110,8 +125,8 @@ using Import = int(*)(void*,uint32_t,uint32_t,uint32_t*,uint8_t*,uint32_t,size_t
 extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint32_t base,size_t size,uint32_t budget,uint32_t start,Import call,void* ctx){
   if(!regs||!nzcv)return -3;
   State s;for(unsigned i=0;i<16;++i)s.r[i]=regs[i];s.mem=mem;s.base=base;s.size=size;
-  s.n=(*nzcv>>31)&1;s.z=(*nzcv>>30)&1;s.c=(*nzcv>>29)&1;s.v=(*nzcv>>28)&1;
-  auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28);return result;};
+  s.n=(*nzcv>>31)&1;s.z=(*nzcv>>30)&1;s.c=(*nzcv>>29)&1;s.v=(*nzcv>>28)&1;s.q=(*nzcv>>27)&1;
+  auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28)|(uint32_t(s.q)<<27);return result;};
 )CPP";
 }
 static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr){
@@ -352,6 +367,36 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     else if(id==ARM_INS_MUL&&(a.op_count==2||a.op_count==3)){
       auto dest=dst();op=dest+"="+(a.op_count==2?dest:val(1))+"*"+val(a.op_count-1)+";";
       if(a.update_flags)op+="s.nz("+dest+");";
+    }
+    else if((id==ARM_INS_ADC||id==ARM_INS_SBC)&&(a.op_count==2||a.op_count==3)){
+      auto d=dst(),lhs=a.op_count==2?d:val(1),rhs=val(a.op_count-1);
+      if(id==ARM_INS_SBC)rhs="~("+rhs+")";
+      op=fmt::format("{}=s.adc({},{},{});",d,lhs,rhs,a.update_flags?"true":"false");
+    }
+    else if((id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC||id==ARM_INS_MVN||id==ARM_INS_TST||id==ARM_INS_TEQ)){
+      bool test=id==ARM_INS_TST||id==ARM_INS_TEQ,unary=id==ARM_INS_MVN,flags=test||a.update_flags;
+      if((test||unary)?a.op_count!=2:(a.op_count!=2&&a.op_count!=3))fail();
+      // Flag-setting immediate ARM rotations need separate shifter carry handling.
+      if(flags&&a.operands[a.op_count-1].type!=ARM_OP_REG)fail();
+      auto rhs=val(a.op_count-1);
+      std::string expr;if(unary)expr="~("+rhs+")";
+      else{auto lhs=test?val(0):a.op_count==2?dst():val(1);auto oper=id==ARM_INS_ORR?"|":(id==ARM_INS_EOR||id==ARM_INS_TEQ)?"^":"&";expr="("+lhs+")"+oper+(id==ARM_INS_BIC?"~(":"(")+rhs+")";}
+      if(test)op="s.nz("+expr+");";
+      else{auto d=dst();op=d+"="+expr+";";if(flags)op+="s.nz("+d+");";}
+    }
+    else if((id==ARM_INS_SSAT||id==ARM_INS_USAT)&&a.op_count==3&&a.operands[1].type==ARM_OP_IMM){
+      unsigned bits=a.operands[1].imm;bool sign=id==ARM_INS_SSAT;if(bits>(sign?32u:31u)||(sign&&!bits))fail();
+      op=fmt::format("{}=s.sat({},{},{});",dst(),val(2),bits,sign?"true":"false");
+    }
+    else if(id==ARM_INS_VEXT&&a.op_count==4&&a.operands[3].type==ARM_OP_IMM){
+      auto d=fregister(a.operands[0].reg),x=fregister(a.operands[1].reg),y=fregister(a.operands[2].reg);unsigned off=a.operands[3].imm;
+      if((d.size!=8&&d.size!=16)||x.size!=d.size||y.size!=d.size||off>=d.size||!std::string(instruction->mnemonic).ends_with(".8"))fail();
+      op=fmt::format("s.vext({},{},{},{},{});",d.offset,x.offset,y.offset,d.size,off);
+    }
+    else if(id==ARM_INS_VZIP&&a.op_count==2){
+      auto x=fregister(a.operands[0].reg),y=fregister(a.operands[1].reg);auto m=std::string(instruction->mnemonic);unsigned lane=m.ends_with(".8")?1:m.ends_with(".16")?2:m.ends_with(".32")?4:0;
+      if(!lane||(x.size!=8&&x.size!=16)||x.size!=y.size||x.offset==y.offset)fail();
+      op=fmt::format("s.vzip({},{},{},{});",x.offset,y.offset,x.size,lane);
     }
     else if(id==ARM_INS_MOV&&a.op_count==2){auto dest=dst();op=dest+"="+val(1)+";";if(a.update_flags)op+="s.nz("+dest+");";}
     else if((id==ARM_INS_ADD||id==ARM_INS_SUB)&&(a.op_count==2||a.op_count==3)){
