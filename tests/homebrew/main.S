@@ -36,6 +36,9 @@ module_start:
   bl fp_probe
   cmp r0,#0
   bne fail
+  bl thread_probe
+  cmp r0,#0
+  bne fail
   ldr r0,=framebuffer
   ldr r1,=0xffa020f0
   ldr r2,=69632
@@ -184,8 +187,57 @@ fp_fail:
 fp_done:
   add sp,sp,#16
   bx lr
+ .align 2
+thread_probe:
+  push {r4,lr}
+  sub sp,sp,#16
+  ldr r0,=worker_name
+  ldr r1,=worker
+  mov r2,#64
+  mov r3,#16384
+  mov r4,#0
+  str r4,[sp]
+  str r4,[sp,#4]
+  str r4,[sp,#8]
+  bl sceKernelCreateThread
+  cmp r0,#0
+  blt th_fail
+  mov r4,r0
+  mov r1,#0
+  mov r2,#0
+  bl sceKernelStartThread
+  cmp r0,#0
+  bne th_fail
+  mov r0,r4
+  add r1,sp,#12
+  mov r2,#0
+  bl sceKernelWaitThreadEnd
+  cmp r0,#0
+  bne th_fail
+  ldr r0,[sp,#12]
+  cmp r0,#42
+  bne th_fail
+  mov r0,r4
+  bl sceKernelDeleteThread
+  cmp r0,#0
+  bne th_fail
+  mov r0,#0
+  b th_done
+th_fail:
+  mov r0,#95
+th_done:
+  add sp,sp,#16
+  pop {r4,pc}
+worker:
+  push {r4,lr}
+  mov r0,#42
+  bl sceKernelExitThread
+  mov r0,#99
+  pop {r4,pc}
 .ltorg
 .data
+worker_name: .asciz "pitaya-worker"
+.align 2
 .align 2
 frame_desc:
   .word 24, framebuffer, 512, 0, 480, 272

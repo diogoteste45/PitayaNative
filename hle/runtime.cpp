@@ -14,16 +14,16 @@ int32_t Imports::invoke(uint32_t nid,std::span<const uint32_t> a) const {
   if(sink)sink(message);else std::fprintf(stderr,"%s\n",message.c_str());
   return unsupported;
 }
-void Memory::attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart){
-  std::lock_guard guard(lock);if(data.empty()||heapStart>data.size()||uint64_t(guestBase)+data.size()>0x100000000ULL)throw std::runtime_error("guest memory attach");
-  external=data;base=guestBase;next=heapStart;
+void Memory::attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart,size_t reserve){
+  std::lock_guard guard(lock);if(data.empty()||reserve>data.size()||heapStart>data.size()-reserve||uint64_t(guestBase)+data.size()>0x100000000ULL)throw std::runtime_error("guest memory attach");
+  external=data;base=guestBase;next=heapStart;limit=data.size()-reserve;
 }
 uint32_t Memory::allocate(size_t n,size_t a){
   std::lock_guard guard(lock);
   if(!n || !a || (a&(a-1)) || a>4096)throw std::runtime_error("invalid allocation");
   if(next>std::numeric_limits<size_t>::max()-(a-1))throw std::bad_alloc();
   size_t p=(next+a-1)&~(a-1);
-  auto len=external.empty()?bytes.size():external.size();
+  auto len=external.empty()?bytes.size():limit;
   if(p>len || n>len-p || uint64_t(base)+p+n>UINT32_MAX)throw std::bad_alloc();
   next=p+n;return base+static_cast<uint32_t>(p);
 }

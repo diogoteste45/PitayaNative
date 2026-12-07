@@ -24,10 +24,10 @@ public:
   int32_t invoke(uint32_t nid,std::span<const uint32_t> args) const;
 };
 class Memory {
-  std::vector<uint8_t> bytes; std::span<uint8_t> external; uint32_t base=0; size_t next=0x1000; std::mutex lock;
+  std::vector<uint8_t> bytes; std::span<uint8_t> external; uint32_t base=0; size_t next=0x1000,limit=0; std::mutex lock;
 public:
   explicit Memory(size_t size):bytes(size){}
-  void attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart);
+  void attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart,size_t reserve=0);
   uint32_t allocate(size_t size,size_t alignment);
   std::span<uint8_t> view(uint32_t address,size_t size);
 };

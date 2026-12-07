@@ -45,14 +45,14 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   auto base=baseFn();auto size=sizeFn();if(size<4096||size>34*1024*1024||uint64_t(base)+size>UINT32_MAX){log("guest layout invalid");return false;}
   std::vector<uint8_t> memory(size);if(!init(memory.data(),size))return false;
   std::string trace;Bridge bridge([&](auto s){log(s);trace+=s+"\n";});
-  bridge.attach(memory.data(),base,size,heapFn());
+  bridge.attach(memory.data(),base,size,heapFn());bridge.run=entry;
   uint32_t r[16]{},f=0;r[13]=base+uint32_t(size)-16;r[14]=0xffffffff;
   auto status=entry(r,&f,memory.data(),base,size,sdk?1000000u:10000u,0,Bridge::call,&bridge);
   bool ok=status==0&&r[0]==(sdk?0u:0xffffffffu)&&trace.find("call _sceKernelCreateSema")!=std::string::npos&&trace.find("call _sceKernelWaitSema")!=std::string::npos;
   if(sdk){
     const auto& frame=bridge.kernel.frame;
     bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;
-    ok=ok&&pixels&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos&&trace.find("call _sceDisplaySetFrameBuf")!=std::string::npos;
+    ok=ok&&pixels&&trace.find("guest worker completed status=2")!=std::string::npos&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos&&trace.find("call _sceDisplaySetFrameBuf")!=std::string::npos;
     if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;}
   }
   else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;

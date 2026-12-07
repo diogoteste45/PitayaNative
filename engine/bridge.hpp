@@ -1,14 +1,33 @@
 #pragma once
 #include "kernel.hpp"
 #include <cstddef>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 namespace pitaya::engine {
 struct Bridge {
-  hle::Kernel kernel;
+  std::mutex logLock;
   std::function<void(const std::string&)> logger;
+  hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
-  bool exited=false;int32_t exitCode=0;
-  explicit Bridge(std::function<void(const std::string&)> logger):kernel(0,logger),logger(std::move(logger)){}
-  void attach(uint8_t* mem,uint32_t base,size_t size,size_t heapStart){kernel.memory.attach({mem,size},base,heapStart);}
+  std::atomic<bool> exited=false;std::atomic<int32_t> exitCode=0;
   static int call(void* ctx,uint32_t library,uint32_t nid,uint32_t* regs,uint8_t* mem,uint32_t base,size_t size);
+  using Entry=int(*)(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&call),void*);
+  struct Thread {
+    std::mutex lock;std::condition_variable cv;std::thread host;
+    uint32_t address=0,stack=0,stackSize=0,tls=0,priority=0;
+    bool started=false,done=false;
+    int32_t result=0;
+  };
+  std::mutex threadLock;
+  std::unordered_map<uint32_t,std::shared_ptr<Thread>> threads;
+  uint32_t nextThread=2,mainTls=0;
+  Entry run=nullptr;uint8_t* guestMemory=nullptr;uint32_t guestBase=0;size_t guestSize=0;
+  static thread_local uint32_t currentThread;
+  explicit Bridge(std::function<void(const std::string&)> sink):logger(std::move(sink)),kernel(0,[this](const std::string& s){record(s);}){}
+  ~Bridge();
+  void record(const std::string& s){std::lock_guard g(logLock);if(logger)logger(s);}
+  void attach(uint8_t* mem,uint32_t base,size_t size,size_t heapStart){guestMemory=mem;guestBase=base;guestSize=size;kernel.memory.attach({mem,size},base,heapStart,65536);}
+  int32_t thread_call(uint32_t nid,std::span<const uint32_t> args);
 };
 }

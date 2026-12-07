@@ -1,20 +1,93 @@
 #include "bridge.hpp"
 #include <array>
 #include <cstdio>
+#include <algorithm>
+#include <cstring>
 namespace pitaya::engine {
+thread_local uint32_t Bridge::currentThread=1;
+namespace {
+constexpr int32_t invalid=int32_t(0x80020005u),unknown=int32_t(0x80028021u),notDormant=int32_t(0x80028028u),timeout=int32_t(0x80028005u),noMemory=int32_t(0x8002710bu);
+uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
+void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
+}
+Bridge::~Bridge(){
+  // No guest or guest library is released until every bounded worker returns.
+  std::vector<std::shared_ptr<Thread>> all;
+  {std::lock_guard g(threadLock);for(auto& [id,t]:threads)all.push_back(t);}
+  for(auto& t:all)if(t->host.joinable())t->host.join();
+}
+int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
+ try{
+  if(nid==0x0FB972F9){record("[HLE] call sceKernelGetThreadId");return int32_t(currentThread);}
+  if(nid==0xB295EB61){record("[HLE] call sceKernelGetTLSAddr");if(a[0]>=64)return 0;
+    std::lock_guard g(threadLock);uint32_t* tls=&mainTls;
+    if(currentThread!=1){auto it=threads.find(currentThread);if(it==threads.end())return 0;tls=&it->second->tls;}
+    if(!*tls){*tls=kernel.memory.allocate(256,16);auto b=kernel.memory.view(*tls,256);std::fill(b.begin(),b.end(),0);}
+    return int32_t(*tls+a[0]*4);
+  }
+  if(nid==0xC5C11EE7||nid==0xC0FAF6A3){
+    record("[HLE] call sceKernelCreateThread");
+    if(!run||!a[1]||a[3]<4096||a[3]>512*1024||a[4]||a[5]||a[6])return invalid;
+    std::lock_guard g(threadLock);
+    if(threads.size()>=16)return noMemory;
+    auto t=std::make_shared<Thread>();t->address=a[1];t->stackSize=(a[3]+15)&~15u;t->priority=a[2];t->stack=kernel.memory.allocate(t->stackSize,16);
+    auto b=kernel.memory.view(t->stack,t->stackSize);std::fill(b.begin(),b.end(),0);auto id=nextThread++;threads.emplace(id,t);return int32_t(id);
+  }
+  std::shared_ptr<Thread> t;
+  {std::lock_guard g(threadLock);auto it=threads.find(a[0]);if(it==threads.end())return unknown;t=it->second;}
+  if(nid==0xF08DE149||nid==0xC30B1745){
+    record("[HLE] call sceKernelStartThread");
+    std::lock_guard g(t->lock);if(t->started)return notDormant;
+    if(a[1]>t->stackSize/2)return invalid;
+    auto argp=t->stack+t->stackSize-((a[1]+15)&~15u);
+    if(a[1]){auto src=kernel.memory.view(a[2],a[1]);auto dest=kernel.memory.view(argp,a[1]);std::memmove(dest.data(),src.data(),a[1]);}
+    uint32_t id=a[0],len=a[1];
+    t->started=true;
+    try{t->host=std::thread([this,t,id,len,argp]{
+      currentThread=id;uint32_t r[16]{},f=0;r[0]=len;r[1]=len?argp:0;r[13]=argp-16;r[14]=0xffffffffu;
+      int status=-3;try{status=run(r,&f,guestMemory,guestBase,guestSize,1000000,t->address,call,this);}catch(...){}
+      {std::lock_guard g(t->lock);t->result=(status==0||status==2)?int32_t(r[0]):status;t->done=true;}
+      record("[HLE] guest worker completed status="+std::to_string(status));t->cv.notify_all();
+    });}catch(...){t->started=false;throw;}return 0;
+  }
+  if(nid==0xDDB395A9||nid==0xEA5C52F5){
+    record("[HLE] call sceKernelWaitThreadEnd");if(a[0]==currentThread)return invalid;
+    std::unique_lock g(t->lock);if(!t->started)return int32_t(0x80028027u);
+    uint32_t us=a[2]?word(kernel.memory,a[2]):5000000;
+    if(us>5000000)return invalid;
+    auto now=std::chrono::steady_clock::now();
+    bool ok=t->cv.wait_for(g,std::chrono::microseconds(us),[&]{return t->done;});
+    if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();put(kernel.memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
+    if(!ok)return timeout;if(a[1])put(kernel.memory,a[1],uint32_t(t->result));return 0;
+  }
+  if(nid==0x1BBDE3D9){
+    record("[HLE] call sceKernelDeleteThread");std::unique_lock g(t->lock);
+    if(t->started&&!t->done)return notDormant;
+    if(t->host.joinable())t->host.join();
+    std::lock_guard mapLock(threadLock);threads.erase(a[0]);return 0;
+  }
+  if(nid==0xBD0139F2){record("[HLE] call sceKernelChangeThreadPriority");return invalid;} // no pretend OS priority mapping
+  return invalid;
+ }catch(const std::bad_alloc&){return noMemory;}catch(const std::exception& e){record(std::string("[HLE] thread error: ")+e.what());return invalid;}
+}
+
 int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,uint32_t,size_t){
   if(!ctx||!r)return -4;
   auto& self=*static_cast<Bridge*>(ctx);
   std::array<uint32_t,8> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
-  unsigned extra=(nid==0x0D76458E||nid==0x1BD67366)?1:0;
+  unsigned extra=(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);
   try{for(unsigned i=0;i<extra;++i){if(uint64_t(r[13])+4*i>UINT32_MAX)return -2;auto b=self.kernel.memory.view(r[13]+4*i,4);for(unsigned j=0;j<4;++j)args[4+i]|=uint32_t(b[j])<<(8*j);}}
   catch(const std::exception&){return -2;}
   if(nid==0xF4EE4FA9){
     auto us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-self.started).count());
-    r[0]=uint32_t(us);r[1]=uint32_t(us>>32);if(self.logger)self.logger("[HLE] call sceKernelGetSystemTimeWide");return 0;
+    r[0]=uint32_t(us);r[1]=uint32_t(us>>32);self.record("[HLE] call sceKernelGetSystemTimeWide");return 0;
   }
-  if(nid==0x7595D9AA||nid==0xC053DC6B){if(self.logger)self.logger("[HLE] call sceKernelExitProcess");self.exited=true;self.exitCode=int32_t(r[0]);return 1;}
+  if(nid==0x7595D9AA||nid==0xC053DC6B){self.record("[HLE] call sceKernelExitProcess");self.exited=true;self.exitCode=int32_t(r[0]);return 1;}
+  if(nid==0x0C8A38E1){self.record("[HLE] call sceKernelExitThread");return 2;}
+  switch(nid){
+    case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:r[0]=uint32_t(self.thread_call(nid,args));return 0;
+  }
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));return 0;
 }
