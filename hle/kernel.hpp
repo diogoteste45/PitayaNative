@@ -1,6 +1,7 @@
 #pragma once
 #include "runtime.hpp"
 #include "gxm_runtime.hpp"
+#include "audio.hpp"
 #include <memory>
 #include <stdexcept>
 #include <fstream>
@@ -34,6 +35,7 @@ public:
   Imports imports;
   Memory memory;
   Gxm gxm;
+  Audio audio;
   Controller controller;
   Display display;
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};

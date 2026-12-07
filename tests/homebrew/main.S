@@ -10,6 +10,8 @@ module_start:
   push {r4-r6,lr}
   sub sp,sp,#8
   mov r5,r0
+  cmp r5,#3
+  beq sdk_audio_only
   mov r0,#0
   mov r1,#0
   mov r2,#1
@@ -67,6 +69,11 @@ fill_bottom:
   mov r1,#1
   mov r2,#0
   bl _sceDisplaySetFrameBuf
+  cmp r0,#0
+  bne fail
+  b sdk_success
+sdk_audio_only:
+  bl audio_probe
   cmp r0,#0
   bne fail
 sdk_success:
@@ -402,8 +409,101 @@ gxm_fail:
 gxm_done:
   add sp,sp,#24
   pop {r4,pc}
+ .align 2
+audio_probe:
+  push {r4,lr}
+  mov r0,#0
+  mov r1,#64
+  ldr r2,=48000
+  mov r3,#1
+  bl sceAudioOutOpenPort
+  cmp r0,#0
+  blt audio_fail
+  mov r4,r0
+  ldr r1,=audio_pcm
+  bl sceAudioOutOutput
+  cmp r0,#0
+  bne audio_fail
+  mov r0,r4
+  mov r1,#0
+  bl sceAudioOutOutput
+  cmp r0,#0
+  bne audio_fail
+  mov r0,r4
+  bl sceAudioOutReleasePort
+  pop {r4,pc}
+audio_fail:
+  mov r0,#1
+  pop {r4,pc}
 .ltorg
 .data
+.balign 4
+audio_pcm:
+  .hword 0,0
+  .hword 1960,-1960
+  .hword 3902,-3902
+  .hword 5806,-5806
+  .hword 7654,-7654
+  .hword 9428,-9428
+  .hword 11111,-11111
+  .hword 12688,-12688
+  .hword 14142,-14142
+  .hword 15460,-15460
+  .hword 16629,-16629
+  .hword 17638,-17638
+  .hword 18478,-18478
+  .hword 19139,-19139
+  .hword 19616,-19616
+  .hword 19904,-19904
+  .hword 20000,-20000
+  .hword 19904,-19904
+  .hword 19616,-19616
+  .hword 19139,-19139
+  .hword 18478,-18478
+  .hword 17638,-17638
+  .hword 16629,-16629
+  .hword 15460,-15460
+  .hword 14142,-14142
+  .hword 12688,-12688
+  .hword 11111,-11111
+  .hword 9428,-9428
+  .hword 7654,-7654
+  .hword 5806,-5806
+  .hword 3902,-3902
+  .hword 1960,-1960
+  .hword 0,0
+  .hword -1960,1960
+  .hword -3902,3902
+  .hword -5806,5806
+  .hword -7654,7654
+  .hword -9428,9428
+  .hword -11111,11111
+  .hword -12688,12688
+  .hword -14142,14142
+  .hword -15460,15460
+  .hword -16629,16629
+  .hword -17638,17638
+  .hword -18478,18478
+  .hword -19139,19139
+  .hword -19616,19616
+  .hword -19904,19904
+  .hword -20000,20000
+  .hword -19904,19904
+  .hword -19616,19616
+  .hword -19139,19139
+  .hword -18478,18478
+  .hword -17638,17638
+  .hword -16629,16629
+  .hword -15460,15460
+  .hword -14142,14142
+  .hword -12688,12688
+  .hword -11111,11111
+  .hword -9428,9428
+  .hword -7654,7654
+  .hword -5806,5806
+  .hword -3902,3902
+  .hword -1960,1960
+.balign 4
 worker_name: .asciz "pitaya-worker"
 .align 2
 .align 2

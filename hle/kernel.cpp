@@ -211,9 +211,9 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x6DC1F0D8,"memset",3,set);bind(0x632980D7,"sceClibMemset",3,set);
   bind(0x8AECC873,"strlen",1,[this](auto a)->int32_t{for(uint32_t i=0;i<1048576;++i){if(uint64_t(a[0])+i>UINT32_MAX)return invalid;if(!memory.view(a[0]+i,1)[0])return int32_t(i);}return invalid;});
   bind(0x9CC2BFDF,"sceClibMemcmp",3,[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto x=memory.view(a[0],a[2]),y=memory.view(a[1],a[2]);return std::memcmp(x.data(),y.data(),x.size());});
-  imports.name(0x5BC341E4,"sceAudioOutOpenPort");
-  imports.name(0x02DB3F5F,"sceAudioOutOutput");
-  imports.name(0x69E2E6B5,"sceAudioOutReleasePort");
+  bind(0x5BC341E4,"sceAudioOutOpenPort",4,[this](auto a){return audio.open(a[0],a[1],a[2],a[3]);});
+  bind(0x02DB3F5F,"sceAudioOutOutput",2,[this](auto a){return audio.output(memory,a[0],a[1]);});
+  bind(0x69E2E6B5,"sceAudioOutReleasePort",1,[this](auto a){return audio.release(a[0]);});
   imports.name(0xEB03E265,"sceNetInit");imports.name(0xEA3CC286,"sceNetTerm");imports.name(0xF084FCE3,"sceNetSocket");
   imports.name(0x79A0160A,"sceSysmoduleLoadModule");imports.name(0x53099B7A,"sceSysmoduleIsLoaded");imports.name(0x31D87805,"sceSysmoduleUnloadModule");
   imports.name(0xFF082DF0,"sceTouchPeek");

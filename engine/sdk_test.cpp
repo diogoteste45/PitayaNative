@@ -7,7 +7,7 @@ extern "C" size_t pitaya_guest_size(),pitaya_guest_heap();
 extern "C" bool pitaya_guest_init(uint8_t*,size_t);
 extern "C" int pitaya_guest_run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 int main(int argc,char** argv){
- unsigned mode=argc==2?unsigned(std::stoi(argv[1])):0;if(mode>2)return 1;
+ unsigned mode=argc==2?unsigned(std::stoi(argv[1])):0;if(mode>3)return 1;
  std::string logs;Bridge bridge([&](auto s){logs+=s+"\n";});
  std::vector<uint8_t> memory(pitaya_guest_size());
  if(!pitaya_guest_init(memory.data(),memory.size()))return 1;
@@ -16,6 +16,12 @@ int main(int argc,char** argv){
  auto status=pitaya_guest_run(r,&f,memory.data(),base,memory.size(),1000000,0,Bridge::call,&bridge);
   bridge.finish_threads();
  std::cout<<logs<<"SDK mode="<<mode<<"\nSDK homebrew status="<<status<<" r0="<<r[0]<<" pc="<<std::hex<<r[15]<<"\n";
+ if(mode==3){
+  auto pcm=bridge.kernel.audio.samples();
+  bool ok=pcm.size()==128&&pcm[0]==0&&pcm[32]==20000&&pcm[33]==-20000&&pcm[96]==-20000&&pcm[97]==20000;
+  if(ok)std::cout<<"SDK audio PCM sine samples verified (host sink)\n";
+  return status||r[0]||!ok||logs.find("call sceAudioOutReleasePort")==std::string::npos;
+ }
  const auto& frame=bridge.kernel.frame;
  bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;
  if(pixels)std::cout<<"SDK guest framebuffer verified: 480x272, two colors\n";
