@@ -50,11 +50,13 @@ void Bridge::finish_threads(){
 int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
  try{
   if(nid==0x0FB972F9){record("[HLE] call sceKernelGetThreadId");return int32_t(currentThread);}
-  if(nid==0xB295EB61){record("[HLE] call sceKernelGetTLSAddr");if(a[0]>=64)return 0;
+  if(nid==0xB295EB61||nid==0xBACA6891){
+    bool specified=nid==0xBACA6891;record(specified?"[HLE] call sceKernelGetThreadTLSAddr":"[HLE] call sceKernelGetTLSAddr");
+    uint32_t thread=specified?a[0]:currentThread,key=specified?a[1]:a[0];if(key>=64)return 0;
     std::lock_guard g(threadLock);uint32_t* tls=&mainTls;
-    if(currentThread!=1){auto it=threads.find(currentThread);if(it==threads.end())return 0;tls=&it->second->tls;}
+    if(thread!=1){auto it=threads.find(thread);if(it==threads.end())return 0;tls=&it->second->tls;}
     if(!*tls){*tls=kernel.memory.allocate(256,16);auto b=kernel.memory.view(*tls,256);std::fill(b.begin(),b.end(),0);}
-    return int32_t(*tls+a[0]*4);
+    return int32_t(*tls+key*4);
   }
   if(nid==0xC5C11EE7||nid==0xC0FAF6A3){
     record("[HLE] call sceKernelCreateThread");
@@ -119,7 +121,7 @@ const char* Bridge::direct_import_status(uint32_t nid){
  switch(nid){
  case 0xBD0139F2:return "stub"; // explicitly rejects priority change
  case 0xA604764A:case 0x99BA173E:case 0xF4EE4FA9:case 0x7595D9AA:case 0xC053DC6B:case 0x0C8A38E1:
- case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0x0FB972F9:case 0xB295EB61:return "hle";
+ case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:return "hle";
  default:return nullptr;
  }
 }
@@ -143,7 +145,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   if(nid==0x7595D9AA||nid==0xC053DC6B){self.record("[HLE] call sceKernelExitProcess");self.exited=true;self.exitCode=int32_t(r[0]);return 1;}
   if(nid==0x0C8A38E1){self.record("[HLE] call sceKernelExitThread");return 2;}
   switch(nid){
-    case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:r[0]=uint32_t(self.thread_call(nid,args));return 0;
+    case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));return 0;

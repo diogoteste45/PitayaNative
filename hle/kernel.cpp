@@ -136,6 +136,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0x7595D9AA,"sceKernelExitProcess");
   imports.name(0xC053DC6B,"_sceKernelExitProcessForUser");
   imports.name(0x0FB972F9,"sceKernelGetThreadId");
+  imports.name(0xBACA6891,"sceKernelGetThreadTLSAddr");
+  imports.name(0xB295EB61,"sceKernelGetTLSAddr");
   bind(0xB0F1E4EC,"sceGxmInitialize",1,[this](auto a){return gxm.invoke(0xB0F1E4EC,a);});
   bind(0xE84CE5B4,"sceGxmCreateContext",2,[this](auto a){return gxm.invoke(0xE84CE5B4,a);});
   bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});

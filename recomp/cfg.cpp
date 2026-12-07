@@ -219,8 +219,9 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op="if("+val(0)+(id==ARM_INS_CBZ?"==0":"!=0")+"){"+go(target)+"}";
     }
     else if(id==ARM_INS_B&&a.op_count==1&&a.operands[0].type==ARM_OP_IMM){auto target=(uint32_t(a.operands[0].imm)&~1u)|uint32_t(thumb);enqueue(target);op=go(target);falls=cond!="true";}
-    else if(id==ARM_INS_MRC&&!thumb&&instruction->size==4){
+    else if(id==ARM_INS_MRC&&instruction->size==4){
       uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
+      if(thumb)raw=(raw<<16)|(raw>>16); // T32 is stored as two little-endian halfwords.
       // MRC p15,0,Rt,c13,c0,3 reads the user read-only thread pointer.
       if((raw&0x0fff0fffu)!=0x0e1d0f70u||((raw>>12)&15)==15)fail();
       op=fmt::format("if(!guest_tls_pointer)return finish(-2);s.r[{}]=guest_tls_pointer;",(raw>>12)&15);
