@@ -28,7 +28,21 @@ No commercial game or dump used. Native Linux ARM64 CTest, Android ARM64 packagi
 
 [APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058183481) · [Instrumentation XML and logs](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058423339). Test names include guestSineAudioDrain, fsrFinalFramebufferReference, invalidCustomDriverFallsBackToSystem, nativeSnapshotRecordsActualFixture and exportHasReports. GPU = SwiftShader Device (Subzero), Vulkan API 1.3.0, driverVersion 0x1400000. No physical Adreno test.
 
-Later commits e921e8c add an original GXM color attachment → EASU → RCAS → present route and batch identical storage-image layout transitions; 04a7f07 adds a reproducible scalar horizontal-edge CPU oracle plus an ELF-without-Vulkan-exports fallback case. These are implemented but require completed new CI before calling them verified.
+### Fully green follow-up e921e8c (GXM FSR)
+ 
+| Job | Result |
+|---|---|
+| [Linux ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47819776008/job/146630998991) | Success |
+| [Desktop](https://github.com/diogoteste45/PitayaNative/actions/runs/47819776010/job/146630999887) | Success |
+| [Standard Android ARM64 package](https://github.com/diogoteste45/PitayaNative/actions/runs/47819776010/job/146630999146) | Success |
+| [Standard Android x86_64 emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47819776010/job/146631959952) | Success |
+| [VitaSDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/job/146630999223) | Success |
+| [SDK Android ARM64 package](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/job/146631872646) | Success |
+| [SDK Android x86_64 emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/job/146633147547) | Success, 21 tests |
+
+[Verified ARM64 SDK APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/artifacts/16059058637) · [SDK instrumentation logs/XML](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/artifacts/16058564491). Actual log: `FSR EASU + RCAS GXM offscreen frame verified and presented`. 2 draws, 2 compute dispatches, 9 barrier calls, one 16-byte texture upload. The 480×272 SceDisplay → 960×544 reference still has maximum channel error 0/255 (limit 2), and now 10 rather than 11 explicit barrier calls. No general multi-draw/continuous renderer claim.
+
+04a7f07 adds a reproducible scalar horizontal-edge CPU oracle plus an ELF-without-Vulkan-exports fallback case. Its [desktop](https://github.com/diogoteste45/PitayaNative/actions/runs/47820250133/job/146632610053) and [standard Android emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47820250133/job/146634151574) completed successfully. Subsequent 568dbfa adds Vulkan driverName/driverInfo lookup through optional properties2; all-job results for that revision must be checked separately. A valid custom Turnip on physical Android is still unverified.
 
 ### Observed instruction/NID frequency, sorted (ea0ecf7)
 

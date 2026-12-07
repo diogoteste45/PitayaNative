@@ -36,3 +36,15 @@ The original 2/4bpp SDK texture-upload fixtures also passed their host-side HLE-
 | FSR SceDisplay, reference | 1 | 1 | 522240 | 11 | 2 | 192863 | 2896 | 118 | 231456 | 21338 |
 
 Source: log timestamps 12:26:25–12:26:47 UTC. Times are wall-clock CPU intervals, cumulative upload time as named, include emulator/presentation overhead; not GPU timestamps, benchmark medians, or Adreno FPS. Reused cube frame uploads zero bytes and makes only three explicit readback barriers. Input staging reuse has no new buffer allocation after the three slots fill. Measured FSR has 11 explicit barrier calls; e921e8c batches two independent initial image transitions into one vkCmdPipelineBarrier call (expected 10 on identical SceDisplay diagnostic, with unchanged synchronization). New CI will establish observed count. No speedup inferred from the call count alone. No physical device performance claims.
+
+## Measured follow-up: e921e8c, x86_64 Android / SwiftShader
+
+Source: [SDK emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/job/146633147547), [logs/XML](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/artifacts/16058564491).
+
+| Mode | Draws | Uploads | Bytes | Barrier calls | Dispatches | Init CPU µs | Cumulative upload CPU µs | Acquire/record CPU µs | Submit/present/wait CPU µs | Readback CPU µs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| GXM offscreen FSR | 2 | 1 | 16 | 9 | 2 | 80890 | 1012 | 124 | 197026 | 9886 |
+| SceDisplay FSR | 1 | 1 | 522240 | 10 | 2 | 203571 | 5765 | 116 | 210055 | 57520 |
+| Cube, reused frame 2 | 1 | 0 | 0 | 3 | 0 | 57094 | 396 | 2385 | 4182 | 33 |
+
+The SceDisplay first-frame explicit barrier count actually fell from 11 to 10, with the same 0/255 maximum channel error (limit 2). GXM quadrant readback passed. Timing variation across CI runners is not a speedup measurement. No GPU timestamp or Adreno performance claims.
