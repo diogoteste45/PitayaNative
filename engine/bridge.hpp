@@ -34,6 +34,7 @@ struct Bridge {
   size_t moduleTlsSize=0;TlsInit moduleTlsInit=nullptr;TlsSet moduleTlsSet=nullptr;
   bool configure_tls(size_t size,TlsInit init,TlsSet set);
   uint32_t allocate_module_tls();
+  void* localGuest=nullptr;
   bool closing=false;
   Entry run=nullptr;uint8_t* guestMemory=nullptr;uint32_t guestBase=0;size_t guestSize=0;
   static thread_local uint32_t currentThread;
