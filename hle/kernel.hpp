@@ -49,7 +49,7 @@ public:
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};
   Frame frame;
   int64_t seek(uint32_t fd,int64_t offset,uint32_t whence);
-  void mount(std::filesystem::path app,std::filesystem::path data){filesystem=std::make_unique<Filesystem>(std::move(app),std::move(data));}
+  void mount(std::filesystem::path app,std::filesystem::path data,std::string titleId={},std::function<int(const std::string&)> opener={}){filesystem=std::make_unique<Filesystem>(std::move(app),std::move(data),std::move(titleId),std::move(opener));}
   explicit Kernel(size_t bytes,std::function<void(const std::string&)> logger={});
 };
 }

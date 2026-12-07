@@ -1,4 +1,6 @@
 #include "runtime.hpp"
+#include <cerrno>
+#include <system_error>
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -77,21 +79,65 @@ uint32_t Event::snapshot(){std::lock_guard lk(m);return bits;}
 bool Event::wait_all(uint32_t mask,std::chrono::milliseconds t){
   if(!mask)return false;std::unique_lock lk(m);return cv.wait_for(lk,t,[&]{return (bits&mask)==mask;});
 }
-Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)),savedata(data/"savedata"){}
-bool Filesystem::writable(const std::string& guest)const{return guest.starts_with("ux0:/data/")||guest.starts_with("savedata0:/");}
+namespace {
+std::string lower_ascii(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return s;}
+[[noreturn]] void fs_error(int code){throw std::system_error(code,std::generic_category());}
+std::filesystem::path checked_relative(const std::string& rel){
+ if(rel.size()>1024||rel.find('\\')!=std::string::npos||rel.find(char(0))!=std::string::npos)fs_error(EINVAL);
+ std::filesystem::path p(rel);if(p.is_absolute())fs_error(EACCES);
+ for(auto& part:p)if(part=="..")fs_error(EACCES);
+ return p;
+}
+std::filesystem::path insensitive(const std::filesystem::path& root,const std::string& rel){
+ auto current=root;for(auto& part:checked_relative(rel)){
+   if(part.empty()||part==".")continue;
+   std::error_code ec;auto exact=current/part;
+   std::filesystem::path selected;unsigned matches=0;
+   if(std::filesystem::is_directory(current,ec)){
+     for(auto& entry:std::filesystem::directory_iterator(current)){
+       if(lower_ascii(entry.path().filename().string())==lower_ascii(part.string())){selected=entry.path();if(++matches>1)fs_error(EINVAL);}
+     }
+   }
+   current=matches?selected:exact;
+   auto status=std::filesystem::symlink_status(current,ec);if(std::filesystem::is_symlink(status))fs_error(EACCES);
+ }
+ return current;
+}
+}
+Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d,std::string titleId,std::function<int(const std::string&)> opener):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)),savedata(data/"savedata"),title(lower_ascii(std::move(titleId))),readOnlyOpen(std::move(opener)){
+ if(!title.empty()&&(title.size()!=9||title.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789")!=std::string::npos))fs_error(EINVAL);
+ if(std::filesystem::is_symlink(std::filesystem::symlink_status(savedata)))fs_error(EACCES);
+}
+bool Filesystem::is_app(const std::string& guest)const{
+ auto g=lower_ascii(guest);return g=="app0:"||g.starts_with("app0:/")||g=="ux0:/app"||g.starts_with("ux0:/app/");
+}
+std::string Filesystem::app_relative(const std::string& guest)const{
+ auto g=lower_ascii(guest);std::string rel;
+ if(g=="app0:"||g=="app0:/")return {};
+ if(g.starts_with("app0:/"))rel=guest.substr(6);
+ else if(g=="ux0:/app"||g=="ux0:/app/"){if(!title.empty())fs_error(ENOENT);return {};}
+ else if(g.starts_with("ux0:/app/")){
+   rel=guest.substr(9);
+   if(!title.empty()){
+      auto slash=rel.find('/');if(lower_ascii(rel.substr(0,slash))!=title)fs_error(ENOENT);
+      rel=slash==std::string::npos?std::string{}:rel.substr(slash+1);
+   }
+ }else fs_error(ENOENT);
+ checked_relative(rel);return rel;
+}
+int Filesystem::open_app(const std::string& guest)const{
+ auto rel=app_relative(guest);if(rel.empty())return -EISDIR;
+ return readOnlyOpen?readOnlyOpen(rel):-ENOSYS;
+}
+bool Filesystem::writable(const std::string& guest)const{auto g=lower_ascii(guest);return g.starts_with("ux0:/data/")||g.starts_with("savedata0:/");}
 std::filesystem::path Filesystem::resolve(const std::string& guest) const {
-  const std::filesystem::path* root=nullptr;std::string rel;
-  if(guest=="ux0:/app"){root=&app;}else if(guest.starts_with("ux0:/app/")){root=&app;rel=guest.substr(9);}
-  else if(guest=="ux0:/data"){root=&data;}else if(guest.starts_with("ux0:/data/")){root=&data;rel=guest.substr(10);}
-  else if(guest=="savedata0:/"||guest=="savedata0:"){root=&savedata;}else if(guest.starts_with("savedata0:/")){root=&savedata;rel=guest.substr(11);}
-  else throw std::runtime_error("unmapped mount");
-  std::filesystem::path p(rel);
-  if(p.is_absolute())throw std::runtime_error("absolute path");
-  for(const auto& part:p)if(part=="..")throw std::runtime_error("path escape");
-  auto resolved=std::filesystem::weakly_canonical(*root/p);
-  auto [i,j]=std::mismatch(root->begin(),root->end(),resolved.begin(),resolved.end());
-  if(i!=root->end())throw std::runtime_error("path escape");
-  return resolved;
+  auto g=lower_ascii(guest);
+  if(is_app(guest)){if(readOnlyOpen)fs_error(ENOSYS);return insensitive(app,app_relative(guest));}
+  if(g=="ux0:/data")return data;
+  if(g.starts_with("ux0:/data/"))return insensitive(data,guest.substr(10));
+  if(g=="savedata0:/"||g=="savedata0:")return savedata;
+  if(g.starts_with("savedata0:/"))return insensitive(savedata,guest.substr(11));
+  fs_error(ENOENT);
 }
 std::filesystem::path Filesystem::mutation_path(const std::string& guest)const{
   if(!writable(guest))throw std::runtime_error("read-only mount");

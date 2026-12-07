@@ -182,6 +182,10 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   auto open=[this](auto a)->int32_t{
     if(!filesystem||!(a[1]&3u)||(a[1]&~0xf03u))return io_error(EINVAL);
     auto guest=guest_string(a[0]);if(a[1]!=1&&!filesystem->writable(guest))return io_error(EACCES);
+    if(filesystem->external_app()&&filesystem->is_app(guest)){
+      int fd=filesystem->open_app(guest);if(fd<0)return io_error(-fd);
+      auto f=std::make_shared<File>(fd);return int32_t(insert(files,f));
+    }
     auto path=filesystem->resolve(guest);
     int flags=(a[1]&3u)==1?O_RDONLY:(a[1]&3u)==2?O_WRONLY:O_RDWR;
     if(a[1]&0x100)flags|=O_APPEND;if(a[1]&0x200)flags|=O_CREAT;if(a[1]&0x400)flags|=O_TRUNC;if(a[1]&0x800)flags|=O_EXCL;

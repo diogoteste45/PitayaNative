@@ -14,7 +14,7 @@ int main(){
  if(call(0xFDB32293,{uint32_t(fd),buf,16})!=6)return 2;
  auto b=k.memory.view(buf,6);if(std::string(b.begin(),b.end())!="pitaya")return 3;
  if(call(0xC70B8886,{uint32_t(fd)}))return 4;
- if(call(0x6C60AC61,{put("ux0:/app/../hello.txt"),1,0})!=unsupported)return 5;
+ if(call(0x6C60AC61,{put("ux0:/app/../hello.txt"),1,0})!=int32_t(0x8001000du))return 5;
  auto d=call(0xA9283DD0,{put("ux0:/app")});if(d<1||call(0x422A221A,{uint32_t(d)}))return 6;
  auto save=put("ux0:/data/save.bin");
  auto wf=call(0x6C60AC61,{save,0x603,0600});if(wf<=0)return 7;
@@ -36,5 +36,14 @@ int main(){
  if(call(0x9670D39F,{folder,0700})||call(0xFFFB4D76,{folder,0})>=0||call(0xFFFB4D76,{folder,opt}))return 21;
  if(call(0xE9F91EC8,{put("savedata0:/")})>=0||call(0xE9F91EC8,{put("savedata0:/." )})>=0||!std::filesystem::exists(dir/"savedata"))return 22;
  if(call(0xE20ED0F3,{sd}))return 17;
+ std::filesystem::create_directories(dir/"app"/"Data");
+ {std::ofstream f(dir/"app"/"Data"/"Test.TXT");f<<"fixture";}
+ k.mount(dir/"app",dir,"TEST00001");
+ for(auto p:{"app0:/data/test.txt","UX0:/APP/test00001/DATA/TEST.TXT"}){
+   auto h=call(0x6C60AC61,{put(p),1,0});if(h<1||call(0xFDB32293,{uint32_t(h),buf,7})!=7||call(0xC70B8886,{uint32_t(h)}))return 23;
+ }
+ if(call(0x6C60AC61,{put("ux0:/app/TEST00002/data/test.txt"),1,0})!=int32_t(0x80010002u))return 24;
+ if(call(0x6C60AC61,{put("app0:/data/test.txt"),0x402,0})!=int32_t(0x8001000du))return 25;
+ if(call(0x6C60AC61,{put("app0:/data/missing.txt"),1,0})!=int32_t(0x80010002u))return 26;
  std::filesystem::remove_all(dir);std::cout<<"guest read-only IO, directory handles and path confinement verified\n";
 }

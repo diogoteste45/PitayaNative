@@ -57,8 +57,14 @@ public:
 struct Controller { std::atomic<uint32_t> mode{1};std::atomic<uint32_t> buttons{0}; std::atomic<uint8_t> lx{128},ly{128},rx{128},ry{128}; };
 class Filesystem {
   std::filesystem::path app,data,savedata;
+  std::string title;
+  std::function<int(const std::string&)> readOnlyOpen;
 public:
-  Filesystem(std::filesystem::path a,std::filesystem::path d);
+  Filesystem(std::filesystem::path a,std::filesystem::path d,std::string titleId={},std::function<int(const std::string&)> opener={});
+  bool external_app()const{return bool(readOnlyOpen);}
+  std::string app_relative(const std::string& guest)const;
+  bool is_app(const std::string& guest)const;
+  int open_app(const std::string& guest)const;
   bool writable(const std::string& guest) const;
   std::filesystem::path resolve(const std::string& guest) const;
   std::filesystem::path mutation_path(const std::string& guest) const;
