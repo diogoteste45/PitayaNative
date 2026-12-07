@@ -19,5 +19,6 @@ std::filesystem::path take_driver_request();
 GuestFrame run_sdk_frame(int mode);
 #endif
 void log(const std::string& message);
+std::string diagnostic_snapshot(unsigned kind);
 std::string prepare(const std::filesystem::path& input,const std::filesystem::path& output);
 }

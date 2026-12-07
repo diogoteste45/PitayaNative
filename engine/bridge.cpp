@@ -90,6 +90,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   if(!ctx||!r)return -4;
   auto& self=*static_cast<Bridge*>(ctx);
   self.lastNid.store(nid);self.lastLibrary.store(library);
+  if(self.audit)self.audit(library,nid,currentThread);
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);

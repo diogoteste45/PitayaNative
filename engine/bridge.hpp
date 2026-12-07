@@ -8,6 +8,7 @@ namespace pitaya::engine {
 struct Bridge {
   std::mutex logLock;
   std::function<void(const std::string&)> logger;
+  std::function<void(uint32_t,uint32_t,uint32_t)> audit;
   hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
   std::atomic<uint32_t> lastNid=0,lastLibrary=0;

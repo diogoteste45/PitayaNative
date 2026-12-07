@@ -4,6 +4,7 @@
 #include "vita.hpp"
 #include "kernel.hpp"
 #include "bridge.hpp"
+#include "diagnostic_state.hpp"
 #include <vector>
 #include <atomic>
 #include <fstream>
@@ -16,7 +17,8 @@
 #include <dlfcn.h>
 #endif
 namespace pitaya::engine {
-namespace {std::mutex lock;std::filesystem::path logFile;}
+namespace {std::mutex lock;std::filesystem::path logFile;DiagnosticState diagnostics;}
+std::string diagnostic_snapshot(unsigned kind){return kind==0?diagnostics.modules_text():kind==1?diagnostics.hle_text():std::string{};}
 std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
 void log(const std::string& message){
   std::lock_guard guard(lock);
@@ -33,10 +35,11 @@ void log(const std::string& message){
 static std::atomic<uint32_t> sdkInput=0;
 void set_sdk_input(uint32_t bits){sdkInput.store(bits);}
 uint32_t sdk_input(){return sdkInput.load();}
+struct GuestHandle {void* h;const char* name;~GuestHandle(){if(h){dlclose(h);diagnostics.unloaded(name);log(std::string("[MODULE] unloaded ")+name);}}};
 static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr,int mode=0){
   void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);
   if(!handle){log(std::string("guest load failed: ")+library);return false;}
-  struct Close{void* h;~Close(){dlclose(h);}}close{handle};
+  GuestHandle close{handle,library};diagnostics.loaded(library);log(std::string("[MODULE] loaded ")+library);
   using Base=uint32_t(*)();using Size=size_t(*)();using Init=bool(*)(uint8_t*,size_t);
   using Entry=int(*)(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
   auto baseFn=reinterpret_cast<Base>(dlsym(handle,"pitaya_guest_base"));
@@ -49,6 +52,7 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   std::vector<uint8_t> memory(size);if(!init(memory.data(),size))return false;
   std::string trace;Bridge bridge([&](auto s){log(s);trace+=s+"\n";});
   bridge.attach(memory.data(),base,size,heapFn());bridge.run=entry;
+  bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
   auto cp=cache_path();if(!cp.empty())bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
   auto input=sdk_input();
   if(mode==7){bridge.kernel.controller.buttons=(input&1)?0x4000:0;if(input&2){hle::Kernel::TouchPoint p{0,128,uint16_t((input>>2)&2047),uint16_t((input>>13)&2047)};bridge.kernel.set_touch(0,{&p,1});}}
@@ -110,13 +114,13 @@ GuestFrame run_sdk_frame(int mode){
 static void run_fixture(){
   void* handle=dlopen("libpitaya_guest_fixture.so",RTLD_NOW|RTLD_LOCAL);
   if(!handle){const char* err=dlerror();log(std::string("AOT fixture load failed: ")+(err?err:"unknown"));return;}
+  GuestHandle close{handle,"libpitaya_guest_fixture.so"};diagnostics.loaded(close.name);log(std::string("[MODULE] loaded ")+close.name);
   using Entry=int(*)(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t);
   auto entry=reinterpret_cast<Entry>(dlsym(handle,"pitaya_guest_entry"));
   uint32_t regs[16]{},flags=0;uint8_t mem[16]{};regs[1]=0x2000;
   if(entry&&entry(regs,&flags,mem,0x2000,sizeof mem,32)==0&&regs[0]==42&&mem[0]==42&&(flags&(1u<<30)))
     log("AOT fixture executed: r0=42, memory=42, Z=1");
   else log("AOT fixture execution failed");
-  dlclose(handle);
 }
 #endif
 std::string initialize(const std::filesystem::path& path){

@@ -84,6 +84,7 @@ class MainActivity : Activity() {
     private external fun nativeCompile(input:String,output:String):String
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
+    internal external fun nativeDiagnostics(kind:Int):String
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")+logs.toString()
     companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
@@ -322,7 +323,7 @@ class MainActivity : Activity() {
                 option("Exportar diagnóstico ZIP","Motor, NIDs, instruções e GPU Vulkan"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"pitaya-diagnostico.zip")},3)}
                 option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(diagnosticLogs().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
-            9->group("PITAYA NATIVE"){option("Versão","0.1.6-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
+            9->group("PITAYA NATIVE"){option("Versão",BuildConfig.VERSION_NAME+" • "+BuildConfig.ENGINE_COMMIT.take(8)+" • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
         }
     }
     private fun chooseDriver(){
@@ -465,7 +466,7 @@ class MainActivity : Activity() {
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
                 val log=diagnosticLogs()
                 task("Exportando diagnóstico…"){
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device)}?:error("Não foi possível escrever")
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}

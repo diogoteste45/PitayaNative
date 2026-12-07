@@ -12,11 +12,15 @@ object DiagnosticZip {
         else counts.entries.sortedWith(compareByDescending<Map.Entry<String,Int>>{it.value}.thenBy{it.key})
             .joinToString("\n",postfix="\n"){ "${it.value}\t${it.key}" }
     }
-    fun write(output:OutputStream,log:String,device:String){
+    fun write(output:OutputStream,log:String,device:String,version:String,commit:String,modules:String,hle:String){
         val bounded=log.takeLast(2*1024*1024)
         val gpu=bounded.lineSequence().filter{it.startsWith("[Vulkan] loader=")}.distinct().joinToString("\n")
         val entries=linkedMapOf(
             "engine.log" to bounded,
+            "engine-version.txt" to "version=$version\ncommit=$commit\n",
+            "loaded-modules.txt" to modules,
+            "last-200-hle.txt" to hle,
+            "performance.txt" to bounded.lineSequence().filter{it.startsWith("[PERF] ")}.joinToString("\n",postfix="\n"),
             "missing-nids.txt" to frequency(bounded,Regex("unimplemented NID (0x[0-9a-fA-F]{8})")),
             "unsupported-instructions.txt" to frequency(bounded,Regex("unsupported at [0-9a-fA-F]+: (\\S+)")),
             "unsupported-usse.txt" to frequency(bounded,Regex("USSE word \\d+ (0x[0-9a-fA-F]{16})")),
