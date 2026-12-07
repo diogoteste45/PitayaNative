@@ -1,0 +1,13 @@
+#version 450
+// Original compute plumbing probe, NOT EASU, RCAS, or FSR.
+// Host must provide distinct sampled source and rgba8 storage destination.
+layout(local_size_x=8, local_size_y=8, local_size_z=1) in;
+layout(set=0,binding=0) uniform sampler2D sourceImage;
+layout(set=0,binding=1,rgba8) writeonly uniform image2D outputImage;
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size=imageSize(outputImage);
+    if(any(greaterThanEqual(p,size))) return;
+    vec2 uv=(vec2(p)+vec2(0.5))/vec2(size);
+    imageStore(outputImage,p,textureLod(sourceImage,uv,0.0));
+}

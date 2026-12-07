@@ -20,7 +20,9 @@ jobs:
       - name: Validate translated SPIR-V
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y spirv-tools
+          sudo apt-get install -y spirv-tools glslang-tools
+          glslangValidator -V --target-env vulkan1.0 gxm_vk/upscale_probe.comp -o build/gxm_vk/upscale_probe.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/upscale_probe.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/guest.vert.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/guest.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/texture.vert.spv
