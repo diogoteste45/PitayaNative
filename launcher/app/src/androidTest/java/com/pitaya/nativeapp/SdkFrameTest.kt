@@ -52,6 +52,7 @@ class SdkFrameTest {
             assertTrue(trace,trace.contains("SDK homebrew executed status=0 r0=0"))
             assertTrue(trace,trace.contains("call sceGxmDraw"))
             assertTrue(trace,trace.contains("call sceGxmDisplayQueueAddEntry"))
+            assertFalse(trace,trace.contains("call _sceDisplaySetFrameBuf"))
             assertTrue(trace,trace.contains("SDK GXM indexed draw submitted and presented via Vulkan"))
         }
     }

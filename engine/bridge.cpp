@@ -70,11 +70,15 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     if(!ok)return timeout;if(a[1])put(kernel.memory,a[1],uint32_t(t->result));return 0;
   }
   if(nid==0x1BBDE3D9){
-    record("[HLE] call sceKernelDeleteThread");std::unique_lock g(t->lock);
+    record("[HLE] call sceKernelDeleteThread");
+    std::unique_lock mapLock(threadLock);
+    if(!threads.contains(a[0]))return unknown;
+    std::unique_lock g(t->lock);
     if(t->started&&!t->done)return notDormant;
-    std::thread host=std::move(t->host);g.unlock();
+    std::thread host=std::move(t->host);
+    threads.erase(a[0]);g.unlock();mapLock.unlock();
     if(host.joinable())host.join();
-    std::lock_guard mapLock(threadLock);if(threads.erase(a[0])){kernel.memory.release(t->stack);if(t->tls)kernel.memory.release(t->tls);}return 0;
+    kernel.memory.release(t->stack);if(t->tls)kernel.memory.release(t->tls);return 0;
   }
   if(nid==0xBD0139F2){record("[HLE] call sceKernelChangeThreadPriority");return invalid;} // no pretend OS priority mapping
   return invalid;
@@ -84,6 +88,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
 int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,uint32_t,size_t){
   if(!ctx||!r)return -4;
   auto& self=*static_cast<Bridge*>(ctx);
+  self.lastNid.store(nid);self.lastLibrary.store(library);
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);

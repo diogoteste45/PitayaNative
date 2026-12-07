@@ -7,8 +7,9 @@
 .type module_start,%function
 nop
 module_start:
-  push {r4,lr}
+  push {r4-r6,lr}
   sub sp,sp,#8
+  mov r5,r0
   mov r0,#0
   mov r1,#0
   mov r2,#1
@@ -39,9 +40,14 @@ module_start:
   bl thread_probe
   cmp r0,#0
   bne fail
+  cmp r5,#1
+  beq sdk_display_only
   bl gxm_probe
   cmp r0,#0
   bne fail
+  cmp r5,#2
+  beq sdk_success
+sdk_display_only:
   ldr r0,=framebuffer
   ldr r1,=0xffa020f0
   ldr r2,=69632
@@ -63,13 +69,14 @@ fill_bottom:
   bl _sceDisplaySetFrameBuf
   cmp r0,#0
   bne fail
+sdk_success:
   mov r0,#0
   b done
 fail:
   mov r0,#99
 done:
   add sp,sp,#8
-  pop {r4,pc}
+  pop {r4-r6,pc}
 .size module_start,.-module_start
 
  .align 2
@@ -335,22 +342,16 @@ gxm_probe:
   ldr r1,=gxm_vp
   ldr r1,[r1]
   bl sceGxmSetVertexProgram
-  cmp r0,#0
-  bne gxm_fail
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=gxm_fp
   ldr r1,[r1]
   bl sceGxmSetFragmentProgram
-  cmp r0,#0
-  bne gxm_fail
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=0
   ldr r2,=gxm_vertices
   bl sceGxmSetVertexStream
-  cmp r0,#0
-  bne gxm_fail
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=0

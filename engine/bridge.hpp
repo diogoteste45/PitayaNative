@@ -10,6 +10,7 @@ struct Bridge {
   std::function<void(const std::string&)> logger;
   hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
+  std::atomic<uint32_t> lastNid=0,lastLibrary=0;
   std::atomic<bool> exited=false;std::atomic<int32_t> exitCode=0;
   static int call(void* ctx,uint32_t library,uint32_t nid,uint32_t* regs,uint8_t* mem,uint32_t base,size_t size);
   using Entry=int(*)(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&call),void*);

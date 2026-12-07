@@ -12,7 +12,7 @@ struct GuestFrame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;gxm::Draw
 bool has_sdk_guest();
 void request_sdk(int mode);
 int take_sdk_request();
-GuestFrame run_sdk_frame();
+GuestFrame run_sdk_frame(int mode);
 #endif
 void log(const std::string& message);
 std::string prepare(const std::filesystem::path& input,const std::filesystem::path& output);
