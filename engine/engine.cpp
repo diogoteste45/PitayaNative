@@ -55,10 +55,11 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
     const auto& frame=bridge.kernel.frame;
     bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;
     ok=ok&&trace.find("guest worker completed status=2")!=std::string::npos&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos;
-    if(mode!=2)ok=ok&&pixels&&trace.find("call _sceDisplaySetFrameBuf")!=std::string::npos;
+    if(mode==0||mode==1)ok=ok&&pixels&&trace.find("call _sceDisplaySetFrameBuf")!=std::string::npos;
     else ok=ok&&trace.find("call _sceDisplaySetFrameBuf")==std::string::npos;
     if(mode!=1)ok=ok&&bridge.kernel.gxm.draw.queued&&trace.find("call sceGxmDraw")!=std::string::npos;
     else ok=ok&&!bridge.kernel.gxm.draw.queued;
+    if(mode==4)ok=ok&&bridge.kernel.gxm.draw.texRgba.size()==16&&trace.find("call sceGxmSetFragmentTexture")!=std::string::npos;
     if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;frameOut->draw=bridge.kernel.gxm.draw;}
   }
   else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;

@@ -14,7 +14,7 @@ void command(android_app* app,int32_t cmd){
     try{
       if(s.sdk){
         auto frame=pitaya::engine::run_sdk_frame(s.sdk);
-        if(s.sdk==2){
+        if(s.sdk==2||s.sdk==4){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw));
           pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
         }else{

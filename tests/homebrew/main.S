@@ -44,6 +44,8 @@ module_start:
   bne fail
   cmp r5,#1
   beq sdk_display_only
+  cmp r5,#4
+  beq sdk_quad_only
   bl gxm_probe
   cmp r0,#0
   bne fail
@@ -69,6 +71,11 @@ fill_bottom:
   mov r1,#1
   mov r2,#0
   bl _sceDisplaySetFrameBuf
+  cmp r0,#0
+  bne fail
+  b sdk_success
+sdk_quad_only:
+  bl quad_probe
   cmp r0,#0
   bne fail
   b sdk_success
@@ -452,6 +459,181 @@ gxm_fail:
 gxm_done:
   add sp,sp,#24
   pop {r4,pc}
+.align 2
+quad_probe:
+  push {r4,lr}
+  sub sp,sp,#24
+  ldr r0,=gxm_init
+  bl sceGxmInitialize
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context_params
+  ldr r1,=gxm_context
+  bl sceGxmCreateContext
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_rt_params
+  ldr r1,=gxm_rt
+  bl sceGxmCreateRenderTarget
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_patcher_params
+  ldr r1,=gxm_patcher
+  bl sceGxmShaderPatcherCreate
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=quad_vertex
+  ldr r2,=gxm_vid
+  bl sceGxmShaderPatcherRegisterProgram
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=quad_fragment
+  ldr r2,=gxm_fid
+  bl sceGxmShaderPatcherRegisterProgram
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=gxm_vid
+  ldr r1,[r1]
+  ldr r2,=quad_attributes
+  ldr r3,=2
+  ldr r4,=quad_stream
+  str r4,[sp,#0]
+  ldr r4,=1
+  str r4,[sp,#4]
+  ldr r4,=gxm_vp
+  str r4,[sp,#8]
+  bl sceGxmShaderPatcherCreateVertexProgram
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=gxm_fid
+  ldr r1,[r1]
+  ldr r2,=1
+  ldr r3,=0
+  ldr r4,=0
+  str r4,[sp,#0]
+  ldr r4,=0
+  str r4,[sp,#4]
+  ldr r4,=gxm_fp
+  str r4,[sp,#8]
+  bl sceGxmShaderPatcherCreateFragmentProgram
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_surface
+  ldr r1,=0
+  ldr r2,=0
+  ldr r3,=0
+  ldr r4,=0
+  str r4,[sp,#0]
+  ldr r4,=480
+  str r4,[sp,#4]
+  ldr r4,=272
+  str r4,[sp,#8]
+  ldr r4,=480
+  str r4,[sp,#12]
+  ldr r4,=framebuffer
+  str r4,[sp,#16]
+  bl sceGxmColorSurfaceInit
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_sync_old
+  bl sceGxmSyncObjectCreate
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_sync_new
+  bl sceGxmSyncObjectCreate
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=gxm_vp
+  ldr r1,[r1]
+  bl sceGxmSetVertexProgram
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=gxm_fp
+  ldr r1,[r1]
+  bl sceGxmSetFragmentProgram
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=quad_vertices
+  bl sceGxmSetVertexStream
+  ldr r0,=quad_texture
+  ldr r1,=quad_pixels
+  ldr r2,=0x0c000000
+  ldr r3,=2
+  mov r4,#2
+  str r4,[sp,#0]
+  mov r4,#1
+  str r4,[sp,#4]
+  bl sceGxmTextureInitLinear
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  mov r1,#0
+  ldr r2,=quad_texture
+  bl sceGxmSetFragmentTexture
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=gxm_rt
+  ldr r2,[r2]
+  ldr r3,=0
+  ldr r4,=0
+  str r4,[sp,#0]
+  ldr r4,=gxm_sync_new
+  ldr r4,[r4]
+  str r4,[sp,#4]
+  ldr r4,=gxm_surface
+  str r4,[sp,#8]
+  ldr r4,=0
+  str r4,[sp,#12]
+  bl sceGxmBeginScene
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=0
+  ldr r3,=quad_indices
+  ldr r4,=6
+  str r4,[sp,#0]
+  bl sceGxmDraw
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=0
+  bl sceGxmEndScene
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_sync_old
+  ldr r0,[r0]
+  ldr r1,=gxm_sync_new
+  ldr r1,[r1]
+  ldr r2,=0
+  bl sceGxmDisplayQueueAddEntry
+  cmp r0,#0
+  bne quad_fail
+  mov r0,#0
+  b quad_done
+quad_fail:
+  mov r0,#94
+quad_done:
+  add sp,sp,#24
+  pop {r4,pc}
  .align 2
 audio_probe:
   push {r4,lr}
@@ -622,3 +804,35 @@ gxm_ring4: .space 2048
 gxm_ring5: .space 2048
 gxm_ring6: .space 2048
 gxm_ring7: .space 2048
+
+.data
+.balign 4
+quad_attributes:
+  .hword 0,0
+  .byte 9,4
+  .hword 0
+  .hword 0,16
+  .byte 9,2
+  .hword 4
+quad_stream: .hword 24,0
+quad_vertices:
+  .float -1,-1,0,1,0,0
+  .float 1,-1,0,1,1,0
+  .float 1,1,0,1,1,1
+  .float -1,1,0,1,0,1
+quad_indices: .hword 0,1,2,0,2,3
+.balign 16
+quad_pixels:
+  .word 0xff0000ff,0xff00ff00
+  .space 24
+  .word 0xffff0000,0xffffffff
+  .space 24
+.balign 4
+quad_vertex:
+  .incbin "generated/sdk/texture.vert.gxp"
+.balign 4
+quad_fragment:
+  .incbin "generated/sdk/texture.frag.gxp"
+.bss
+.balign 16
+quad_texture: .space 16
