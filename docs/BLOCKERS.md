@@ -1,15 +1,10 @@
-# Development blockers
+# Engine blockers — v0.1.4-dev
 
-| Area | Current limitation |
-|---|---|
-| CI / hardware | GitHub-hosted runners do not provide the target Adreno 610 with Turnip. Emulator tests cannot establish physical GPU compatibility or FPS. |
-| Recompiler | Only a bounded straight-line leaf subset; real games need complete ARM/Thumb semantics, relocations, imports, multi-function discovery, memory and control flow. |
-| Input | Plain ELF accepted; SELF containers rejected explicitly. No encryption handling or DRM bypass. |
-| Native compilation | JNI emits C++ source only; no Android-hosted compiler/linker or guest execution yet. |
-| HLE | Primitive host services and unknown-NID errors exist; Vita ABI, bindings, scheduling and system APIs are missing. |
-| Graphics | Diagnostic triangle only; actual GXM, GXP/USSE translation, persistent caches, robust swapchain lifecycle and custom Turnip loading are missing. |
-| Launcher | Import/list and C++ generation exist. No game launch, SFO metadata parsing, real compilation percentage or full native log export. Emulator test covers archive import and game list, not physical SAF picker interaction. |
-| Extras | Profiles/controls preview save JSON only. Guest input, FSR 1.0, frame generation and applied performance modes require a functioning renderer/runtime. |
-| Licensing | Vita3K is reference-only. Project Nativ/Nativ-SP is GPL-2.0-or-later; no upstream implementation copied. Choose a compatible project license before importing GPL code. |
-
-Initial CI failure: setup-android attempted the removed SDK package `tools`; direct SDK-manager discovery/bootstrap replaced that action. GameActivity needed explicit AppCompat/Core dependencies and an AppCompat theme. See current Actions runs for verification.
+- **Loader:** plaintext SELF only; no decryption or DRM bypass. SCE relocation formats 3–9, additional relocation opcodes, TLS, multi-module linking and other executable variants are not implemented. Synthetic fixtures do not demonstrate retail compatibility.
+- **Recompiler:** bounded CFG covers a single entry function with limited integer operations and direct branches. No full ARM/Thumb2, IT blocks, VFP/NEON, indirect dispatch, nested calls, mapped guest ABI, complete memory semantics or exception handling.
+- **HLE:** prototype NID bindings and named unimplemented stubs exist, but no guest import linking, scheduling, full Vita return codes/timeouts, real sceIo descriptors, controller/touch ABI or guest-display integration. Stub logger is wired to engine log; no guest has called it yet.
+- **Graphics:** real Vulkan diagnostic texture and pipeline cache; no GXM API translation, USSE decoding or GXP→SPIR-V translator. Custom Turnip driver loader is not present. GitHub-hosted x86_64 emulator cannot prove Adreno 610 physical performance. User reported previous triangle worked; no independent device log received.
+- **Build/Play:** on-device compiler/linker not bundled. CI compiles synthetic guest only, no private commercial-dump workflow configured. Do not upload private game data to this public repository or CI. No game launch or game loop.
+- **FSR / Frame Generation:** deferred until a guest render stream and synchronization exist. No dummy implementation or claims of improvement. Existing per-game preference editor is unchanged.
+- **Licensing:** pinned dependencies keep upstream licenses; no Vita3K/Nativ engine incorporated; project license still undecided. Format facts and NID constants used as references.
+- **CI:** earlier kernel test failed because synthetic create-semaphore call omitted the fifth argument; corrected in commit 5060c2f, desktop passed. Current run status must be checked on Actions.
