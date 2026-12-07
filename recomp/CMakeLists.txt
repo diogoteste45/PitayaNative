@@ -1,4 +1,4 @@
-add_library(pitaya_recomp STATIC recomp.cpp mapped.cpp)
+add_library(pitaya_recomp STATIC recomp.cpp mapped.cpp cfg.cpp)
 target_include_directories(pitaya_recomp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(pitaya_recomp PRIVATE capstone fmt::fmt)
 if(NOT ANDROID)
@@ -10,4 +10,12 @@ if(NOT ANDROID)
   add_executable(mapped-test mapped_test.cpp)
   target_link_libraries(mapped-test PRIVATE pitaya_recomp)
   add_test(NAME mapped-test COMMAND mapped-test)
+  add_executable(cfg-fixture cfg_fixture.cpp)
+  target_link_libraries(cfg-fixture PRIVATE pitaya_recomp)
+  set(GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated-test")
+  add_custom_command(OUTPUT "${GENERATED_DIR}/guest.cpp"
+    COMMAND $<TARGET_FILE:cfg-fixture> "${GENERATED_DIR}"
+    DEPENDS cfg-fixture VERBATIM)
+  add_executable(cfg-exec-test cfg_exec_test.cpp "${GENERATED_DIR}/guest.cpp")
+  add_test(NAME cfg-exec-test COMMAND cfg-exec-test)
 endif()

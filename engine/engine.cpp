@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include "recomp.hpp"
+#include "cfg.hpp"
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
@@ -24,7 +25,7 @@ std::string initialize(const std::filesystem::path& path){
   log("engine loaded");return "engine loaded";
 }
 std::string prepare(const std::filesystem::path& in,const std::filesystem::path& out){
-  try{generate(load_file(in),out);log("guest C++ generated");return "C++ generated. Native game build and execution unavailable.";}
+  try{auto elf=load_file(in);auto mapped=map_plain_elf(elf.bytes);generate_cfg(mapped,out);log("guest C++ generated");return "C++ generated. Native game build and execution unavailable.";}
   catch(const std::exception& e){std::string msg="ERROR: ";msg+=e.what();log(msg);return msg;}
 }
 }
