@@ -8,7 +8,8 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 
 **Development after v0.1.6-dev: expanded CPU/NEON, independent SDK ABI/file fixture, textured quad, rotating depth-tested cube fixture, PVRTC1 decoding, persistent shader cache, EASU/RCAS compute for final SceDisplay frames, optional Vulkan driver import, expanded diagnostic ZIP and original multi-file C stress fixture. No commercial game is playable.**
 
-- Original launcher, SAF library, diagnostic ZIP with engine log, missing NIDs/instructions/USSE and Vulkan device details, per-game profile editor.
+- Original launcher with persisted read-only SAF folder reference, SFO title/ID metadata and bounded executable-only analysis staging (no data/ copy for folder imports). Native guest file mount supports app0:/ and title-specific ux0:/app/ with case-insensitive lookup; SAF open/read/seek/stat descriptor probe remains experimental. VPK imports still copy locally.
+- Diagnostic ZIP with engine log, missing NIDs/instructions/USSE and Vulkan device details, per-game profile editor.
 - Real VitaSDK assembly linked with SDK stub libraries, plaintext SELF → C++ AOT, guest memory, NID bridge, conservative CFG, explicit unsupported PC and coverage report.
 - Tested integer/Thumb IT and FP/NEON subsets, native worker lifecycle and isolated stack, aligned memblocks, bounded synchronization and mapped filesystem APIs.
 - Narrow GXP/USSE VMOV-to-SPIR-V translator; CTest and spirv-val; first actual guest indexed GXM draw passed Android x86_64 presentation. Texture conversion, sampler metadata and a narrow sampled SPIR-V path are under development; see STATUS for current quad test results. The original matrix/UV GXP profile and twelve guest uniform updates drive a depth-tested rotating cube. Android emulator tests verify first-frame depth and a second distinct GPU readback. PVRTC1 2/4bpp pixel fixtures pass native CTest. The input diagnostic reacts to one button and touch, exercising a three-slot staging ring; general rendering/continuous guest execution remain incomplete.
@@ -24,10 +25,12 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 
 [SDK homebrew build](https://github.com/diogoteste45/PitayaNative/actions/workflows/homebrew.yml) → PitayaNative-SDK-homebrew-debug (ARM64).
 [Standard build](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml) → PitayaNative-debug (without SDK guest).
-[Fully verified SDK APK, e921e8c](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/artifacts/16059058637). All three workflows completed successfully, including 21 SDK Android emulator tests, AAudio drain, FSR reference and offscreen GXM, driver fallback and native diagnostic export. See STATUS for newer validation; these are original homebrew fixtures, not full emulation or game compatibility.
+[Fully verified SDK APK, 624e128](https://github.com/diogoteste45/PitayaNative/actions/runs/47857189164/artifacts/16075439319). All nine required jobs on that revision passed, including native ARM64, SDK Android emulator, synthetic pipeline and MLS coverage comparison. This verified APK predates the newer SAF mount changes. See STATUS for newer validation; these are original homebrew fixtures, not full emulation or game compatibility.
 
 [STATUS](docs/STATUS.md) · [BLOCKERS](docs/BLOCKERS.md) · [Same-repo private game build](docs/GAME_BUILD.md) · [Graphics](docs/GRAPHICS.md) · [USSE subset](docs/USSE.md) · [Research](docs/RESEARCH.md) · [References](docs/REFERENCES.md) · [Performance](docs/PERF.md)
 
 No commercial executable, firmware, keys, saves or generated commercial code belongs in Git, public or private. The owner's already-decrypted executable may be supplied only as a release asset after making the repository private. Only original fixtures generated in CI. No decryption or DRM bypass. Dependencies retain upstream licenses; no project-wide license selected.
 
 Created by [diogoteste45](https://github.com/diogoteste45). Independent of Sony Interactive Entertainment.
+
+Folder and module analysis does not unlock or decrypt files. A `sce_pfs` directory only indicates metadata is present; all game files must already be accessible as plaintext. Optional `.suprx` release assets are bounded and private-only. No full commercial runtime or dynamic module initialization.

@@ -1,5 +1,13 @@
 # Engine blockers and actual attempts
 
+## Folder import and module inventory
+
+- User folder imports now reference the SAF tree, preserving original data. Metadata is local only; app analysis copies only bounded executable and optional module files to temporary cache. A revoked grant must be restored by reselecting the folder. Existing VPK copies are not migrated automatically.
+- Native local filesystem alias/case tests passed. Android iterator compile failure and shell TSV failure were corrected as recorded in STATUS. Latest Android SAF test and full-folder linked pipeline require their exact CI result; do not claim general guest execution.
+- SAF descriptor backend supports regular file open/read/seek/close/stat. Directory enumeration and directory stat are not implemented for URI-only mounts, and provider may return nonseekable streams. Native worker-thread Java callback lifetime and general imported-game runtime are not implemented. The test uses a synchronous JNI callback on its owning thread.
+- Only exact imported library/NID matches with executable exports are candidates, not validated runtime modules. Encrypted SELF or unsupported compression/relocation is reported; no decryptor. Additional module initializers/TLS can reject the loader.
+- Presence of sce_pfs is not proof of encrypted data. Require already-readable plaintext assets, do not bypass PFS or request keys. CI never consumes retail data/, sce_sys/, sce_pfs/ or archives; no game files in Git/public artifacts.
+
 ## Same-repository guest pipeline: new evidence
 
 - The earlier separate private template is superseded. Production runs intentionally fail while the repository is public. Owner must make it private before adding any release asset. No real release was accessed and no commercial content entered Git, logs or artifacts.

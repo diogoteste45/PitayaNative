@@ -1,8 +1,8 @@
 # Build de jogo no próprio PitayaNative (privado)
 
 1. No navegador do celular, abra [Settings](https://github.com/diogoteste45/PitayaNative/settings) → General → Danger Zone → Change repository visibility → Make private. O app do GitHub pode não oferecer todos esses controles; use o site em modo desktop.
-2. Confirme que o repositório está marcado **Private**. Não use fork público. Em Releases, crie a tag `assets-v1` e anexe somente o seu `eboot.bin` já descriptografado. Nunca faça commit do arquivo.
-3. Actions → **Guest input ingestion** → Run workflow na branch main. Valida formato, SHA-256 local e loader; não publica o dump nem o hash de entrada.
+2. Confirme que o repositório está marcado **Private**. Não use fork público. Em Releases, crie a tag `assets-v1` e anexe o seu `eboot.bin` já descriptografado. Opcionalmente, anexe os arquivos plaintext `.suprx` de `sce_module/` como assets individuais na mesma release (até 7, total 64 MiB). Não anexe `data/`, `sce_pfs/`, `sce_sys/`, saves, chaves ou o arquivo .7z. Nunca faça commit do arquivo.
+3. Actions → **Guest input ingestion** → Run workflow na branch main. Valida formato, SHA-256 local e loader; publica apenas o relatório sanitizado no artifact privado. Não publica o dump nem o hash de entrada.
 4. Actions → **Guest compatibility report** → Run workflow. Baixe `compatibility-report`, mesmo se a geração não for possível.
 5. Actions → **Guest ARM64 recompile** → Run workflow. Se passar, baixe `guest-arm64` (libguest.so + checksum de saída) e o relatório. A biblioteca ainda não é um APK de jogo executável.
 
@@ -13,3 +13,12 @@ O CI automático usa somente um ELF original construído no runner e testa a rej
 ## Diagnóstico no celular
 
 No APK de teste, use a análise de compatibilidade de um arquivo local e **Exportar diagnóstico**. O ZIP inclui `compatibility.txt` (contagens estáticas e categorias de NIDs/USSE) e `guest-faults.txt` (falhas guest controladas, PC, thread, último NID e registradores). Não inclui executável nem C++ gerado. O teste watchdog no menu de desenvolvedor executa apenas o fixture original. Não confunda o APK do engine com a biblioteca ARM64 privada de um jogo. Se o loader rejeitar o arquivo, o relatório registra a categoria e, quando disponível, números de relocação; não execute ou publique arquivos para contornar o erro.
+
+## Importar a pasta completa no Android (sem PC)
+
+1. Extraia seu próprio arquivo .7z no celular, fora do app. Abra o PitayaNative e toque em **Importar → Pasta de jogo → Selecionar pasta**.
+2. Selecione a pasta que contém `eboot.bin`, `data/`, `sce_module/` e `sce_sys/` (não a pasta pai `app/`). Autorize a leitura persistente no seletor Android. O launcher registra URI/document ID e título/ID do `param.sfo`. Os dados grandes continuam na pasta original; apenas a análise usa cópias temporárias limitadas de eboot e módulos. VPK ainda usa cópia local.
+3. Em Detalhes, use **Testar leitura SAF** para verificar abertura, leitura, seek e stat do eboot por `app0:/` e `ux0:/app/<TITLEID>/`. A pasta de dados salvos fica privada por entrada de biblioteca. A montagem é somente leitura; o teste não executa o jogo.
+4. Toque em **Relatório de compatibilidade** e depois **Configurações → Desenvolvedor → Exportar diagnóstico ZIP**. O `compatibility.txt` informa contagens e NIDs, possíveis fornecedores internos ou externos, módulos rejeitados e requisito de acesso plaintext. Compartilhe somente o relatório sanitizado, não o executável nem os módulos.
+
+**PFS:** a presença da pasta `sce_pfs/` é apenas um sinal de metadados, não prova de criptografia ou de descriptografia. O motor precisa que os arquivos em `data/` e `sce_module/` já estejam acessíveis em plaintext. Não implementa montagem/decrypt de PFS, não usa chaves, não tenta contornar proteção. O CI não recebe essas pastas, portanto não pode concluir se os assets locais são plaintext. Se o relatório apontar encrypted SELF, unknown SELF compression ou invalid compressed plaintext segment, o loader rejeitou o contêiner; não interprete isso como compatibilidade. Os módulos externos são apenas candidatos estáticos; inicialização, TLS multimódulo e diretórios SAF ainda não completos. Compilado/jogável continuam falsos até haver runtime validado.
