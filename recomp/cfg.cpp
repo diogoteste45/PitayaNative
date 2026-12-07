@@ -303,9 +303,17 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       else if(a.operands[1].type!=ARM_OP_FP||a.operands[1].fp!=0)fail();
       op=fmt::format("s.fcmp({}{}),{});",get,d.offset,rhs);
     }
-    else if(id==ARM_INS_VMRS&&a.op_count==2&&a.operands[1].reg==ARM_REG_FPSCR){
-      if(a.operands[0].reg==ARM_REG_APSR_NZCV||a.operands[0].reg==ARM_REG_APSR)op="s.n=s.fpscr>>31;s.z=(s.fpscr>>30)&1;s.c=(s.fpscr>>29)&1;s.v=(s.fpscr>>28)&1;";
-      else op=dst()+"=s.fpscr;";
+    else if(id==ARM_INS_VMRS){
+      // Capstone versions differ in the pseudo-register for APSR_nzcv.
+      // VMRS FPSCR encoding is fixed; do not accept other VFP system registers.
+      uint32_t w=0;
+      if(instruction->size!=4)fail();
+      if(thumb)w=uint32_t(instruction->bytes[0])<<16|uint32_t(instruction->bytes[1])<<24|uint32_t(instruction->bytes[2])|uint32_t(instruction->bytes[3])<<8;
+      else for(unsigned i=0;i<4;++i)w|=uint32_t(instruction->bytes[i])<<(8*i);
+      if((w&0x0fff0fffu)!=0x0ef10a10u)fail();
+      auto rt=(w>>12)&15;
+      if(rt==15)op="s.n=s.fpscr>>31;s.z=(s.fpscr>>30)&1;s.c=(s.fpscr>>29)&1;s.v=(s.fpscr>>28)&1;";
+      else op=fmt::format("s.r[{}]=s.fpscr;",rt);
     }
     else if(id==ARM_INS_VCVT&&a.op_count==2&&a.operands[0].type==ARM_OP_REG&&a.operands[1].type==ARM_OP_REG){
       auto d=fregister(a.operands[0].reg),x=fregister(a.operands[1].reg);
