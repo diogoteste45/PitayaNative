@@ -92,7 +92,8 @@ VitaModule load_vita(Span b){
        }else{payload=slice(b,u(p,4),s.fileSize);s.bytes.assign(payload.begin(),payload.end());}
      }
      if(s.type==1){
-       if(s.fileSize>s.memSize||!s.memSize)throw std::runtime_error("bad SCE PT_LOAD");
+       if(s.fileSize>s.memSize)throw std::runtime_error("bad SCE PT_LOAD: file="+std::to_string(s.fileSize)+" memory="+std::to_string(s.memSize));
+       if(!s.memSize){segs.push_back(std::move(s));continue;}
        uint64_t addr=type==0xfe00?s.va:next;
        if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
        s.base=uint32_t(addr);s.mapped=true;
