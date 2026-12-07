@@ -2,7 +2,24 @@
 
 No commercial game or dump used. Native Linux ARM64 CTest, Android ARM64 packaging and x86_64 Android emulator execution are separate evidence. No physical Adreno 610 measurement.
 
-## Current continuation — 2026-12-07 (code ea0ecf7)
+## Same-repository continuation from 8d228a2 — 2026-12-07
+
+Production workflows are manual, private-only, and do not execute a commercial guest. No commercial input was supplied or used. [GAME_BUILD](GAME_BUILD.md) gives exact phone steps.
+
+| Revision | Evidence |
+|---|---|
+| 8d228a2 baseline | [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47845712626), [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47845712599), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47845712660), [synthetic pipeline](https://github.com/diogoteste45/PitayaNative/actions/runs/47845712873) all completed green. |
+| 79288b5 | Removed external private templates; integrated ingest/report/recompile with event and live API privacy checks. [Synthetic job](https://github.com/diogoteste45/PitayaNative/actions/runs/47847948047/job/146728653853) passed. |
+| 1a55299 / 56dd29a | Single-module TLS init/zero fill, separate worker TLS, A32 TPIDRURO read, guest instruction/time watchdog, bounded fault report and Android static report export. [ARM64 TLS](https://github.com/diogoteste45/PitayaNative/actions/runs/47848330644/job/146730026445), [ARM64 watchdog](https://github.com/diogoteste45/PitayaNative/actions/runs/47848595134/job/146730978164), [SDK emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47848595047/job/146733878253) green. |
+| 58987d6 | Typed USSE rejection, no raw shader dumps, static SDK compatibility artifact. [SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47848855619/job/146731853993), [SDK emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47848855619/job/146734499742), [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47848855296), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47848855351), [pipeline](https://github.com/diogoteste45/PitayaNative/actions/runs/47848855215) green. [Validated SDK ARM64 APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47848855619/artifacts/16072817799). |
+| 25df176 → 9bd8d72 | Source guard initially rejected the existing research-only gitlink. Corrected explicit allowlist, not binary rejection. [Corrected synthetic job](https://github.com/diogoteste45/PitayaNative/actions/runs/47849700678/job/146734808987) passed event-private, live API-private, tracked .bin and disguised .cpp index-blob rejection. |
+| 45c2e86 / 4840116 / ab6b126 | Actual GXM texture getters, controller sampling-mode getter, audio gain and remaining frames, abs/labs, checked additional ARM/Thumb relocations, T32 TPIDRURO and thread TLS slot API. [Native](https://github.com/diogoteste45/PitayaNative/actions/runs/47849869139/job/146735384639), [relocation native](https://github.com/diogoteste45/PitayaNative/actions/runs/47850179842/job/146736477735), [Thumb TLS native](https://github.com/diogoteste45/PitayaNative/actions/runs/47850435113/job/146737380600) and SDK host jobs green. |
+| ae5503a | Shared production ingestion tested through an isolated local synthetic release adapter including digest mismatch, privacy rejection and report-only / library build. [Pipeline job](https://github.com/diogoteste45/PitayaNative/actions/runs/47850793803/job/146738610921) green; [SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47850793592/job/146738610920) 14/14 + import 1/1 green. Real private release not accessed. |
+| c7a2b40 | Android-specific watchdog/TLS probe, explicit missing NID before infinite loop, expected fault PC/thread/NID. [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47851620940), [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47851620799), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47851621058), [pipeline](https://github.com/diogoteste45/PitayaNative/actions/runs/47851621001): check exact completed job conclusions before claiming verification. |
+
+Latest observed static counts (ae5503a SDK host): 784/784 assembly, 137/137 ABI C, 216/216 expanded C stress reachable decoded/lifted; zero blocked targets and CFG truncation in these fixtures. Five embedded GXP translated, zero failed. These are CFG lower bounds, not full executable or ISA coverage. Observed HLE frequencies: 18 each GXM begin/draw/end/queue, 14 each shader registration/sync creation, 12 each uniform APIs, 9 each several thread/semaphore APIs, 7 audio output. Missing NID only intentional 0xDEADBEEF; no observed unsupported instruction or USSE class in successful homebrew logs. New HLE additions were targeted to frequent families, not invented missing commercial NIDs. No new comprehensive SceAppUtil/libm support. No native signal/driver deadlock recovery or general continuous guest runtime.
+
+## Historical continuation — 2026-12-07 (code ea0ecf7)
 
 | Item | Evidence and remaining limits |
 |---|---|

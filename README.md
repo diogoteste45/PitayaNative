@@ -17,7 +17,8 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 - Optional trusted Vulkan driver file import with isolated instance/device dispatch and fallback to system Vulkan on initialization exceptions. Invalid-driver fallback passed the standard Android instrumentation; a working custom Turnip binary has not been verified on physical hardware.
 - Diagnostics include engine commit/version, loaded-module history, latest 200 HLE calls, Vulkan properties and measured CPU-side render counters. Compact SCE relocation formats 3–9 have original positive and rejection fixtures. Multi-file C media/thread fixture passes VitaSDK host CTest.
 - Native ARM64 Linux tests and ARM64 Android APK packaging are separate; no physical Adreno 610 test.
-- Public tracked-input guard; reusable private library build templates in [tools/private-build](tools/private-build), not deployed.
+- Same-repository private-only manual ingest, compatibility report and ARM64 guest library workflows. Read [GAME_BUILD](docs/GAME_BUILD.md) before uploading anything. Public CI uses only original synthetic inputs and rejects public production runs and tracked game binaries.
+- Static compatibility report (reachable instruction counts, NID classifications, USSE opcode-class counts), single-module TLS initialization and bounded guest watchdog/fault diagnostics. General game execution and native crash isolation remain incomplete.
 
 ## Downloads
 
@@ -25,8 +26,8 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 [Standard build](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml) → PitayaNative-debug (without SDK guest).
 [Fully verified SDK APK, e921e8c](https://github.com/diogoteste45/PitayaNative/actions/runs/47819775948/artifacts/16059058637). All three workflows completed successfully, including 21 SDK Android emulator tests, AAudio drain, FSR reference and offscreen GXM, driver fallback and native diagnostic export. See STATUS for newer validation; these are original homebrew fixtures, not full emulation or game compatibility.
 
-[STATUS](docs/STATUS.md) · [BLOCKERS](docs/BLOCKERS.md) · [Private build](docs/PRIVATE_BUILD.md) · [Graphics](docs/GRAPHICS.md) · [USSE subset](docs/USSE.md) · [Research](docs/RESEARCH.md) · [References](docs/REFERENCES.md) · [Performance](docs/PERF.md)
+[STATUS](docs/STATUS.md) · [BLOCKERS](docs/BLOCKERS.md) · [Same-repo private game build](docs/GAME_BUILD.md) · [Graphics](docs/GRAPHICS.md) · [USSE subset](docs/USSE.md) · [Research](docs/RESEARCH.md) · [References](docs/REFERENCES.md) · [Performance](docs/PERF.md)
 
-No commercial executable, firmware, keys, saves or generated commercial code belongs in the public repository. Only original fixtures generated in CI. No decryption or DRM bypass. Dependencies retain upstream licenses; no project-wide license selected.
+No commercial executable, firmware, keys, saves or generated commercial code belongs in Git, public or private. The owner's already-decrypted executable may be supplied only as a release asset after making the repository private. Only original fixtures generated in CI. No decryption or DRM bypass. Dependencies retain upstream licenses; no project-wide license selected.
 
 Created by [diogoteste45](https://github.com/diogoteste45). Independent of Sony Interactive Entertainment.
