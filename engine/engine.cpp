@@ -6,6 +6,7 @@
 #include "bridge.hpp"
 #include "diagnostic_state.hpp"
 #include "compatibility.hpp"
+#include "local_guest.hpp"
 #include <vector>
 #include <atomic>
 #include <fstream>
@@ -19,6 +20,32 @@
 #endif
 namespace pitaya::engine {
 namespace {std::mutex lock;std::filesystem::path logFile;DiagnosticState diagnostics;}
+std::string boot_local_guest(const std::filesystem::path& input,const std::filesystem::path& modules,const std::filesystem::path& app,const std::filesystem::path& save,const std::string& title,const hle::AppBackend& source){
+ static std::mutex bootMutex;std::unique_lock guard(bootMutex,std::try_to_lock);
+ if(!guard.owns_lock())return "ERROR: outro guest em execução";
+ try{
+  LocalGuest guest(load_local_modules(input,modules));
+  Bridge bridge([](const std::string& s){log(s);});guest.attach(bridge);
+  bridge.kernel.mount(app,save,title,source);
+  bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
+  bridge.fault=[](const std::string& s){diagnostics.fault(s);};
+  auto run=[&](uint32_t start,uint32_t budget){
+   uint32_t r[16]{},flags=0;r[13]=guest.base+uint32_t(guest.memory.size())-16;r[14]=0xffffffffu;
+   auto status=bridge.execute(r,&flags,budget,start);
+   std::ostringstream s;s<<"[LOCAL] status="<<status<<" r0="<<r[0]<<" pc=0x"<<std::hex<<r[15]<<" nid=0x"<<bridge.lastNid.load();
+   log(s.str());return std::pair{status,r[0]};
+  };
+  log("[LOCAL] mapped and linked plaintext modules; ARM/Thumb interpreter");
+  for(auto init:guest.module.initializers){
+   auto [status,result]=run(init,1000000u);
+   if(status||result){bridge.finish_threads();return "Inicializador local: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";}
+  }
+  log("[LOCAL] entering actual guest entry");
+  auto [status,result]=run(0,20000000u);bridge.finish_threads();
+  std::string report="Execução local: status "+std::to_string(status)+", retorno "+std::to_string(result)+"; quadros SceDisplay="+std::to_string(bridge.kernel.display.frames.load())+".";
+  log(report);return report;
+ }catch(const std::exception& e){log(std::string("[LOCAL] loader/runtime rejected: ")+e.what());return "ERROR: carregamento local recusado; consulte os logs.";}
+}
 std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==3)return diagnostics.fault_text();if(kind==2){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/"compatibility.txt";std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
 std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
 void log(const std::string& message){
