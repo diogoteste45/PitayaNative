@@ -31,12 +31,47 @@ std::vector<uint32_t> shader(bool fragment,const std::array<float,4>& color){
  s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});if(!fragment){value=s.id();s.op(61,{vec,value,in});}
  s.op(62,{out,value});s.op(253,{});s.op(56,{});return s.finish();
 }
+std::vector<uint32_t> texture_shader(bool fragment){
+ Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id();
+ auto pin=s.id(),pout=s.id(),uv=s.id(),color=s.id();
+ auto pinpos=fragment?0:s.id(),pos=fragment?0:s.id(),uvout=fragment?0:s.id();
+ auto image=fragment?s.id():0,sampled=fragment?s.id():0,ptr=fragment?s.id():0,sampler=fragment?s.id():0;
+ s.op(17,{1});s.op(14,{0,1});
+ if(fragment)s.op(15,{4,main,0x6e69616d,0,uv,color});
+ else s.op(15,{0,main,0x6e69616d,0,pos,uv,color,uvout});
+ if(fragment){s.op(16,{main,7});s.op(71,{uv,30,0});s.op(71,{color,30,0});s.op(71,{sampler,34,0});s.op(71,{sampler,33,0});}
+ else{s.op(71,{pos,30,0});s.op(71,{uv,30,1});s.op(71,{color,11,0});s.op(71,{uvout,30,0});}
+ s.op(19,{voidType});s.op(33,{fn,voidType});s.op(22,{f,32});s.op(23,{v2,f,2});s.op(23,{v4,f,4});
+ s.op(32,{pin,1,v2});s.op(32,{pout,3,v4});s.op(59,{pin,uv,1});s.op(59,{pout,color,3});
+ if(fragment){s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{ptr,0,sampled});s.op(59,{ptr,sampler,0});}
+ else{auto uvptr=s.id();s.op(32,{pinpos,1,v4});s.op(32,{uvptr,3,v2});s.op(59,{pinpos,pos,1});s.op(59,{uvptr,uvout,3});}
+ s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});auto tc=s.id();s.op(61,{v2,tc,uv});
+ if(fragment){auto tex=s.id(),value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});s.op(62,{color,value});}
+ else{auto value=s.id();s.op(61,{v4,value,pos});s.op(62,{color,value});s.op(62,{uvout,tc});}
+ s.op(253,{});s.op(56,{});return s.finish();
+}
+}
+bool texture_vertex(const Program& p){
+ std::array<uint8_t,32> expected{};expected[0]=0x3f;expected[17]=0x10;expected[19]=6;expected[20]=1;
+ return p.flags==0x00090000u&&p.parameters.size()==2&&p.interface==expected&&p.secondary.empty()&&p.literals.empty()
+  &&p.parameters[0].category==0&&p.parameters[0].type==0&&p.parameters[0].components==4&&p.parameters[0].resource==0&&p.parameters[0].arraySize==1
+  &&p.parameters[1].category==0&&p.parameters[1].type==0&&p.parameters[1].components==4&&p.parameters[1].resource==4&&p.parameters[1].arraySize==1;
+}
+bool texture_fragment(const Program& p){
+ std::array<uint8_t,32> expected{};expected[10]=1;expected[11]=4;expected[12]=1;expected[14]=1;expected[16]=4;expected[21]=0xf9;expected[28]=0x40;
+ std::array<uint8_t,32> query{};query[0]=2;query[1]=3;
+ return p.flags==0x00180801u&&p.minor>=5&&p.interface==expected&&p.samplerQuery==query&&p.texunits==1&&p.parameters.size()==1
+ &&p.parameters[0].category==2&&p.parameters[0].resource==0&&p.parameters[0].arraySize==1&&p.secondary.empty()&&p.literals.empty();
 }
 static std::vector<uint32_t> translate_impl(const Program& p){
- bool frag=p.flags&1;
+ bool frag=p.flags&1;bool uv=texture_vertex(p);
+ if(texture_fragment(p)){
+  if(p.primary.size()!=1||p.primary[0]!=0xfa44070000000000ull)throw std::runtime_error("unsupported non-dependent sample primary stream");
+  return texture_shader(true);
+ }
  if(!p.secondary.empty())throw std::runtime_error("USSE secondary programs unsupported");
  if(frag){if(!p.parameters.empty())throw std::runtime_error("USSE fragment inputs/uniforms unsupported");}
- else {if(p.parameters.size()!=1||p.parameters[0].category!=0||p.parameters[0].type!=0||p.parameters[0].components!=4||p.parameters[0].resource!=0||p.parameters[0].arraySize!=1)throw std::runtime_error("USSE vertex interface requires PA0 float4");}
+ else if(!uv){if(p.parameters.size()!=1||p.parameters[0].category!=0||p.parameters[0].type!=0||p.parameters[0].components!=4||p.parameters[0].resource!=0||p.parameters[0].arraySize!=1)throw std::runtime_error("USSE vertex interface requires PA0 float4");}
  bool phase=false,moved=false,emit=false,ended=false;std::array<float,4> color{};
  for(size_t i=0;i<p.primary.size();++i){auto w=p.primary[i];
    if(ended)bad(i,w,"instruction after END");
@@ -49,7 +84,7 @@ static std::vector<uint32_t> translate_impl(const Program& p){
    unsigned pred=field(w,56,3),dtype=field(w,40,3),repeat=field(w,44,2),mask=field(w,24,4),sw=field(w,35,4),dest=field(w,32,2),src=field(w,30,2),dn=field(w,18,6),sn=field(w,6,6);
    constexpr uint64_t known=(0x1full<<59)|(1ull<<55)|(1ull<<50)|(3ull<<44)|(1ull<<43)|(7ull<<40)|(15ull<<35)|(3ull<<32)|(3ull<<30)|(15ull<<24)|(63ull<<18)|(63ull<<6);
    if((w&~known)||pred||sw!=4||dn||sn)bad(i,w,"unsupported VMOV fields");
-   if(!frag){if(dtype!=5||repeat!=1||mask!=3||dest!=1||src!=2||!p.literals.empty())bad(i,w,"unsupported vertex VMOV");
+   if(!frag){if(dtype!=5||repeat!=(uv?2u:1u)||mask!=3||dest!=1||src!=2||!p.literals.empty())bad(i,w,"unsupported vertex VMOV");
      if(w&(1ull<<50))bad(i,w,"vertex VMOV cannot terminate before EMIT");
    }else{
      if(dtype!=4||repeat||mask!=5||dest!=2||src!=3||p.literals.size()!=2||!p.literals.contains(0)||!p.literals.contains(1))bad(i,w,"unsupported fragment VMOV");
@@ -58,7 +93,7 @@ static std::vector<uint32_t> translate_impl(const Program& p){
    }moved=true;
  }
  if(!phase||!moved||(!frag&&!emit))throw std::runtime_error("incomplete USSE shader");
- return shader(frag,color);
+ return uv?texture_shader(false):shader(frag,color);
 }
 std::vector<uint32_t> translate_spirv(const Program& p){
  try{return translate_impl(p);}catch(const std::exception& e){

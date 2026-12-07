@@ -4,8 +4,9 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <array>
 namespace pitaya::gxm {
 struct Parameter {std::string name;uint8_t category,type,components,container;uint32_t arraySize,resource;};
-struct Program {uint8_t major,minor;uint16_t sdk;uint32_t flags;std::vector<uint64_t> primary,secondary;std::vector<Parameter> parameters;std::map<uint32_t,uint32_t> literals;};
+struct Program {uint8_t major,minor;uint16_t sdk;uint32_t flags;std::vector<uint64_t> primary,secondary;std::vector<Parameter> parameters;std::map<uint32_t,uint32_t> literals;std::array<uint8_t,32> interface{},samplerQuery{};uint32_t texunits=0;};
 Program parse_gxp(std::span<const uint8_t> bytes);
 }

@@ -23,6 +23,8 @@ jobs:
           sudo apt-get install -y spirv-tools
           spirv-val --target-env vulkan1.0 build/gxm_vk/guest.vert.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/guest.frag.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/texture.vert.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/texture.frag.spv
   android:
     runs-on: ubuntu-latest
     steps:

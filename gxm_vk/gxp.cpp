@@ -13,6 +13,13 @@ Program parse_gxp(std::span<const uint8_t> b){
  b=b.first(length);if(b[4]!=1||b[5]<4)throw std::runtime_error("unsupported GXP version");
  auto u=[&](size_t p){return uint32_t(read(b,p,4));};
  Program result{b[4],b[5],uint16_t(read(b,6,2)),u(20)};
+ result.texunits=u(28);
+ auto table=[&](size_t offset,std::array<uint8_t,32>& out){
+   if(!u(offset))return;auto start=uint64_t(offset)+u(offset);
+   if(start<156||start+out.size()>b.size())throw std::runtime_error("GXP interface table out of range");
+   for(size_t i=0;i<out.size();++i)out[i]=b[start+i];
+ };
+ table(44,result.interface);if(result.minor>=5)table(152,result.samplerQuery);
  auto instructions=[&](size_t countAt,size_t offsetAt,std::vector<uint64_t>& out){
    auto count=u(countAt);if(!count)return;
    auto start=uint64_t(offsetAt)+u(offsetAt);
