@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Shared private pipeline. Public CI calls this only with its generated fixture.
+set -euo pipefail
+umask 077
+src=$(realpath "$1")
+input=$(realpath "$2")
+mkdir -p "$3"
+out=$(realpath "$3")
+work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/pitaya-build.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+test -f "$input"
+test "$(stat -c %s "$input")" -le 268435456
+cmake -S "$src" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release >"$work/host.log" 2>&1 || { echo 'Host configuration failed'; exit 1; }
+cmake --build "$work/host" --target pitaya-recomp --parallel 2 >>"$work/host.log" 2>&1 || { echo 'Host build failed'; exit 1; }
+# Raw diagnostics may contain operands, bytes or module names; never upload.
+if ! "$work/host/recomp/pitaya-recomp" "$input" "$work/guest" >"$work/recomp.log" 2>&1; then
+  printf 'generation=failed\n' >"$out/compatibility.txt"
+  echo 'Guest generation failed (raw output suppressed)'
+  exit 1
+fi
+printf 'generation=success\n' >"$out/compatibility.txt"
+cmake -S "$work/guest" -B "$work/native" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 >"$work/native.log" 2>&1 || { echo 'ARM64 configuration failed'; exit 1; }
+cmake --build "$work/native" --parallel 2 >>"$work/native.log" 2>&1 || { echo 'ARM64 compilation failed'; exit 1; }
+cp "$work/native/libguest.so" "$out/libguest.so"
+(cd "$out" && sha256sum libguest.so >SHA256SUMS)
+echo 'ARM64 guest library built (not executed)'

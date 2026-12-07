@@ -1,0 +1,35 @@
+name: Private template synthetic test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  template-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_public_inputs.py
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager "ndk;27.2.12479018"
+      - name: Generate original fixture
+        run: python3 templates/private-build/fixture.py "$RUNNER_TEMP/original.elf"
+      - name: Exercise same build script
+        run: |
+          bash templates/private-build/build.sh . "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/fixture-output"
+          readelf -h "$RUNNER_TEMP/fixture-output/libguest.so" | grep AArch64
+          (cd "$RUNNER_TEMP/fixture-output" && sha256sum -c SHA256SUMS)
+          grep -Fx generation=success "$RUNNER_TEMP/fixture-output/compatibility.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-compatibility-report
+          path: ${{ runner.temp }}/fixture-output/compatibility.txt
+          if-no-files-found: error
