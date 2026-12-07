@@ -170,8 +170,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     ++decoded;for(uint32_t x=pc;x<addr;++x)coveredBytes.insert(x);
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
-    auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {}",pc,instruction->mnemonic));};
-    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB))fail();
+    auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
+    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS))fail();
     auto cond=id==ARM_INS_IT?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
@@ -336,7 +336,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     }
     else if(id==ARM_INS_VDUP&&a.op_count==2&&a.operands[0].type==ARM_OP_REG&&a.operands[1].type==ARM_OP_REG){
       auto d=fregister(a.operands[0].reg);if(d.size!=8&&d.size!=16)fail();
-      unsigned lane=a.vector_size/8;if(lane!=1&&lane!=2&&lane!=4)fail();
+      unsigned lane=a.vector_size/8;if(!lane){std::string m=instruction->mnemonic;lane=m.ends_with(".8")?1:m.ends_with(".16")?2:m.ends_with(".32")?4:0;}if(lane!=1&&lane!=2&&lane!=4)fail();
       if(fregister(a.operands[1].reg).size)fail();
       op=fmt::format("for(unsigned i=0;i<{};i+={})s.fput({}+i,{},{});",d.size,lane,d.offset,lane,val(1));
     }

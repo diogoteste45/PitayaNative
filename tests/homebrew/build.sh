@@ -5,3 +5,4 @@ arm-vita-eabi-gcc -marm -mcpu=cortex-a9 -nostdlib -Wl,-q,-e,module_start -o gene
 vita-elf-create -m module_start,, generated/sdk/homebrew.elf generated/sdk/homebrew.velf
 vita-make-fself generated/sdk/homebrew.velf generated/sdk/eboot.bin
 arm-vita-eabi-readelf -l generated/sdk/homebrew.velf
+arm-vita-eabi-objdump -d generated/sdk/homebrew.elf
