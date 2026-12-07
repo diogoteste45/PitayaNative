@@ -20,6 +20,7 @@ Program parse_gxp(std::span<const uint8_t> b){
    out.reserve(count);for(unsigned i=0;i<count;++i)out.push_back(read(b,start+uint64_t(i)*8,8));
  };
  instructions(60,64,result.primary);instructions(68,72,result.secondary);
+ auto literalCount=u(0x70);if(literalCount){auto start=0x74ULL+u(0x74);if(literalCount>65536||start<156||start+uint64_t(literalCount)*8>b.size())throw std::runtime_error("GXP literal table out of range");for(unsigned i=0;i<literalCount;++i){auto p=start+uint64_t(i)*8;if(!result.literals.emplace(u(p),u(p+4)).second)throw std::runtime_error("duplicate GXP literal");}}
  auto count=u(36);if(!count)return result;
  auto start=40ULL+u(40);if(count>65536||start<156||start+uint64_t(count)*16>b.size())throw std::runtime_error("GXP parameter table out of range");
  for(unsigned i=0;i<count;++i){

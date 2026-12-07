@@ -16,6 +16,12 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
+      - name: Validate translated SPIR-V
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y spirv-tools
+          spirv-val --target-env vulkan1.0 build/gxm_vk/guest.vert.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/guest.frag.spv
   android:
     runs-on: ubuntu-latest
     steps:
