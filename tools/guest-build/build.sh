@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 mode=${4:-build}
-[[ "$mode" == build || "$mode" == report ]]
+[[ "$mode" == build || "$mode" == report || "$mode" == boot ]]
 src=$(realpath "$1")
 input=$(realpath "$2")
 mkdir -p "$3"
@@ -27,7 +27,9 @@ if [[ "$mode" == report ]]; then printf 'generation=not_requested\n' >>"$out/com
 # Raw diagnostics may contain operands, bytes or module names; never upload.
 shopt -s nullglob nocaseglob
 modules=("$(dirname "$input")"/sce_module/*.suprx)
-if ! "$work/host/recomp/pitaya-recomp" "$input" "$work/guest" "${modules[@]}" >"$work/recomp.log" 2>&1; then
+flags=()
+if [[ "$mode" == boot ]];then flags=(--first-boot);printf 'generation_mode=first_boot_explicit_traps\n' >>"$out/compatibility.txt";fi
+if ! "$work/host/recomp/pitaya-recomp" "${flags[@]}" "$input" "$work/guest" "${modules[@]}" >"$work/recomp.log" 2>&1; then
   printf 'generation=failed\n' >>"$out/compatibility.txt"
   echo 'Guest generation failed (raw output suppressed)'
   exit 1

@@ -134,6 +134,59 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;
   std::ostringstream out;out<<(sdk?"SDK homebrew":"SCE import fixture")<<(ok?" executed":" FAILED")<<" status="<<status<<" r0="<<r[0]<<" pc=0x"<<std::hex<<r[15]<<" lastNID=0x"<<bridge.lastNid.load()<<" lastLibrary=0x"<<bridge.lastLibrary.load();log(out.str());return ok;
 }
+std::string boot_guest(const std::filesystem::path& app,const std::filesystem::path& save,const std::string& title,const hle::AppBackend& source,bool fixture){
+  // Only the build-time packaged library (or the fixed original test fixture).
+  // Do not dlopen an arbitrary file selected from shared storage.
+  static std::mutex bootLock;std::unique_lock guard(bootLock,std::try_to_lock);
+  if(!guard.owns_lock())return "ERROR: outro guest em execução";
+  const char* library=fixture?"libpitaya_guest_import.so":"libpitaya_guest_boot.so";
+  void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);
+  if(!handle)return "ERROR: APK sem biblioteca ARM64 do jogo";
+  GuestHandle close{handle,library};diagnostics.loaded(library);
+  log(std::string("[BOOT] loaded ")+library);
+  using Size=size_t(*)();using Base=uint32_t(*)();using Init=bool(*)(uint8_t*,size_t);
+  auto baseFn=reinterpret_cast<Base>(dlsym(handle,"pitaya_guest_base"));
+  auto sizeFn=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_size"));
+  auto heapFn=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_heap"));
+  auto init=reinterpret_cast<Init>(dlsym(handle,"pitaya_guest_init"));
+  auto entry=reinterpret_cast<Bridge::Entry>(dlsym(handle,"pitaya_guest_run"));
+  auto tlsSize=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_tls_size"));
+  auto tlsInit=reinterpret_cast<Bridge::TlsInit>(dlsym(handle,"pitaya_guest_tls_init"));
+  auto tlsSet=reinterpret_cast<Bridge::TlsSet>(dlsym(handle,"pitaya_guest_set_tls"));
+  auto initCount=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_module_init_count"));
+  auto initAddress=reinterpret_cast<uint32_t(*)(size_t)>(dlsym(handle,"pitaya_guest_module_init_address"));
+  if(!baseFn||!sizeFn||!heapFn||!init||!entry||bool(initCount)!=bool(initAddress))return "ERROR: ABI guest incompatível";
+  uint32_t base=baseFn();size_t size=sizeFn(),heap=heapFn();
+  if(size<131072||size>128u*1024*1024||heap>size-131072||uint64_t(base)+size>UINT32_MAX)return "ERROR: memória guest inválida";
+  if(initCount&&initCount()>7)return "ERROR: excesso de inicializadores";
+  std::vector<uint8_t> memory(size);
+  if(!init(memory.data(),size))return "ERROR: falha ao mapear guest";
+  Bridge bridge([](const std::string& s){log(s);});
+  bridge.attach(memory.data(),base,size,heap);bridge.run=entry;bridge.strictImports=true;
+  bridge.kernel.mount(app,save,title,source);
+  bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
+  bridge.fault=[](const std::string& s){diagnostics.fault(s);};
+  if(tlsSize&&!bridge.configure_tls(tlsSize(),tlsInit,tlsSet))return "ERROR: TLS guest inválido";
+  auto cp=cache_path();if(!cp.empty())bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
+  auto run=[&](uint32_t start,uint32_t budget){
+    uint32_t regs[16]{},flags=0;regs[13]=base+uint32_t(size)-16;regs[14]=0xffffffffu;
+    int status=bridge.execute(regs,&flags,budget,start);
+    std::ostringstream out;out<<"[BOOT] status="<<status<<" r0="<<regs[0]<<" pc=0x"<<std::hex<<regs[15]<<" nid=0x"<<bridge.lastNid.load()<<std::dec;
+    log(out.str());return std::pair{status,regs[0]};
+  };
+  if(initCount)for(size_t i=0;i<initCount();++i){
+    uint32_t start=initAddress(i);if(!start)return "ERROR: inicializador sem endereço";
+    log("[BOOT] module initializer "+std::to_string(i));
+    auto [status,result]=run(start,1000000u);
+    if(status||result){bridge.finish_threads();return "Inicializador interrompido: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte o ZIP.";}
+  }
+  log("[BOOT] entering actual guest entry point");
+  auto [status,result]=run(0,20000000u);
+  bridge.finish_threads();
+  std::string message="Execução guest: status "+std::to_string(status)+", retorno "+std::to_string(result);
+  message+="; quadros SceDisplay="+std::to_string(bridge.kernel.display.frames.load())+". Exporte o ZIP. Não é validação de jogabilidade.";
+  log(message);return message;
+}
 bool has_sdk_guest(){
 #ifdef PITAYA_HAS_SDK_GUEST
   return true;

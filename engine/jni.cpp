@@ -42,20 +42,42 @@ extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_GuestProbeService_na
   _exit(86);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeSafMountProbe(JNIEnv* e,jobject,jobject backend,jstring title,jstring savePath,jstring relative){
-  Utf id(e,title),save(e,savePath),rel(e,relative);if(!id.p||!save.p||!rel.p||!backend)return JNI_FALSE;
-  auto cls=e->GetObjectClass(backend);auto open=e->GetMethodID(cls,"openReadOnlyFd","(Ljava/lang/String;)I");
-  auto stat=e->GetMethodID(cls,"statReadOnly","(Ljava/lang/String;)[J");
-  auto list=e->GetMethodID(cls,"listReadOnly","(Ljava/lang/String;)[Ljava/lang/String;");
-  if(!open||!stat||!list){if(e->ExceptionCheck())e->ExceptionClear();return JNI_FALSE;}
-  try{
+namespace {
+struct AttachedEnv {
+ JavaVM* vm;JNIEnv* e=nullptr;bool attached=false;
+ explicit AttachedEnv(JavaVM* v):vm(v){
+   auto result=vm->GetEnv(reinterpret_cast<void**>(&e),JNI_VERSION_1_6);
+   if(result==JNI_EDETACHED){if(vm->AttachCurrentThread(&e,nullptr)==JNI_OK)attached=true;else e=nullptr;}
+   else if(result!=JNI_OK)e=nullptr;
+ }
+ ~AttachedEnv(){if(attached)vm->DetachCurrentThread();}
+};
+struct GlobalBackend {
+ JavaVM* vm=nullptr;jobject ref=nullptr;
+ ~GlobalBackend(){if(vm&&ref){AttachedEnv env(vm);if(env.e)env.e->DeleteGlobalRef(ref);}}
+};
+pitaya::hle::AppBackend saf_backend(JNIEnv* e,jobject backend){
+ if(!backend)return {};
+ auto shared=std::make_shared<GlobalBackend>();
+ if(e->GetJavaVM(&shared->vm)!=JNI_OK)throw std::runtime_error("Java VM unavailable");
+ shared->ref=e->NewGlobalRef(backend);
+ if(!shared->ref){if(e->ExceptionCheck())e->ExceptionClear();throw std::runtime_error("SAF global reference");}
+ auto cls=e->GetObjectClass(backend);
+ if(!cls)throw std::runtime_error("SAF class unavailable");
+ auto open=e->GetMethodID(cls,"openReadOnlyFd","(Ljava/lang/String;)I");
+ auto stat=open?e->GetMethodID(cls,"statReadOnly","(Ljava/lang/String;)[J"):nullptr;
+ auto list=stat?e->GetMethodID(cls,"listReadOnly","(Ljava/lang/String;)[Ljava/lang/String;"):nullptr;
+ e->DeleteLocalRef(cls);
+ if(!open||!stat||!list){if(e->ExceptionCheck())e->ExceptionClear();throw std::runtime_error("SAF ABI");}
     pitaya::hle::AppBackend source;
-    source.open=[&](const std::string& path){
+    source.open=[shared,open](const std::string& path){
+      AttachedEnv env(shared->vm);auto e=env.e;auto backend=shared->ref;if(!e)return -EIO;
       auto s=e->NewStringUTF(path.c_str());if(!s)return -ENOMEM;
       auto fd=e->CallIntMethod(backend,open,s);e->DeleteLocalRef(s);
       if(e->ExceptionCheck()){e->ExceptionClear();return -EIO;}return int(fd);
     };
-    source.stat=[&](const std::string& path,pitaya::hle::AppEntry& entry){
+    source.stat=[shared,stat](const std::string& path,pitaya::hle::AppEntry& entry){
+      AttachedEnv env(shared->vm);auto e=env.e;auto backend=shared->ref;if(!e)return -EIO;
       auto s=e->NewStringUTF(path.c_str());if(!s)return -ENOMEM;
       auto arr=static_cast<jlongArray>(e->CallObjectMethod(backend,stat,s));e->DeleteLocalRef(s);
       if(e->ExceptionCheck()){e->ExceptionClear();return -EIO;}if(!arr)return -EIO;
@@ -64,7 +86,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
       if(n!=3||v[0]<0||v[0]>1||v[1]<0||v[2]<0)return -EIO;
       entry.directory=v[0]!=0;entry.size=uint64_t(v[1]);entry.modified=v[2];return 0;
     };
-    source.list=[&](const std::string& path,std::vector<pitaya::hle::AppEntry>& out){
+    source.list=[shared,list](const std::string& path,std::vector<pitaya::hle::AppEntry>& out){
+      AttachedEnv env(shared->vm);auto e=env.e;auto backend=shared->ref;if(!e)return -EIO;
       auto s=e->NewStringUTF(path.c_str());if(!s)return -ENOMEM;
       auto arr=static_cast<jobjectArray>(e->CallObjectMethod(backend,list,s));e->DeleteLocalRef(s);
       if(e->ExceptionCheck()){e->ExceptionClear();return -EIO;}if(!arr)return -EIO;
@@ -80,6 +103,25 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
       }
       e->DeleteLocalRef(arr);return 0;
     };
+ return source;
+}
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeGuestBoot(JNIEnv* e,jobject,jobject backend,jstring app,jstring save,jstring title){
+ Utf a(e,app),s(e,save),t(e,title);
+ if(!a.p||!s.p||!t.p)return e->NewStringUTF("ERROR: caminhos do jogo inválidos");
+ try{return e->NewStringUTF(pitaya::engine::boot_guest(a.p,s.p,t.p,saf_backend(e,backend)).c_str());}
+ catch(...){return e->NewStringUTF("ERROR: falha nativa na inicialização do guest");}
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeGuestBootProbe(JNIEnv* e,jobject,jobject backend,jstring save,jstring title){
+ Utf s(e,save),t(e,title);
+ if(!s.p||!t.p)return e->NewStringUTF("ERROR: probe paths");
+ try{return e->NewStringUTF(pitaya::engine::boot_guest(s.p,s.p,t.p,saf_backend(e,backend),true).c_str());}
+ catch(...){return e->NewStringUTF("ERROR: probe failed");}
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeSafMountProbe(JNIEnv* e,jobject,jobject backend,jstring title,jstring savePath,jstring relative){
+  Utf id(e,title),save(e,savePath),rel(e,relative);if(!id.p||!save.p||!rel.p||!backend)return JNI_FALSE;
+  try{
+    auto source=saf_backend(e,backend);
     pitaya::hle::Kernel k(65536);k.mount(save.p,save.p,id.p,std::move(source));
     auto put=[&](const std::string& s){auto p=k.memory.allocate(s.size()+1,4);auto m=k.memory.view(p,s.size()+1);std::copy(s.begin(),s.end(),m.begin());return p;};
     auto call=[&](uint32_t nid,std::initializer_list<uint32_t> args){return k.imports.invoke(nid,{args.begin(),args.size()});};

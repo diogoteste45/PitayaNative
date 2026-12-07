@@ -50,6 +50,9 @@ class SafImportTest{
     assertEquals("root",access.locateGameRoot())
     ActivityScenario.launch(MainActivity::class.java).use{scenario->scenario.onActivity{activity->
       assertTrue(activity.nativeSafMountProbe(access,"TEST00001",store.saveRoot(game).absolutePath,"data/TEXTURE.BIN"))
+      val boot=activity.nativeGuestBootProbe(access,store.saveRoot(game).absolutePath,"TEST00001")
+      assertTrue(boot,boot.contains("status -6"))
+      assertTrue(activity.nativeDiagnostics(3),activity.nativeDiagnostics(3).contains("nid=0xdeadbeef"))
       store.withAnalysisInput(game){input,modules,pfs->
         assertTrue(pfs);assertTrue(File(modules,"module-0.suprx").isFile);assertFalse(File(input.parentFile,"Data").exists())
         activity.nativeCompile(input.absolutePath,modules.absolutePath)

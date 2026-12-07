@@ -15,6 +15,6 @@ struct CfgAnalysis {
 };
 CfgAnalysis analyze_cfg(VitaModule& module);
 std::string lift_cfg(MappedElf& image);
-void generate_module(VitaModule& module,const std::filesystem::path& dir);
+void generate_module(VitaModule& module,const std::filesystem::path& dir,bool firstBoot=false);
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir);
 }
