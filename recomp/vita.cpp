@@ -1,6 +1,7 @@
 #include "vita.hpp"
 #include <algorithm>
 #include <bit>
+#include <map>
 #include <fstream>
 #include <stdexcept>
 #include <zlib.h>
@@ -59,7 +60,8 @@ void relocate(MappedElf& m,const std::vector<Segment>& segs,Span b){
  }
 }
 }
-VitaModule load_vita(Span b){
+VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
+ if(relocationBase&4095u)throw std::runtime_error("module base alignment");
  if(b.size()<52)throw std::runtime_error("truncated guest");
  bool self=u(b,0)==0x00454353;
  Span elf=b;uint64_t ph=0,info=0;
@@ -69,12 +71,12 @@ VitaModule load_vita(Span b){
  }
  if(u(elf,0)!=0x464c457f||elf[4]!=1||elf[5]!=1||elf[6]!=1||number(elf,18,2)!=40||u(elf,20)!=1)throw std::runtime_error("expected little-endian ARM ELF32");
  auto type=number(elf,16,2);bool sce=type==0xfe00||type==0xfe04;
- if(!sce){if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
+ if(!sce){if(library)throw std::runtime_error("additional module must be SCE ELF");if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
  auto count=number(elf,44,2),stride=number(elf,42,2);
  if(!count||count>16||stride!=32)throw std::runtime_error("bad SCE program table");
  if(!self)ph=u(elf,28);
  slice(b,ph,count*stride);if(self)slice(b,info,count*32);
- std::vector<Segment> segs;VitaModule result;uint64_t total=0,next=0x81000000;
+ std::vector<Segment> segs;VitaModule result;uint64_t total=0,next=relocationBase;
  for(unsigned i=0;i<count;++i){
    auto p=slice(b,ph+i*stride,stride);
    Segment s{u(p,0),u(p,8),u(p,16),u(p,20),u(p,24),{}};
@@ -128,9 +130,13 @@ VitaModule load_vita(Span b){
    }
  }else if(tlsOffset||tlsFile)throw std::runtime_error("inconsistent SCE TLS template");
 
- auto start=field(68);if(!start||start==UINT32_MAX)throw std::runtime_error("no module start");
- m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
- if(!exec)throw std::runtime_error("module start outside executable memory");
+ auto start=field(68);
+ if(!start||start==UINT32_MAX){if(!library)throw std::runtime_error("no module start");}
+ else{
+   if(library)throw std::runtime_error("additional module initializer unsupported");
+   m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
+   if(!exec)throw std::runtime_error("module start outside executable memory");
+ }
  auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
    if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
    for(uint32_t i=0;i<n;++i)result.symbols.push_back({lib,m.read32(add(nids,4*i)),m.read32(add(entries,4*i)),imported,variable});
@@ -157,9 +163,34 @@ VitaModule load_vita(Span b){
  tables(field(36),field(40),false);tables(field(44),field(48),true);
  return result;
 }
-VitaModule load_guest_file(const std::filesystem::path& p){
+VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBase,bool library){
  std::ifstream f(p,std::ios::binary|std::ios::ate);if(!f)throw std::runtime_error("cannot open guest");
  auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
- std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b);
+ std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library);
+}
+VitaModule link_modules(std::vector<VitaModule> modules){
+ if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
+ if(modules.size()==1)return std::move(modules.front());
+ VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
+ using Key=std::pair<uint32_t,uint32_t>;std::map<Key,uint32_t> exports;
+ for(size_t i=0;i<modules.size();++i){
+   auto& m=modules[i];
+   if(m.tls.memorySize||(i&&m.image.entry))throw std::runtime_error("multi-module TLS/initializer unsupported");
+   auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
+   for(auto& n:m.symbols){
+     if(n.variable&&n.imported)throw std::runtime_error("multi-module variable imports unsupported");
+     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");if(!exports.emplace(Key{n.library,n.nid},n.address).second)throw std::runtime_error("duplicate library/NID export");}
+     if(n.imported&&!executable(n.address))throw std::runtime_error("import stub outside module code");
+     result.symbols.push_back(n);
+   }
+   if(result.symbols.size()>65536)throw std::runtime_error("linked NID limit");
+   for(auto& region:m.image.regions){
+     uint64_t end=uint64_t(region.base)+region.data.size();
+     for(auto& old:result.image.regions)if(uint64_t(region.base)<uint64_t(old.base)+old.data.size()&&uint64_t(old.base)<end)throw std::runtime_error("module regions overlap");
+     result.image.regions.push_back(std::move(region));
+   }
+ }
+ for(auto& n:result.symbols)if(n.imported&&!n.variable){auto it=exports.find({n.library,n.nid});if(it!=exports.end())n.target=it->second;}
+ return result;
 }
 }

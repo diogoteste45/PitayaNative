@@ -1,0 +1,33 @@
+#include "cfg.hpp"
+#include <iostream>
+#include <stdexcept>
+using namespace pitaya;
+static std::vector<uint8_t> fixture(bool library){
+ std::vector<uint8_t> b(512);auto w=[&](size_t p,uint32_t v,unsigned n=4){for(unsigned i=0;i<n;++i)b.at(p+i)=uint8_t(v>>(8*i));};
+ w(0,0x464c457f);b[4]=b[5]=b[6]=1;w(16,0xfe04,2);w(18,40,2);w(20,1);w(28,52);w(40,52,2);w(42,32,2);w(44,2,2);
+ w(52,1);w(56,128);w(68,256);w(72,256);w(76,5);w(84,0x60000000);w(88,384);w(100,36);w(104,36);
+ size_t p=128;b[p+4]=library?'L':'M';w(p+52,library?2:1);w(p+68,library?0:224);
+ if(library){
+  w(p+36,96);w(p+40,128);w(p+44,128);w(p+48,128);
+  b[p+96]=32;w(p+100,1u<<16);w(p+112,0x1357);w(p+140,0x2468);
+  w(p+224,0xe3a0002a);w(p+228,0xe12fff1e);
+ }else{
+  w(p+36,92);w(p+40,92);w(p+44,96);w(p+48,132);
+  b[p+96]=36;w(p+100,1u<<16);w(p+108,0x1357);w(p+140,0x2468);
+  w(p+224,0xe92d4000);w(p+228,0xeb000001);w(p+232,0xe8bd8000);
+ }
+ // Relocate NID/entry table pointers and the function/stub pointer in the table.
+ unsigned offsets[]={library?120u:116u,library?124u:120u,144u};
+ unsigned addends[]={140u,144u,library?224u:240u};
+ for(unsigned i=0;i<3;++i){w(384+12*i,2u<<8);w(388+12*i,addends[i]);w(392+12*i,offsets[i]);}
+ return b;
+}
+int main(int argc,char** argv){
+ if(argc!=2)return 1;
+ auto a=load_vita(fixture(false)),b=load_vita(fixture(true),0x81001000u,true);
+ auto result=link_modules({a,b});
+ if(result.image.regions.size()!=2||result.symbols.size()!=2||result.symbols[0].target!=0x810010e0u)return 2;
+ try{link_modules({a,load_vita(fixture(true),0x81000000u,true)});return 3;}catch(const std::runtime_error&){}
+ try{link_modules({a,b,load_vita(fixture(true),0x81002000u,true)});return 4;}catch(const std::runtime_error&){}
+ generate_module(result,argv[1]);std::cout<<"Original SCE pair linked by library/NID\n";
+}

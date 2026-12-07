@@ -2,9 +2,10 @@
 #include "mapped.hpp"
 #include <filesystem>
 namespace pitaya {
-struct Nid {uint32_t library,nid,address;bool imported,variable;};
+struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};};
 struct TlsTemplate {uint32_t address{},memorySize{};std::vector<uint8_t> initial;};
 struct VitaModule {MappedElf image;std::string name;uint32_t moduleNid{};std::vector<Nid> symbols;TlsTemplate tls;};
-VitaModule load_vita(std::span<const uint8_t> bytes);
-VitaModule load_guest_file(const std::filesystem::path& path);
+VitaModule load_vita(std::span<const uint8_t> bytes,uint32_t relocationBase=0x81000000u,bool library=false);
+VitaModule load_guest_file(const std::filesystem::path& path,uint32_t relocationBase=0x81000000u,bool library=false);
+VitaModule link_modules(std::vector<VitaModule> modules);
 }

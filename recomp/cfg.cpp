@@ -171,7 +171,9 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     bool thumb=key&1;uint32_t pc=key&~1u;auto& d=thumb?thumbDecoder:arm;
     if(cases.size()>=65536||interiors.contains(key)||(!thumb&&pc%4))throw std::runtime_error(fmt::format("CFG limit or invalid target at {:08x}",key));
     if(auto it=imports.find(pc);it!=imports.end()){
-      ++linked;cases.emplace(key,fmt::format("if(!call)return finish(-4);if(int status=call(ctx,{}u,{}u,s.r,s.mem,s.base,s.size);status) return finish(status);pc=s.r[14];break;",it->second.library,it->second.nid));
+      ++linked;
+      if(it->second.target){enqueue(it->second.target);cases.emplace(key,fmt::format("pc={}u;break;",it->second.target));continue;}
+      cases.emplace(key,fmt::format("if(!call)return finish(-4);if(int status=call(ctx,{}u,{}u,s.r,s.mem,s.base,s.size);status) return finish(status);pc=s.r[14];break;",it->second.library,it->second.nid));
       continue;
     }
     auto r=std::find_if(image.regions.begin(),image.regions.end(),[&](const Region& a){return (a.flags&1)&&pc>=a.base&&uint64_t(pc)-a.base<a.data.size();});
