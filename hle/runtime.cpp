@@ -85,11 +85,11 @@ std::string lower_ascii(std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c=char(c-
 std::filesystem::path checked_relative(const std::string& rel){
  if(rel.size()>1024||rel.find('\\')!=std::string::npos||rel.find(char(0))!=std::string::npos)fs_error(EINVAL);
  std::filesystem::path p(rel);if(p.is_absolute())fs_error(EACCES);
- for(auto& part:p)if(part=="..")fs_error(EACCES);
+ for(const auto& part:p)if(part=="..")fs_error(EACCES);
  return p;
 }
 std::filesystem::path insensitive(const std::filesystem::path& root,const std::string& rel){
- auto current=root;for(auto& part:checked_relative(rel)){
+ auto current=root;for(const auto& part:checked_relative(rel)){
    if(part.empty()||part==".")continue;
    std::error_code ec;auto exact=current/part;
    std::filesystem::path selected;unsigned matches=0;
