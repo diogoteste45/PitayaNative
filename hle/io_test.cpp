@@ -21,6 +21,7 @@ int main(){
  if(call(0x52315AD7,{uint32_t(fd),buf,2,0,2,0})!=2||std::string(b.begin(),b.begin()+2)!="ta"||k.seek(fd,0,1)!=6)return 38;
  if(call(0x52315AD7,{uint32_t(fd),buf,1,0,0,1})!=0||k.seek(fd,0,1)!=6)return 39;
  if(call(0x52315AD7,{uint32_t(fd),buf,2,0,0xffffffffu,0xffffffffu})!=int32_t(0x80010016u))return 40;
+ if(k.seek(fd,0,0)!=0||call(0xFDB32293,{uint32_t(fd),buf,6})!=6||std::string(b.begin(),b.end())!="pitaya")return 45;
  if(call(0xC70B8886,{uint32_t(fd)}))return 4;
  if(call(0x57F8CD25,{uint32_t(fd),fdStat})!=int32_t(0x80010009u))return 41;
  if(call(0x6C60AC61,{put("ux0:/app/../hello.txt"),1,0})!=int32_t(0x8001000du))return 5;
