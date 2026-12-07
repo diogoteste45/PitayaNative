@@ -344,7 +344,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         op=fmt::format("s.vector_bin({},{},{},{},{},{},{});",d.offset,x.offset,y.offset,d.size,lane,id==ARM_INS_VADD?0:id==ARM_INS_VSUB?1:2,fl?"true":"false");
       }
     }
-    else if(id==ARM_INS_VMOV&&a.op_count==2){
+    else if((id==ARM_INS_VMOV||id==ARM_INS_FCONSTS||id==ARM_INS_FCONSTD)&&a.op_count==2){
       // Decode immediate encodings directly: Capstone operand lane/FP metadata
       // differs across scalar and SIMD variants. Register moves keep strict checks.
       uint32_t raw=0;
