@@ -18,6 +18,12 @@ if(ANDROID)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/upscale_probe.spv"
     COMMAND "${GLSLC}" "${CMAKE_CURRENT_SOURCE_DIR}/upscale_probe.comp" -o "${CMAKE_CURRENT_BINARY_DIR}/upscale_probe.spv"
     DEPENDS upscale_probe.comp VERBATIM)
+  foreach(stage easu rcas)
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${stage}_comp.hpp"
+      COMMAND "${GLSLC}" "${CMAKE_CURRENT_SOURCE_DIR}/${stage}.comp" -o "${CMAKE_CURRENT_BINARY_DIR}/${stage}.spv"
+      COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/${stage}.spv" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${stage}_comp.hpp" "-DNAME=${stage}_comp" -P "${CMAKE_CURRENT_SOURCE_DIR}/embed.cmake"
+      DEPENDS "${stage}.comp" embed.cmake VERBATIM)
+  endforeach()
   add_custom_target(upscale-probe-shader DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/upscale_probe.spv")
   foreach(program triangle frame)
   foreach(stage vert frag)
@@ -27,7 +33,7 @@ if(ANDROID)
       DEPENDS "${program}.${stage}" embed.cmake VERBATIM)
   endforeach()
   endforeach()
-  add_library(pitaya_vk STATIC triangle.cpp "${CMAKE_CURRENT_BINARY_DIR}/triangle_vert.hpp" "${CMAKE_CURRENT_BINARY_DIR}/triangle_frag.hpp" "${CMAKE_CURRENT_BINARY_DIR}/frame_vert.hpp" "${CMAKE_CURRENT_BINARY_DIR}/frame_frag.hpp")
+  add_library(pitaya_vk STATIC triangle.cpp "${CMAKE_CURRENT_BINARY_DIR}/easu_comp.hpp" "${CMAKE_CURRENT_BINARY_DIR}/rcas_comp.hpp" "${CMAKE_CURRENT_BINARY_DIR}/triangle_vert.hpp" "${CMAKE_CURRENT_BINARY_DIR}/triangle_frag.hpp" "${CMAKE_CURRENT_BINARY_DIR}/frame_vert.hpp" "${CMAKE_CURRENT_BINARY_DIR}/frame_frag.hpp")
   add_dependencies(pitaya_vk upscale-probe-shader)
   target_include_directories(pitaya_vk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   target_compile_definitions(pitaya_vk PRIVATE VK_USE_PLATFORM_ANDROID_KHR)

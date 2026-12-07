@@ -15,8 +15,14 @@ void command(android_app* app,int32_t cmd){
   if(cmd==APP_CMD_INIT_WINDOW && app->window){
     try{
       if(s.sdk){
-        auto frame=pitaya::engine::run_sdk_frame(s.sdk);
-        if(s.sdk==3){pitaya::engine::log("SDK audio diagnostic completed; return to launcher");}
+        auto frame=pitaya::engine::run_sdk_frame(s.sdk==10?1:s.sdk);
+        if(s.sdk==10){
+          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),true,true);
+          s.triangle->draw();pitaya::engine::log(s.triangle->device_info());auto error=s.triangle->fsr_reference_error();
+          pitaya::engine::log("FSR EASU + RCAS compute 2x; reference max error="+std::to_string(error)+" RGBA8 levels (limit 2)");
+          if(error>2)throw std::runtime_error("FSR reference mismatch");
+          pitaya::engine::log("FSR final SceDisplay framebuffer verified and presented");
+        }else if(s.sdk==3){pitaya::engine::log("SDK audio diagnostic completed; return to launcher");}
         else if(s.sdk==7){
           s.input=pitaya::engine::sdk_input();
           unsigned channel=frame.rgba[2]==255?2:frame.rgba[1]==255?1:0;

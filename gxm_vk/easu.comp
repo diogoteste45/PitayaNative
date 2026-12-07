@@ -1,0 +1,43 @@
+#version 450
+// Independent scalar formulation of the published FSR1 spatial filter equations.
+// 12 point samples, four local gradients, elliptical polynomial Lanczos, deringing.
+// No AMD implementation or portability header is included.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D src;
+layout(set=0,binding=1,rgba8) writeonly uniform image2D dst;
+vec3 sampleAt(ivec2 p){return texelFetch(src,clamp(p,ivec2(0),textureSize(src,0)-1),0).rgb;}
+float lightAt(ivec2 p){return dot(sampleAt(p),vec3(.5,1.,.5));}
+void main(){
+ ivec2 p=ivec2(gl_GlobalInvocationID.xy),outSize=imageSize(dst);
+ if(any(greaterThanEqual(p,outSize)))return;
+ vec2 q=(vec2(p)+.5)*vec2(textureSize(src,0))/vec2(outSize)-.5;
+ ivec2 base=ivec2(floor(q));vec2 fraction=fract(q);
+ vec2 gradient=vec2(0);float confidence=0;
+ vec3 minimum=vec3(1),maximum=vec3(0);
+ for(int y=0;y<2;++y)for(int x=0;x<2;++x){
+  ivec2 c=base+ivec2(x,y);
+  vec3 rgb=sampleAt(c);minimum=min(minimum,rgb);maximum=max(maximum,rgb);
+  float center=lightAt(c);
+  vec2 before=vec2(lightAt(c-ivec2(1,0)),lightAt(c-ivec2(0,1)));
+  vec2 after=vec2(lightAt(c+ivec2(1,0)),lightAt(c+ivec2(0,1)));
+  vec2 diff=after-before;
+  vec2 agreement=clamp(abs(diff)/max(max(abs(after-center),abs(center-before)),vec2(1e-8)),0.,1.);
+  float weight=(x==0?1.-fraction.x:fraction.x)*(y==0?1.-fraction.y:fraction.y);
+  gradient+=weight*diff;confidence+=weight*dot(agreement,agreement);
+ }
+ vec2 axis=dot(gradient,gradient)<1./32768.?vec2(1,0):normalize(gradient);
+ float edge=confidence*.5;edge*=edge;
+ vec2 stretch=vec2(mix(1.,1./max(abs(axis.x),abs(axis.y)),edge),1.-.5*edge);
+ float lobe=.5-.29*edge;
+ vec3 sum=vec3(0);float total=0;
+ for(int y=-1;y<=2;++y)for(int x=-1;x<=2;++x){
+  if((x==-1||x==2)&&(y==-1||y==2))continue;
+  vec2 v=vec2(x,y)-fraction;
+  vec2 elliptical=vec2(dot(v,axis),dot(v,vec2(-axis.y,axis.x)))*stretch;
+  float radius=min(dot(elliptical,elliptical),1./lobe);
+  float baseWeight=.4*radius-1.,window=lobe*radius-1.;
+  float weight=(1.5625*baseWeight*baseWeight-.5625)*window*window;
+  sum+=sampleAt(base+ivec2(x,y))*weight;total+=weight;
+ }
+ imageStore(dst,p,vec4(clamp(sum/total,minimum,maximum),1));
+}

@@ -77,11 +77,14 @@ object GameProfiles {
             setSelection(saved.optInt("resolution",2).coerceIn(0,resolutions.lastIndex))
         }
         root.addView(resolution)
-        info("Arraste os controles na prévia. FSR e framegen ainda não disponíveis.")
+        val fsr=Switch(context).apply {text="FSR 1.0 (experimental, desligado por padrão)";isChecked=saved.optBoolean("fsr",false)}
+        root.addView(fsr)
+        info("FSR disponível apenas no diagnóstico de framebuffer SceDisplay. Arraste os controles na prévia.")
         root.addView(ControlPreview(context,pos),LinearLayout.LayoutParams(-1,(200*context.resources.displayMetrics.density).toInt()))
         AlertDialog.Builder(context).setTitle(game.title).setView(root)
+            .setNeutralButton("Testar perfil"){_,_->context.startActivity(android.content.Intent(context,VulkanActivity::class.java).putExtra("sdkGuest",true).putExtra("sdkFsr",fsr.isChecked))}
             .setNegativeButton("Cancelar",null).setPositiveButton("Salvar"){_,_->
-                val json=JSONObject().put("profile",mode.selectedItemPosition).put("resolution",resolution.selectedItemPosition)
+                val json=JSONObject().put("profile",mode.selectedItemPosition).put("resolution",resolution.selectedItemPosition).put("fsr",fsr.isChecked)
                 val layout=JSONObject()
                 for((name,p) in pos)layout.put(name,JSONObject().put("x",p.x.toDouble()).put("y",p.y.toDouble()))
                 json.put("controls",layout)

@@ -13,11 +13,12 @@ class Triangle {
   std::unique_ptr<Impl> p;
 public:
   explicit Triangle(ANativeWindow* window,const std::filesystem::path& cache={});
-  Triangle(ANativeWindow* window,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic=false);
+  Triangle(ANativeWindow* window,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic=false,bool fsr=false);
   Triangle(ANativeWindow* window,const std::filesystem::path& cache,gxm::Draw draw);
   ~Triangle();
   void draw();
   void update_pixels(std::span<const uint8_t> rgba);
+  unsigned fsr_reference_error()const;
   bool verify_solid(unsigned channel)const;
   void set_matrix(const std::array<float,16>& matrix);
   std::vector<uint8_t> pixels() const;

@@ -23,6 +23,10 @@ jobs:
           sudo apt-get install -y spirv-tools glslang-tools
           glslangValidator -V --target-env vulkan1.0 gxm_vk/upscale_probe.comp -o build/gxm_vk/upscale_probe.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/upscale_probe.spv
+          for stage in easu rcas; do
+            glslangValidator -V --target-env vulkan1.0 "gxm_vk/$stage.comp" -o "build/gxm_vk/$stage.spv"
+            spirv-val --target-env vulkan1.0 "build/gxm_vk/$stage.spv"
+          done
           spirv-val --target-env vulkan1.0 build/gxm_vk/guest.vert.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/guest.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/texture.vert.spv

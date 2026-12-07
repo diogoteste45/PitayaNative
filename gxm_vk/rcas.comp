@@ -1,0 +1,16 @@
+#version 450
+// Independent scalar RCAS equation, one negative lobe for the RGB channels.
+// Full float precision; optional noise filter disabled, attenuation = one stop.
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D src;
+layout(set=0,binding=1,rgba8) writeonly uniform image2D dst;
+vec3 at(ivec2 p){return texelFetch(src,clamp(p,ivec2(0),textureSize(src,0)-1),0).rgb;}
+void main(){
+ ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+ if(any(greaterThanEqual(p,imageSize(dst))))return;
+ vec3 center=at(p),north=at(p+ivec2(0,-1)),south=at(p+ivec2(0,1)),west=at(p+ivec2(-1,0)),east=at(p+ivec2(1,0));
+ vec3 low=min(min(north,south),min(west,east)),high=max(max(north,south),max(west,east));
+ vec3 limit=max(-min(low,center)/max(4.*high,vec3(1e-8)), -(1.-max(high,center))/max(4.*(1.-low),vec3(1e-8)));
+ float w=clamp(max(limit.r,max(limit.g,limit.b)),-.1875,0.)*.5;
+ imageStore(dst,p,vec4(clamp((center+w*(north+south+west+east))/(1.+4.*w),0.,1.),1));
+}
