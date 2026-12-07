@@ -7,5 +7,5 @@ import org.junit.runner.RunWith
 import java.io.File
 @RunWith(AndroidJUnit4::class)
 class EngineTest{
- @Test fun jniEngineLoaded(){ActivityScenario.launch(MainActivity::class.java).use{scenario->scenario.onActivity{a->assertTrue(File(a.filesDir,"pitaya-engine.log").readText().contains("engine loaded"))}}}
+ @Test fun jniEngineLoaded(){ActivityScenario.launch(MainActivity::class.java).use{scenario->scenario.onActivity{a->val log=File(a.filesDir,"pitaya-engine.log").readText();assertTrue(log.contains("engine loaded"));assertTrue(log.contains("AOT fixture executed: r0=42, memory=42, Z=1"))}}}
 }
