@@ -23,6 +23,7 @@ jobs:
           mkdir -p generated/sdk
           c++ -std=c++17 -I"$RUNNER_TEMP/open-shacccg/src" tests/homebrew/compile_texture.cpp "$RUNNER_TEMP/shacccg-build/libopenshacccg_core.a" -o "$RUNNER_TEMP/compile_texture"
           "$RUNNER_TEMP/compile_texture" generated/sdk
+          python3 tools/inspect_matrix_fixture.py generated/sdk/matrix.vert.gxp
       - name: Compile original VitaSDK homebrew
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 sh tests/homebrew/build.sh
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
