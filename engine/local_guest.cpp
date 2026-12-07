@@ -28,10 +28,10 @@ LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
  base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+64u*1024*1024);
  for(auto& region:module.image.regions)std::copy(region.data.begin(),region.data.end(),memory.begin()+(region.base-base));
 }
+namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){localTls=p;}}
 void LocalGuest::attach(Bridge& bridge){
  bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;
- // No fake TLS: thread-local templates are rejected until runtime support exists.
- if(module.tls.memorySize)throw std::runtime_error("local runtime TLS template unsupported");
+ if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
 namespace {
 struct Decoder {
@@ -98,6 +98,16 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   auto target=[&](uint32_t x){next=x;};
   auto set=[&](unsigned d,uint32_t x){if(d==15)target(x);else r[d]=x;};
   switch(id){
+   case ARM_INS_MRC:{
+    if(ins.size!=4)throw Unsupported{};
+    uint32_t raw=uint32_t(ins.bytes[0])|(uint32_t(ins.bytes[1])<<8)|(uint32_t(ins.bytes[2])<<16)|(uint32_t(ins.bytes[3])<<24);
+    if(thumb)raw=(raw<<16)|(raw>>16);
+    if((raw&0x0fff0fffu)!=0x0e1d0f70u||((raw>>12)&15)==15)throw Unsupported{};
+    uint32_t off=0;if(!module.tlsRanges.empty()){
+      auto it=std::find_if(module.tlsRanges.begin(),module.tlsRanges.end(),[&](const auto& x){return addr>=x.base&&uint64_t(addr)-x.base<x.size;});
+      if(it==module.tlsRanges.end()||!it->hasTemplate)throw Unsupported{};off=it->offset;
+    }
+    if(!localTls)throw MemoryFault{};r[(raw>>12)&15]=localTls+off;break;}
    case ARM_INS_NOP:break;
    case ARM_INS_B:case ARM_INS_BL:case ARM_INS_BLX:case ARM_INS_BX:{
     if(a.op_count!=1)throw Unsupported{};auto x=value(0);
