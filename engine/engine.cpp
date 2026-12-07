@@ -51,7 +51,11 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   auto status=entry(r,&f,memory.data(),base,size,sdk?1000000u:10000u,0,Bridge::call,&bridge);
   bridge.finish_threads();
   bool ok=status==0&&r[0]==(sdk?0u:0xffffffffu)&&trace.find("call _sceKernelCreateSema")!=std::string::npos&&trace.find("call _sceKernelWaitSema")!=std::string::npos;
-  if(sdk){
+  if(sdk&&mode==3){
+    auto pcm=bridge.kernel.audio.samples();
+    ok=status==0&&r[0]==0&&pcm.size()==128&&pcm[0]==0&&pcm[32]==20000&&pcm[33]==-20000&&pcm[96]==-20000&&pcm[97]==20000&&trace.find("call sceAudioOutReleasePort")!=std::string::npos;
+    if(ok)log("SDK AAudio PCM write and drain verified");
+  }else if(sdk){
     const auto& frame=bridge.kernel.frame;
     bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;
     ok=ok&&trace.find("guest worker completed status=2")!=std::string::npos&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos;
