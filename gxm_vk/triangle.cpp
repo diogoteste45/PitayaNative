@@ -22,6 +22,9 @@ struct Triangle::Impl {
   VkImage texture{};VkDeviceMemory textureMemory{},stagingMemory{};VkBuffer staging{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
   std::filesystem::path cachePath;
   std::string deviceInfo;
+  VkBuffer readback{};VkDeviceMemory readbackMemory{};bool bgra=false;
+  std::vector<VkImage> swapImages;
+  std::vector<uint8_t> readbackPixels;
   gxm::Draw guestDraw;
   VkBuffer vertexBuffer{},indexBuffer{};VkDeviceMemory vertexMemory{},indexMemory{};
   uint32_t texWidth=2,texHeight=2;
@@ -52,6 +55,7 @@ struct Triangle::Impl {
       if(textureMemory)vkFreeMemory(device,textureMemory,nullptr);
       if(vertexBuffer)vkDestroyBuffer(device,vertexBuffer,nullptr);if(vertexMemory)vkFreeMemory(device,vertexMemory,nullptr);
       if(indexBuffer)vkDestroyBuffer(device,indexBuffer,nullptr);if(indexMemory)vkFreeMemory(device,indexMemory,nullptr);
+      if(readback)vkDestroyBuffer(device,readback,nullptr);if(readbackMemory)vkFreeMemory(device,readbackMemory,nullptr);
       if(staging)vkDestroyBuffer(device,staging,nullptr);
       if(stagingMemory)vkFreeMemory(device,stagingMemory,nullptr);
       if(vs)vkDestroyShaderModule(device,vs,nullptr);if(fs)vkDestroyShaderModule(device,fs,nullptr);
@@ -141,14 +145,26 @@ struct Triangle::Impl {
     n=0;check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical,surface,&n,nullptr),"format count");
     if(!n)throw std::runtime_error("no surface formats");std::vector<VkSurfaceFormatKHR> formats(n);check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical,surface,&n,formats.data()),"formats");
     auto format=formats[0];if(format.format==VK_FORMAT_UNDEFINED)format.format=VK_FORMAT_R8G8B8A8_UNORM;
+    if(sampled()){
+      auto valid=[](VkFormat f){return f==VK_FORMAT_R8G8B8A8_UNORM||f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_SRGB||f==VK_FORMAT_B8G8R8A8_SRGB;};
+      if(!valid(format.format)){auto it=std::find_if(formats.begin(),formats.end(),[&](auto x){return valid(x.format);});if(it==formats.end())throw std::runtime_error("no RGBA8 swapchain readback format");format=*it;}
+      bgra=format.format==VK_FORMAT_B8G8R8A8_UNORM||format.format==VK_FORMAT_B8G8R8A8_SRGB;
+    }
     extent=caps.currentExtent;if(extent.width==UINT32_MAX){extent.width=std::clamp(uint32_t(std::max(1,ANativeWindow_getWidth(w))),caps.minImageExtent.width,caps.maxImageExtent.width);extent.height=std::clamp(uint32_t(std::max(1,ANativeWindow_getHeight(w))),caps.minImageExtent.height,caps.maxImageExtent.height);}
     if(!extent.width||!extent.height||!(caps.supportedUsageFlags&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))throw std::runtime_error("invalid surface");
+    if(sampled()&&(!(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||uint64_t(extent.width)*extent.height>8*1024*1024))throw std::runtime_error("GXM diagnostic readback unavailable");
     uint32_t count=caps.minImageCount+1;if(caps.maxImageCount)count=std::min(count,caps.maxImageCount);
-    VkSwapchainCreateInfoKHR sw{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};sw.surface=surface;sw.minImageCount=count;sw.imageFormat=format.format;sw.imageColorSpace=format.colorSpace;sw.imageExtent=extent;sw.imageArrayLayers=1;sw.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;sw.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;sw.preTransform=caps.currentTransform;sw.presentMode=VK_PRESENT_MODE_FIFO_KHR;sw.clipped=VK_TRUE;
+    VkSwapchainCreateInfoKHR sw{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};sw.surface=surface;sw.minImageCount=count;sw.imageFormat=format.format;sw.imageColorSpace=format.colorSpace;sw.imageExtent=extent;sw.imageArrayLayers=1;sw.imageUsage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|(sampled()?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0);sw.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;sw.preTransform=caps.currentTransform;sw.presentMode=VK_PRESENT_MODE_FIFO_KHR;sw.clipped=VK_TRUE;
     for(auto a:{VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})if(caps.supportedCompositeAlpha&a){sw.compositeAlpha=a;break;}
     check(vkCreateSwapchainKHR(device,&sw,nullptr,&swap),"swapchain");
     n=0;check(vkGetSwapchainImagesKHR(device,swap,&n,nullptr),"image count");std::vector<VkImage> images(n);check(vkGetSwapchainImagesKHR(device,swap,&n,images.data()),"images");
-    VkAttachmentDescription attachment{};attachment.format=format.format;attachment.samples=VK_SAMPLE_COUNT_1_BIT;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;attachment.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachment.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachment.finalLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    if(sampled()){
+      swapImages=images;VkBufferCreateInfo rb{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};rb.size=VkDeviceSize(extent.width)*extent.height*4;rb.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;rb.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+      check(vkCreateBuffer(device,&rb,nullptr,&readback),"readback buffer");VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,readback,&req);
+      VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=req.size;a.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+      check(vkAllocateMemory(device,&a,nullptr,&readbackMemory),"readback memory");check(vkBindBufferMemory(device,readback,readbackMemory,0),"bind readback");
+    }
+    VkAttachmentDescription attachment{};attachment.format=format.format;attachment.samples=VK_SAMPLE_COUNT_1_BIT;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;attachment.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachment.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachment.finalLayout=sampled()?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
     VkSubpassDependency dep{};dep.srcSubpass=VK_SUBPASS_EXTERNAL;dep.dstSubpass=0;dep.srcStageMask=dep.dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;dep.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};rp.attachmentCount=1;rp.pAttachments=&attachment;rp.subpassCount=1;rp.pSubpasses=&sub;rp.dependencyCount=1;rp.pDependencies=&dep;check(vkCreateRenderPass(device,&rp,nullptr,&pass),"render pass");
@@ -198,10 +214,25 @@ struct Triangle::Impl {
     if(!uploaded&&(!guestDraw.queued||sampled()))uploadTexture();
     VkClearValue clear{};clear.color.float32[0]=0.035f;clear.color.float32[1]=0.045f;clear.color.float32[2]=0.07f;clear.color.float32[3]=1;
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=frames.at(i);rp.renderArea={{0,0},extent};rp.clearValueCount=1;rp.pClearValues=&clear;
-    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);check(vkEndCommandBuffer(cmd),"end command");
+    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);
+    if(sampled()){
+      VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=swapImages.at(i);b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+      VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={extent.width,extent.height,1};
+      vkCmdCopyImageToBuffer(cmd,b.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&copy);
+      VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;host.buffer=readback;host.size=VK_WHOLE_SIZE;
+      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
+      b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.dstAccessMask=0;
+      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+    }
+    check(vkEndCommandBuffer(cmd),"end command");
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&acquired;submit.pWaitDstStageMask=&wait;submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&finished;
     check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit");
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};present.waitSemaphoreCount=1;present.pWaitSemaphores=&finished;present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&i;check(vkQueuePresentKHR(queue,&present),"present");check(vkQueueWaitIdle(queue),"queue idle");
+    if(sampled()){
+      size_t size=size_t(extent.width)*extent.height*4;readbackPixels.resize(size);void* mapped=nullptr;check(vkMapMemory(device,readbackMemory,0,size,0,&mapped),"readback map");std::memcpy(readbackPixels.data(),mapped,size);vkUnmapMemory(device,readbackMemory);
+      if(bgra)for(size_t i=0;i<size;i+=4)std::swap(readbackPixels[i],readbackPixels[i+2]);
+    }
     uploaded=true;
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK",guestDraw.queued?"GXM indexed draw submitted and presented %ux%u":"textured triangle submitted and presented %ux%u",extent.width,extent.height);
   }
@@ -216,4 +247,10 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
 std::string Triangle::device_info() const{return p->deviceInfo;}
+bool Triangle::verify_quad() const{
+ if(p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
+ const unsigned colors[4][3]={{255,0,0},{0,255,0},{0,0,255},{255,255,255}};
+ for(unsigned j=0;j<2;++j)for(unsigned i=0;i<2;++i){size_t x=p->extent.width*(1+2*i)/4,y=p->extent.height*(1+2*j)/4,off=(y*p->extent.width+x)*4;for(unsigned c=0;c<3;++c)if(std::abs(int(p->readbackPixels[off+c])-int(colors[2*j+i][c]))>4)return false;}
+ return true;
+}
 }

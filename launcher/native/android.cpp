@@ -16,7 +16,8 @@ void command(android_app* app,int32_t cmd){
         auto frame=pitaya::engine::run_sdk_frame(s.sdk);
         if(s.sdk==2||s.sdk==4){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw));
-          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();if(s.sdk==4){if(!s.triangle->verify_quad())throw std::runtime_error("GXM textured quad pixel mismatch");pitaya::engine::log("SDK GXM textured quad GPU pixels verified (4 quadrants)");}
+          else pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
         }else{
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));
           pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("SDK guest framebuffer submitted and presented via Vulkan (SceDisplay, not GXM)");

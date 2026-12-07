@@ -17,5 +17,6 @@ public:
   ~Triangle();
   void draw();
   std::string device_info() const;
+  bool verify_quad() const;
 };
 }
