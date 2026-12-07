@@ -28,7 +28,9 @@ jobs:
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --target pitaya-recomp --parallel 2
       - name: Recompile real SDK SELF
-        run: build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot
+        run: |
+          set -o pipefail
+          build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot 2>&1 | tee generated/sdk/recomp.log
       - run: cat generated/sdk/aot/coverage.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -38,12 +40,17 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target sdk-test import-test --parallel 2
-          ctest --test-dir build -V -R sdk- > generated/sdk/ctest.log
-          ctest --test-dir build -V -R import-test >> generated/sdk/ctest.log
-          cat generated/sdk/ctest.log
-          python3 tools/report_missing.py generated/sdk/ctest.log generated/sdk/aot/coverage.txt > generated/sdk/missing.txt
+          set -o pipefail
+          ctest --test-dir build -V -R sdk- 2>&1 | tee generated/sdk/ctest.log
+          ctest --test-dir build -V -R import-test 2>&1 | tee -a generated/sdk/ctest.log
+      - name: Summarize observed failures even when tests fail
+        if: always()
+        run: |
+          mkdir -p generated/sdk
+          python3 tools/report_missing.py generated/sdk/recomp.log generated/sdk/ctest.log > generated/sdk/missing.txt
           cat generated/sdk/missing.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: sdk-missing-report
           path: generated/sdk/missing.txt

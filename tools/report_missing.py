@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-nids, instructions = Counter(), Counter()
+nids, instructions, usse = Counter(), Counter(), Counter()
 sources = 0
 for arg in sys.argv[1:]:
     path = Path(arg)
@@ -19,8 +19,11 @@ for arg in sys.argv[1:]:
         match = re.search(r"unsupported at [0-9a-fA-F]+: (\S+)", line)
         if match:
             instructions[match.group(1)] += 1
+        match = re.search(r"USSE word \d+ 0x([0-9a-fA-F]{16})", line)
+        if match:
+            usse["0x" + match.group(1).upper()] += 1
 print(f"Available original-fixture log files: {sources}")
-for label, counts in [("Observed missing NIDs", nids), ("Observed unsupported instructions", instructions)]:
+for label, counts in [("Observed missing NIDs", nids), ("Observed unsupported instructions", instructions), ("Observed unsupported USSE words", usse)]:
     print(label + ":")
     for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         print(f"  {count:6} {name}")
