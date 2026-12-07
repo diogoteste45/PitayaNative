@@ -18,10 +18,24 @@ jobs:
       - name: Download and validate private release input
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input"
+        run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/guest-output"
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - name: Validate complete plaintext loader without executing
         run: bash tools/guest-build/build.sh . "$RUNNER_TEMP/guest-input/eboot.bin" "$RUNNER_TEMP/guest-output" report
+      - name: Recheck private repository before publishing diagnostic
+        if: always()
+        id: privacy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/guest-build/guard.sh
+      - name: Upload redacted compatibility report
+        if: always() && steps.privacy.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-report
+          path: ${{ runner.temp }}/guest-output/compatibility.txt
+          retention-days: 7
+          if-no-files-found: warn
       - name: Remove input and output
         if: always()
         run: rm -rf "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/guest-output"

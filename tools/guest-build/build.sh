@@ -15,7 +15,14 @@ python3 "$src/tools/guest-build/validate.py" "$input" "$work/input.sha256" || { 
 cmake -S "$src" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release >"$work/host.log" 2>&1 || { echo 'Host configuration failed'; exit 1; }
 cmake --build "$work/host" --target pitaya-recomp pitaya-compat --parallel 2 >>"$work/host.log" 2>&1 || { echo 'Host build failed'; exit 1; }
 # Static report is allowlisted metadata only; no guest execution.
-"$work/host/engine/pitaya-compat" "$input" "$out/compatibility.txt" "$(dirname "$input")/sce_module" >"$work/analysis.log" 2>&1 || { echo "Static loader rejected input"; exit 1; }
+"$work/host/engine/pitaya-compat" "$input" "$out/compatibility.txt" "$(dirname "$input")/sce_module" >"$work/analysis.log" 2>&1 || {
+  echo "Static loader rejected input; see sanitized compatibility report"
+  # Only fixed, allowlisted categories, not arbitrary raw compiler output.
+  if grep -Fxq 'reason=encrypted SELF' "$out/compatibility.txt";then echo 'Encrypted SELF: plaintext executable required';fi
+  if grep -Fxq 'reason=unknown SELF compression' "$out/compatibility.txt";then echo 'Unsupported SELF compression';fi
+  if grep -Fxq 'reason=invalid compressed plaintext segment' "$out/compatibility.txt";then echo 'Invalid or truncated compressed plaintext segment';fi
+  exit 1
+}
 if [[ "$mode" == report ]]; then printf 'generation=not_requested\n' >>"$out/compatibility.txt"; exit 0; fi
 # Raw diagnostics may contain operands, bytes or module names; never upload.
 shopt -s nullglob nocaseglob

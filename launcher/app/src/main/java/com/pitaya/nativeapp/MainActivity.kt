@@ -82,7 +82,7 @@ class MainActivity : Activity() {
     private var message="Pronto"
     private val logs=StringBuilder()
     external fun nativeCompile(input:String,output:String):String
-    external fun nativeSafMountProbe(access:SafGameAccess,titleId:String,savePath:String):Boolean
+    external fun nativeSafMountProbe(access:SafGameAccess,titleId:String,savePath:String,relative:String):Boolean
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
     external fun nativeDiagnostics(kind:Int):String
@@ -404,7 +404,7 @@ class MainActivity : Activity() {
             if(game.tree!=null&&meta["TITLE_ID"]?.matches(Regex("[A-Za-z0-9]{9}"))==true){
                 addView(action("Testar leitura SAF"){task("Testando leitura somente leitura…"){
                     val access=SafGameAccess(this@MainActivity,game.tree,game.documentId!!)
-                    if(nativeSafMountProbe(access,meta.getValue("TITLE_ID"),games.saveRoot(game).absolutePath))"Mapeamento app0:/ e ux0:/app validado." else "ERROR: leitura SAF não confirmada"
+                    if(nativeSafMountProbe(access,meta.getValue("TITLE_ID"),games.saveRoot(game).absolutePath,"EBOOT.BIN"))"Mapeamento app0:/ e ux0:/app validado." else "ERROR: leitura SAF não confirmada"
                 }});gap(this,8)
             }
             addView(action("Relatório de compatibilidade",true){compile(game)})

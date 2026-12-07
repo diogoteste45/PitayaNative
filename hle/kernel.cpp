@@ -224,7 +224,16 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     fill_stat(out.first(0x58),path);std::copy(name.begin(),name.end(),out.begin()+0x58);++d->pos;return 1;
   };
   bind(0x8713D662,"_sceIoDread",2,dread);bind(0x9C8B6624,"sceIoDread",2,dread);
-  auto stat=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);fill_stat(memory.view(a[1],0x58),filesystem->resolve(guest_string(a[0])));return 0;};
+  auto stat=[this](auto a)->int32_t{
+    if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);auto out=memory.view(a[1],0x58);
+    if(filesystem->external_app()&&filesystem->is_app(guest)){
+      int fd=filesystem->open_app(guest);if(fd<0)return io_error(-fd);
+      File owned(fd);struct stat st{};if(::fstat(fd,&st))return io_error(errno);
+      std::fill(out.begin(),out.end(),0);write_le(out,0,0020444u,4);write_le(out,4,0x20u,4);write_le(out,8,st.st_size,8);
+      date(out,16,st.st_ctime);date(out,32,st.st_atime);date(out,48,st.st_mtime);return 0;
+    }
+    fill_stat(out,filesystem->resolve(guest));return 0;
+  };
   bind(0x8E7E11F2,"_sceIoGetstat",2,stat);bind(0xBCA5B623,"sceIoGetstat",2,stat);
   auto mkdir=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);if(!filesystem->writable(guest))return io_error(EACCES);return ::mkdir(filesystem->resolve(guest).c_str(),0700)?io_error(errno):0;};
   bind(0x8F1ACC32,"_sceIoMkdir",2,mkdir);bind(0x9670D39F,"sceIoMkdir",2,mkdir);

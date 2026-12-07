@@ -41,8 +41,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_GuestProbeService_na
   _exit(86);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeSafMountProbe(JNIEnv* e,jobject,jobject backend,jstring title,jstring savePath){
-  Utf id(e,title),save(e,savePath);if(!id.p||!save.p||!backend)return JNI_FALSE;
+extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeSafMountProbe(JNIEnv* e,jobject,jobject backend,jstring title,jstring savePath,jstring relative){
+  Utf id(e,title),save(e,savePath),rel(e,relative);if(!id.p||!save.p||!rel.p||!backend)return JNI_FALSE;
   auto cls=e->GetObjectClass(backend);auto open=e->GetMethodID(cls,"openReadOnlyFd","(Ljava/lang/String;)I");
   if(!open){if(e->ExceptionCheck())e->ExceptionClear();return JNI_FALSE;}
   try{
@@ -56,12 +56,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
     uint32_t buf=k.memory.allocate(4,4);
     std::array<uint8_t,4> first{};
     unsigned pass=0;
-    for(auto path:{std::string("app0:/EBOOT.BIN"),std::string("UX0:/APP/")+id.p+"/eboot.bin"}){
+    for(auto path:{std::string("app0:/")+rel.p,std::string("UX0:/APP/")+id.p+"/"+rel.p}){
       auto fd=call(0x6C60AC61,{put(path),1,0});if(fd<1)return JNI_FALSE;
       if(call(0xFDB32293,{uint32_t(fd),buf,4})!=4||k.seek(fd,0,0)!=0)return JNI_FALSE;
       auto bytes=k.memory.view(buf,4);
       if(pass++==0)std::copy(bytes.begin(),bytes.end(),first.begin());else if(!std::equal(bytes.begin(),bytes.end(),first.begin()))return JNI_FALSE;
       if(call(0xC70B8886,{uint32_t(fd)}))return JNI_FALSE;
+      auto st=k.memory.allocate(0x58,8);if(call(0xBCA5B623,{put(path),st}))return JNI_FALSE;
     }
     if(call(0x6C60AC61,{put("app0:/eboot.bin"),0x402,0})!=int32_t(0x8001000du))return JNI_FALSE;
     if(call(0x6C60AC61,{put("app0:/__pitaya_missing_fixture__"),1,0})!=int32_t(0x80010002u))return JNI_FALSE;

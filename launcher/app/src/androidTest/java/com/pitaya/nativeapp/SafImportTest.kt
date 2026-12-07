@@ -41,7 +41,7 @@ class SafImportTest{
     assertEquals("original fixture",access.open("data/TEXTURE.BIN").bufferedReader().use{it.readText()})
     assertTrue(access.hasPfs())
     ActivityScenario.launch(MainActivity::class.java).use{scenario->scenario.onActivity{activity->
-      assertTrue(activity.nativeSafMountProbe(access,"TEST00001",store.saveRoot(game).absolutePath))
+      assertTrue(activity.nativeSafMountProbe(access,"TEST00001",store.saveRoot(game).absolutePath,"data/TEXTURE.BIN"))
       store.withAnalysisInput(game){input,modules,pfs->
         assertTrue(pfs);assertTrue(File(modules,"module-0.suprx").isFile);assertFalse(File(input.parentFile,"Data").exists())
         activity.nativeCompile(input.absolutePath,modules.absolutePath)
