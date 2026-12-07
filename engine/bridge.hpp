@@ -18,13 +18,18 @@ struct Bridge {
   using Entry=int(*)(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&call),void*);
   struct Thread {
     std::mutex lock;std::condition_variable cv;std::thread host;
-    uint32_t address=0,stack=0,stackSize=0,tls=0,priority=0;
+    uint32_t address=0,stack=0,stackSize=0,tls=0,moduleTls=0,priority=0;
     bool started=false,done=false;
     int32_t result=0;
   };
   std::mutex threadLock;
   std::unordered_map<uint32_t,std::shared_ptr<Thread>> threads;
-  uint32_t nextThread=2,mainTls=0;
+  uint32_t nextThread=2,mainTls=0,mainModuleTls=0;
+  using TlsInit=bool(*)(uint8_t*,size_t);
+  using TlsSet=void(*)(uint32_t);
+  size_t moduleTlsSize=0;TlsInit moduleTlsInit=nullptr;TlsSet moduleTlsSet=nullptr;
+  bool configure_tls(size_t size,TlsInit init,TlsSet set);
+  uint32_t allocate_module_tls();
   bool closing=false;
   Entry run=nullptr;uint8_t* guestMemory=nullptr;uint32_t guestBase=0;size_t guestSize=0;
   static thread_local uint32_t currentThread;

@@ -53,6 +53,10 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   std::vector<uint8_t> memory(size);if(!init(memory.data(),size))return false;
   std::string trace;Bridge bridge([&](auto s){log(s);trace+=s+"\n";});
   bridge.attach(memory.data(),base,size,heapFn());bridge.run=entry;
+  auto tlsSize=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_tls_size"));
+  auto tlsInit=reinterpret_cast<Bridge::TlsInit>(dlsym(handle,"pitaya_guest_tls_init"));
+  auto tlsSet=reinterpret_cast<Bridge::TlsSet>(dlsym(handle,"pitaya_guest_set_tls"));
+  if(tlsSize&&!bridge.configure_tls(tlsSize(),tlsInit,tlsSet)){log("guest TLS allocation failed");return false;}
   bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
   auto cp=cache_path();if(!cp.empty())bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
   auto input=sdk_input();

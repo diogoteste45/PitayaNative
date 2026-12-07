@@ -10,7 +10,18 @@ constexpr int32_t invalid=int32_t(0x80020005u),unknown=int32_t(0x80028021u),notD
 uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
 void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
-Bridge::~Bridge(){finish_threads();}
+Bridge::~Bridge(){finish_threads();if(moduleTlsSet)moduleTlsSet(0);}
+uint32_t Bridge::allocate_module_tls(){
+ if(!moduleTlsSize)return 0;
+ auto p=kernel.memory.allocate(moduleTlsSize,16);
+ try{auto bytes=kernel.memory.view(p,moduleTlsSize);if(!moduleTlsInit(bytes.data(),bytes.size()))throw std::runtime_error("TLS initialization rejected");}
+ catch(...){kernel.memory.release(p);throw;}return p;
+}
+bool Bridge::configure_tls(size_t size,TlsInit init,TlsSet set){
+ if(size>1024*1024||(!init&&size)||(!set&&size)||mainModuleTls||!threads.empty())return false;
+ moduleTlsSize=size;moduleTlsInit=init;moduleTlsSet=set;
+ try{mainModuleTls=allocate_module_tls();if(set)set(mainModuleTls);return true;}catch(...){return false;}
+}
 void Bridge::finish_threads(){
   // Close creation/start under the same map lock before joining all workers.
   std::vector<std::shared_ptr<Thread>> all;
@@ -38,7 +49,9 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     if(closing)return invalid;
     if(threads.size()>=16)return noMemory;
     auto t=std::make_shared<Thread>();t->address=a[1];t->stackSize=(a[3]+15)&~15u;t->priority=a[2];t->stack=kernel.memory.allocate(t->stackSize,16);
-    auto b=kernel.memory.view(t->stack,t->stackSize);std::fill(b.begin(),b.end(),0);auto id=nextThread++;threads.emplace(id,t);return int32_t(id);
+    auto b=kernel.memory.view(t->stack,t->stackSize);std::fill(b.begin(),b.end(),0);
+    try{t->moduleTls=allocate_module_tls();}catch(...){kernel.memory.release(t->stack);throw;}
+    auto id=nextThread++;threads.emplace(id,t);return int32_t(id);
   }
   std::shared_ptr<Thread> t;
   {std::lock_guard g(threadLock);auto it=threads.find(a[0]);if(it==threads.end())return unknown;t=it->second;}
@@ -53,7 +66,9 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     t->started=true;
     try{t->host=std::thread([this,t,id,len,argp]{
       currentThread=id;uint32_t r[16]{},f=0;r[0]=len;r[1]=len?argp:0;r[13]=argp-16;r[14]=0xffffffffu;
+      if(moduleTlsSet)moduleTlsSet(t->moduleTls);
       int status=-3;try{status=run(r,&f,guestMemory,guestBase,guestSize,1000000,t->address,call,this);}catch(...){}
+      if(moduleTlsSet)moduleTlsSet(0);
       kernel.clear_thread_errno();
       record("[HLE] guest worker completed status="+std::to_string(status));
       {std::lock_guard g(t->lock);t->result=(status==0||status==2)?int32_t(r[0]):status;t->done=true;}
@@ -79,7 +94,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     std::thread host=std::move(t->host);
     threads.erase(a[0]);g.unlock();mapLock.unlock();
     if(host.joinable())host.join();
-    kernel.memory.release(t->stack);if(t->tls)kernel.memory.release(t->tls);return 0;
+    kernel.memory.release(t->stack);if(t->tls)kernel.memory.release(t->tls);if(t->moduleTls)kernel.memory.release(t->moduleTls);return 0;
   }
   if(nid==0xBD0139F2){record("[HLE] call sceKernelChangeThreadPriority");return invalid;} // no pretend OS priority mapping
   return invalid;

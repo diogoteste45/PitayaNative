@@ -121,6 +121,8 @@ struct State {
   static uint32_t swap(uint32_t x){return (x<<24)|((x&0xff00u)<<8)|((x>>8)&0xff00u)|(x>>24);}
   static uint32_t divide(uint32_t a,uint32_t b,bool sign){if(!b)return 0;if(!sign)return a/b;return uint32_t(int64_t(int32_t(a))/int64_t(int32_t(b)));}
 };
+static thread_local uint32_t guest_tls_pointer=0;
+extern "C" void pitaya_guest_set_tls(uint32_t address){guest_tls_pointer=address;}
 using Import = int(*)(void*,uint32_t,uint32_t,uint32_t*,uint8_t*,uint32_t,size_t);
 extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint32_t base,size_t size,uint32_t budget,uint32_t start,Import call,void* ctx){
   if(!regs||!nzcv)return -3;
@@ -214,6 +216,12 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op="if("+val(0)+(id==ARM_INS_CBZ?"==0":"!=0")+"){"+go(target)+"}";
     }
     else if(id==ARM_INS_B&&a.op_count==1&&a.operands[0].type==ARM_OP_IMM){auto target=(uint32_t(a.operands[0].imm)&~1u)|uint32_t(thumb);enqueue(target);op=go(target);falls=cond!="true";}
+    else if(id==ARM_INS_MRC&&!thumb&&instruction->size==4){
+      uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
+      // MRC p15,0,Rt,c13,c0,3 reads the user read-only thread pointer.
+      if((raw&0x0fff0fffu)!=0x0e1d0f70u||((raw>>12)&15)==15)fail();
+      op=fmt::format("if(!guest_tls_pointer)return finish(-2);s.r[{}]=guest_tls_pointer;",(raw>>12)&15);
+    }
     else if(id==ARM_INS_NOP){}
     else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
       auto dest=dst();op=dest+"="+(id==ARM_INS_MOVT?"("+dest+"&65535u)|("+val(1)+"<<16)":val(1))+";";
@@ -499,7 +507,7 @@ static void emit(const std::string& code,const std::filesystem::path& dir){
 }
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir){emit(lift(image,{}),dir);}
 void generate_module(VitaModule& module,const std::filesystem::path& dir){
-  if(module.tls.memorySize)throw std::runtime_error("TLS runtime initialization unsupported");
+  if(module.tls.memorySize>1024*1024||module.tls.initial.size()>module.tls.memorySize)throw std::runtime_error("TLS template runtime size limit");
   std::string report,decodedReport;std::string code;
   std::filesystem::create_directories(dir);
   try{code=lift(module.image,module.symbols,&report,&decodedReport);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
@@ -523,6 +531,14 @@ void generate_module(VitaModule& module,const std::filesystem::path& dir){
       i=end;
       if(code.size()>64*1024*1024)throw std::runtime_error("generated image source limit");
     }
+  }
+  code+="return true;}\n";
+  code+=fmt::format("extern \"C\" size_t pitaya_guest_tls_size(){{return {}u;}}\n",module.tls.memorySize);
+  code+="extern \"C\" bool pitaya_guest_tls_init(uint8_t* mem,size_t size){if(size!=pitaya_guest_tls_size()||(size&&!mem))return false;if(size)std::memset(mem,0,size);";
+  if(!module.tls.initial.empty()){
+    code+="{static const uint8_t initial[]={";
+    for(auto value:module.tls.initial)code+=std::to_string(value)+",";
+    code+="};std::memcpy(mem,initial,sizeof initial);}";
   }
   code+="return true;}\n";emit(code,dir);
 }
