@@ -43,7 +43,7 @@ void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t s
     m.write32(p,uint32_t(hi)|(uint32_t(lo)<<16));break;
   }
   case 28:case 29:{
-    auto old=m.read32(p);int32_t delta=int32_t(v-p);
+    auto old=m.read32(p);if((p&3)||(old&0x0e000000u)!=0x0a000000u||(old>>28)==15)throw std::runtime_error("unsupported ARM branch instruction");int32_t delta=int32_t(v-p);
     if((delta&3)||delta<-(1<<25)||delta>=(1<<25))throw std::runtime_error("ARM branch relocation range");
     m.write32(p,(old&0xff000000u)|((uint32_t(delta)>>2)&0xffffffu));break;
   }
@@ -164,7 +164,13 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
          payload=slice(b,number(q,0,8),number(q,8,8));
          auto compression=number(q,16,8);
          if(compression==1){if(payload.size()!=s.fileSize)throw std::runtime_error("SELF size mismatch");s.bytes.assign(payload.begin(),payload.end());}
-         else if(compression==2){s.bytes.resize(s.fileSize);uLongf n=s.fileSize;if(uncompress(s.bytes.data(),&n,payload.data(),payload.size())!=Z_OK||n!=s.fileSize)throw std::runtime_error("invalid compressed plaintext segment");}
+         else if(compression==2){
+           s.bytes.resize(s.fileSize);
+           z_stream stream{};stream.next_in=const_cast<Bytef*>(payload.data());stream.avail_in=uInt(payload.size());stream.next_out=s.bytes.data();stream.avail_out=uInt(s.bytes.size());
+           if(inflateInit(&stream)!=Z_OK)throw std::runtime_error("compressed segment init failed");
+           auto result=inflate(&stream,Z_FINISH);auto consumed=stream.total_in,produced=stream.total_out;inflateEnd(&stream);
+           if(result!=Z_STREAM_END||produced!=s.fileSize||consumed!=payload.size())throw std::runtime_error("invalid compressed plaintext segment");
+         }
          else throw std::runtime_error("unknown SELF compression");
        }else{payload=slice(b,u(p,4),s.fileSize);s.bytes.assign(payload.begin(),payload.end());}
      }
@@ -173,6 +179,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
        if(!s.memSize){segs.push_back(std::move(s));continue;}
        uint64_t align=std::max<uint64_t>(4096,alignment);
        uint64_t addr=type==0xfe00?s.va:(next+align-1)&~(align-1);
+       if(type==0xfe00&&alignment>1&&(addr%alignment)!=(u(p,4)%alignment))throw std::runtime_error("SCE fixed segment alignment mismatch");
        if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
        s.base=uint32_t(addr);s.mapped=true;
        for(auto& r:result.image.regions)if(addr<r.base+uint64_t(r.data.size())&&r.base<addr+s.memSize)throw std::runtime_error("SCE overlapping load regions");
@@ -195,6 +202,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
    result.tls.memorySize=tlsMem;
    if(tlsOffset){
      result.tls.address=add(base,tlsOffset);
+     m.at(result.tls.address,tlsMem); // entire initialized + zero-filled TLS range must be mapped
      if(tlsFile){auto data=m.at(result.tls.address,tlsFile);result.tls.initial.assign(data.begin(),data.end());}
    }
  }else if(tlsOffset||tlsFile)throw std::runtime_error("inconsistent SCE TLS template");

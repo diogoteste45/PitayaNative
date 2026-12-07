@@ -2,6 +2,8 @@
 #include <iostream>
 #include <algorithm>
 #include <stdexcept>
+#include <zlib.h>
+#include "cfg.hpp"
 using namespace pitaya;
 int main(){
  std::vector<uint8_t> elf(512);
@@ -24,11 +26,21 @@ int main(){
  write(self,288,640,8);write(self,296,24,8);write(self,304,1,8);write(self,312,2,8);
  std::copy_n(elf.begin()+128,256,self.begin()+384);std::copy_n(elf.begin()+384,24,self.begin()+640);
  if(load_vita(self).symbols.size()!=1)return 2;
- write(self,280,1,8);try{load_vita(self);return 3;}catch(const std::exception&){}
+ // Construct a zlib-compressed plaintext SELF PT_LOAD with the same data.
+ auto compressed=self;std::vector<uint8_t> packed(compressBound(256));uLongf packedSize=packed.size();
+ if(compress2(packed.data(),&packedSize,elf.data()+128,256,Z_BEST_SPEED)!=Z_OK)return 20;
+ if(packedSize>256)return 21;
+ std::copy_n(packed.begin(),packedSize,compressed.begin()+384);
+ write(compressed,264,packedSize,8);write(compressed,272,2,8);
+ auto z=load_vita(compressed);if(z.image.read32(0x810000e0)!=0xe12fff1e||z.symbols.size()!=1)return 22;
+ auto malformed=compressed;write(malformed,264,packedSize-1,8);try{load_vita(malformed);return 23;}catch(const std::exception&){}
+ malformed=compressed;write(malformed,264,packedSize+1,8);try{load_vita(malformed);return 24;}catch(const std::exception&){}
+ write(self,280,1,8);try{load_vita(self);return 3;}catch(const std::exception&){} 
  // TLS template with 4 initialized bytes and 12 zero-fill bytes.
  auto saved=elf;w(128+56,160);w(128+60,4);w(128+64,16);w(128+160,0x44332211);
  auto tls=load_vita(elf).tls;if(tls.address!=0x810000a0||tls.memorySize!=16||tls.initial!=std::vector<uint8_t>{0x11,0x22,0x33,0x44})return 4;
  w(128+60,17);try{load_vita(elf);return 5;}catch(const std::exception&){}
+ elf=saved;w(128+56,252);w(128+60,4);w(128+64,16);try{load_vita(elf);return 25;}catch(const std::exception&){}
  elf=saved;w(80,3);try{load_vita(elf);return 6;}catch(const std::exception&){}
  elf=saved;w(68,257);try{load_vita(elf);return 7;}catch(const std::exception&){}
  // Independently specified Thumb-2 BL halfwords: positive/negative displacement.

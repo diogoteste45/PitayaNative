@@ -499,6 +499,7 @@ static void emit(const std::string& code,const std::filesystem::path& dir){
 }
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir){emit(lift(image,{}),dir);}
 void generate_module(VitaModule& module,const std::filesystem::path& dir){
+  if(module.tls.memorySize)throw std::runtime_error("TLS runtime initialization unsupported");
   std::string report,decodedReport;std::string code;
   std::filesystem::create_directories(dir);
   try{code=lift(module.image,module.symbols,&report,&decodedReport);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}

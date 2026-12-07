@@ -7,6 +7,7 @@
 #include <sstream>
 #include <iomanip>
 #include <string_view>
+#include <tuple>
 namespace pitaya::engine {
 namespace {
 template<class K> auto ordered(const std::map<K,uint64_t>& map){
