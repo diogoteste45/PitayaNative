@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+mkdir -p generated/sdk
+arm-vita-eabi-gcc -marm -mcpu=cortex-a9 -nostdlib -Wl,-q,-e,module_start -o generated/sdk/homebrew.elf tests/homebrew/main.S -lSceThreadmgr_stub
+vita-elf-create -m module_start generated/sdk/homebrew.elf generated/sdk/homebrew.velf
+vita-make-fself generated/sdk/homebrew.velf generated/sdk/eboot.bin

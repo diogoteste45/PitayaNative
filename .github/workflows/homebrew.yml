@@ -1,0 +1,28 @@
+name: VitaSDK homebrew
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - name: Compile original VitaSDK homebrew
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 sh tests/homebrew/build.sh
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --target pitaya-recomp --parallel 2
+      - name: Recompile real SDK SELF
+        run: build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot
+      - name: Build and execute generated code
+        run: |
+          c++ -std=c++20 -pthread -Ihle -Iengine engine/sdk_test.cpp engine/bridge.cpp hle/runtime.cpp hle/kernel.cpp generated/sdk/aot/guest.cpp -o build/sdk-test
+          build/sdk-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-sdk-fixture
+          path: generated/sdk/eboot.bin
+          if-no-files-found: error

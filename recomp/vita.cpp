@@ -25,6 +25,12 @@ void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t s
  switch(code){
   case 2:case 38:m.write32(p,v);break;
   case 3:case 41:m.write32(p,v-p);break;
+  case 28:case 29:{
+    auto old=m.read32(p);int32_t delta=int32_t(v-p);
+    if((delta&3)||delta<-(1<<25)||delta>=(1<<25))throw std::runtime_error("ARM branch relocation range");
+    m.write32(p,(old&0xff000000u)|((uint32_t(delta)>>2)&0xffffffu));break;
+  }
+  case 40:break;
   case 8:m.at(p,1)[0]=uint8_t(v);break;
   case 42:m.write32(p,(m.read32(p)&0x80000000u)|((v-p)&0x7fffffffu));break;
   case 43:case 44:{if(code==44)v>>=16;auto old=m.read32(p);m.write32(p,(old&~0x000f0fffu)|(v&0xfffu)|((v&0xf000u)<<4));break;}
