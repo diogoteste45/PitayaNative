@@ -56,24 +56,78 @@ void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t s
  }
 }
 void relocate(MappedElf& m,const std::vector<Segment>& segs,Span b){
- auto seg=[&](uint32_t i)->const Segment&{if(i>=segs.size()||!segs[i].mapped)throw std::runtime_error("bad SCE segment index");return segs[i];};
- uint32_t prior=0,offset=0;bool have=false;
+ auto segment=[&](uint32_t i)->const Segment&{
+   if(i>=segs.size()||!segs[i].mapped)throw std::runtime_error("invalid SCE mapped segment index "+std::to_string(i));
+   return segs[i];
+ };
+ auto symbolBase=[&](unsigned i){return i==15?0u:segment(i).base;};
+ struct Cursor {unsigned target=0,low=0,high=0;uint32_t position=0,symbol=0,addend=0;bool valid=false;};
+ Cursor c;
+ auto apply=[&](unsigned code,uint32_t at){patch(m,segment(c.target),at,code,c.symbol,c.addend);};
+ auto step=[&](uint32_t delta){c.position=add(c.position,delta);};
+ auto pair=[&](unsigned gap){
+   if(!((c.low==43&&c.high==44)||(c.low==47&&c.high==48))||gap<4)
+     throw std::runtime_error("compact MOVW/MOVT requires previous pair and nonoverlapping instructions");
+   apply(c.low,c.position);apply(c.high,add(c.position,gap));
+ };
+ auto rebaseWord=[&](){
+   const auto& target=segment(c.target);
+   if((c.position&3)||c.position>target.memSize||target.memSize-c.position<4)
+     throw std::runtime_error("compact ABS32 target outside segment or unaligned");
+   auto at=add(target.base,c.position),old=m.read32(at);const Segment* owner=nullptr;
+   for(const auto& s:segs)if(s.mapped&&old>=s.va&&uint64_t(old)-s.va<s.memSize){
+     if(owner)throw std::runtime_error("compact ABS32 original address is ambiguous");
+     owner=&s;
+   }
+   if(!owner)throw std::runtime_error("compact ABS32 original address outside mapped segments");
+   m.write32(at,add(owner->base,old-owner->va));c.low=2;c.high=0;
+ };
  for(size_t pos=0;pos<b.size();){
-   auto word=u(b,pos),fmt=word&15u,sym=(word>>4)&15u,code=(word>>8)&255u;
-   auto symbol=sym==15?0u:seg(sym).base;
-   if(fmt==0){
-     prior=(word>>16)&15u;auto a=u(b,pos+4);offset=u(b,pos+8);
-     patch(m,seg(prior),offset,code,symbol,a);
-     auto code2=(word>>20)&255u;if(code2)patch(m,seg(prior),add(offset,(word>>28)*2),code2,symbol,a);
-     pos+=12;have=true;
-   }else if(fmt==1){
-     prior=(word>>16)&15u;auto extra=u(b,pos+4);
-     offset=(word>>20)|((extra&1023)<<12);patch(m,seg(prior),offset,code,symbol,extra>>10);pos+=8;have=true;
-   }else if(fmt==2&&have){
-     offset=add(offset,word>>16);patch(m,seg(prior),offset,code,symbol,u(b,pos+4));pos+=8;
-   }else throw std::runtime_error("unsupported SCE relocation format "+std::to_string(fmt));
+   unsigned fmt=255;
+   try{
+     uint32_t word=u(b,pos);fmt=word&15;
+     if(fmt>9)throw std::runtime_error("unsupported SCE compact record");
+     size_t bytes=fmt==0?12:fmt<=3?8:4;
+     slice(b,pos,bytes); // Validate complete record before touching guest memory.
+     if(fmt>=2&&!c.valid)throw std::runtime_error("delta record has no target segment base");
+     if(fmt<=1){
+       c.target=(word>>16)&15;segment(c.target);c.symbol=symbolBase((word>>4)&15);c.low=(word>>8)&255;c.high=0;
+       if(fmt==0){
+         c.addend=u(b,pos+4);c.position=u(b,pos+8);c.high=(word>>20)&127;
+       }else{
+         uint32_t extra=u(b,pos+4);c.addend=extra>>10;c.position=(word>>20)|((extra&1023)<<12);
+       }
+       c.valid=true;apply(c.low,c.position);
+       if(c.high)apply(c.high,add(c.position,word>>27));
+     }else if(fmt==2){
+       step(word>>16);c.symbol=symbolBase((word>>4)&15);c.low=(word>>8)&255;c.high=0;c.addend=u(b,pos+4);apply(c.low,c.position);
+     }else if(fmt==3){
+       step((word>>9)&0x3ffff);c.symbol=symbolBase((word>>4)&15);c.addend=u(b,pos+4);
+       bool thumb=word&(1u<<8);c.low=thumb?47:43;c.high=thumb?48:44;pair(word>>27);
+     }else if(fmt==4){
+       step((word>>4)&0x7fffff);pair(word>>27);
+     }else if(fmt==5){
+       for(unsigned shift:{4u,18u}){step((word>>shift)&511u);pair((word>>(shift+9))&31u);}
+     }else if(fmt==6){
+       auto delta=word>>4;if(!delta)throw std::runtime_error("zero compact ABS32 delta");
+       step(delta);rebaseWord();
+     }else{
+       // Formats 7,8,9 carry packed word-distance fields of 7,4,2 bits.
+       unsigned width=fmt==7?7:fmt==8?4:2;
+       uint32_t packed=word>>4;
+       do{
+         unsigned words=packed&((1u<<width)-1);
+         if(!words)throw std::runtime_error("zero compact packed ABS32 delta");
+         step(words*4);rebaseWord();packed>>=width;
+       }while(packed);
+     }
+     pos+=bytes;
+   }catch(const std::exception& e){
+     throw std::runtime_error("SCE relocation record type "+std::to_string(fmt)+" at byte "+std::to_string(pos)+": "+e.what());
+   }
  }
 }
+
 }
 VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
  if(relocationBase&4095u)throw std::runtime_error("module base alignment");

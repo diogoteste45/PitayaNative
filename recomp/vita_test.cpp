@@ -47,5 +47,29 @@ int main(){
  elf=thumbSaved;w(416,193);
  try{load_vita(elf);return 11;}catch(const std::exception&){}
  std::cout<<"Thumb BL SCE relocation positive, negative and invalid cases verified\n";
+ // Original mixed compact fixture: base, three MOVW/T forms, seven word rebases.
+ // Old segment VA is deliberately different from the relocated runtime base.
+ elf=saved;w(60,0x10000000);w(100,80);w(104,80);
+ w(408,2u<<8);w(412,0x20);w(416,148); // fmt 0 cursor
+ w(420,3u|(4u<<9)|(4u<<27));w(424,0x1234); // fmt 3 ARM pair
+ w(428,4u|(8u<<4)|(4u<<27)); // fmt 4 repeat pair
+ w(432,5u|(8u<<4)|(4u<<13)|(8u<<18)|(4u<<27)); // fmt 5 two pairs
+ w(436,6u|(8u<<4)); // fmt 6 byte delta
+ w(440,7u|((1u|(1u<<7))<<4));
+ w(444,8u|((1u|(1u<<4))<<4));
+ w(448,9u|((1u|(1u<<2))<<4));
+ w(452,(43u<<8)|(44u<<20)|(4u<<27));w(456,0x1234);w(460,212);
+ for(unsigned off:{152u,160u,168u,176u,212u}){w(128+off,0xe3000000);w(128+off+4,0xe3400000);}
+ for(unsigned off=184;off<=208;off+=4)w(128+off,0x10000000u+off-160);
+ auto compact=load_vita(elf);
+ for(unsigned off:{152u,160u,168u,176u,212u})if(compact.image.read32(0x81000000u+off)!=0xe3010234u||compact.image.read32(0x81000000u+off+4)!=0xe3480100u)return 12;
+ for(unsigned off=184;off<=208;off+=4)if(compact.image.read32(0x81000000u+off)!=0x81000000u+off-160)return 13;
+ auto compactSaved=elf;
+ w(420,3u|(0x3ffffu<<9)|(4u<<27));try{load_vita(elf);return 14;}catch(const std::exception&){}
+ elf=compactSaved;w(128+184,0xdeadbeef);try{load_vita(elf);return 15;}catch(const std::exception&){}
+ elf=compactSaved;w(384,4);try{load_vita(elf);return 16;}catch(const std::exception&){}
+ elf=compactSaved;w(448,15);try{load_vita(elf);return 17;}catch(const std::exception& e){if(std::string(e.what()).find("type 15 at byte 64")==std::string::npos)return 18;}
+ elf=compactSaved;w(100,39);try{load_vita(elf);return 19;}catch(const std::exception&){}
+ std::cout<<"Original SCE compact record formats 3 through 9 and malformed inputs verified\n";
  std::cout<<"Vita module, SCE RELA, import NID and plaintext SELF verified\n";
 }
