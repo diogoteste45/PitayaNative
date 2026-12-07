@@ -204,6 +204,28 @@ class SdkFrameTest {
             assertFalse(trace,trace.contains("Vulkan error:"))
         }
     }
+    @Test fun fsrGxmOffscreenQuad(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val file=File(context.filesDir,"pitaya-engine.log")
+        val offset=file.length().toInt()
+        ActivityScenario.launch<VulkanActivity>(Intent(context,VulkanActivity::class.java).putExtra("sdkFsrGxm",true)).use {
+            val end=SystemClock.elapsedRealtime()+30000L
+            var trace=""
+            while(SystemClock.elapsedRealtime()<end){
+                val bytes=file.readBytes()
+                trace=if(bytes.size>=offset)String(bytes,offset,bytes.size-offset,Charsets.UTF_8) else String(bytes,Charsets.UTF_8)
+                if(trace.contains("FSR EASU + RCAS GXM offscreen frame verified and presented")||trace.contains("Vulkan error:"))break
+                SystemClock.sleep(100)
+            }
+            assertTrue(trace,trace.contains("call sceGxmDraw"))
+            assertTrue(trace,trace.contains("draw_calls=2"))
+            assertTrue(trace,trace.contains("compute_dispatches=2"))
+            assertTrue(trace,trace.contains("FSR EASU + RCAS GXM offscreen frame verified and presented"))
+            assertFalse(trace,trace.contains("Vulkan error:"))
+        }
+    }
     @Test fun guestInputColorChanges(){
         assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
         val context=InstrumentationRegistry.getInstrumentation().targetContext

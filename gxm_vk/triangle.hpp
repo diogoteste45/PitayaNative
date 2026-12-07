@@ -14,7 +14,7 @@ class Triangle {
 public:
   explicit Triangle(ANativeWindow* window,const std::filesystem::path& cache={},const std::filesystem::path& driver={});
   Triangle(ANativeWindow* window,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic=false,bool fsr=false,const std::filesystem::path& driver={});
-  Triangle(ANativeWindow* window,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver={});
+  Triangle(ANativeWindow* window,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver={},bool fsr=false);
   ~Triangle();
   void draw();
   void update_pixels(std::span<const uint8_t> rgba);

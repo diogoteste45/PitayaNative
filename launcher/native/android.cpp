@@ -15,13 +15,18 @@ void command(android_app* app,int32_t cmd){
   if(cmd==APP_CMD_INIT_WINDOW && app->window){
     try{
       if(s.sdk){
-        auto frame=pitaya::engine::run_sdk_frame(s.sdk==10?1:s.sdk);
+        auto frame=pitaya::engine::run_sdk_frame(s.sdk==10?1:s.sdk==11?4:s.sdk);
         if(s.sdk==10){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),true,true,s.driver);
           s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());pitaya::engine::log(s.triangle->device_info());auto error=s.triangle->fsr_reference_error();
           pitaya::engine::log("FSR EASU + RCAS compute 2x; reference max error="+std::to_string(error)+" RGBA8 levels (limit 2)");
           if(error>2)throw std::runtime_error("FSR reference mismatch");
           pitaya::engine::log("FSR final SceDisplay framebuffer verified and presented");
+        }else if(s.sdk==11){
+          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw),s.driver,true);
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());
+          if(!s.triangle->verify_quad())throw std::runtime_error("FSR GXM quadrant readback mismatch");
+          pitaya::engine::log("FSR EASU + RCAS GXM offscreen frame verified and presented");
         }else if(s.sdk==3){pitaya::engine::log("SDK audio diagnostic completed; return to launcher");}
         else if(s.sdk==7){
           s.input=pitaya::engine::sdk_input();

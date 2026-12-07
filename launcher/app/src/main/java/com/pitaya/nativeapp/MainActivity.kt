@@ -302,7 +302,7 @@ class MainActivity : Activity() {
             2->group("VULKAN"){
                 option("Driver gráfico",if(prefs.getBoolean("custom_driver",false)) "Driver personalizado selecionado; fallback para sistema" else "Vulkan do sistema"){chooseDriver()}
                 option("Teste Vulkan","Renderizar o triângulo de diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
-                option("Upscaling","FSR 1.0 experimental no framebuffer SceDisplay; perfil por jogo"){chooseProfile()}
+                option("Upscaling","FSR 1.0 experimental em diagnósticos SceDisplay e GXM; perfil por jogo"){chooseProfile()}
             }
             3->group("CONTROLES"){option("Layout por jogo","Arraste e salve as posições na prévia."){chooseProfile()};option("Entrada","Integração com jogo ainda pendente.")}
             4->group("TELAS"){option("Resolução por jogo","Preferências 360p, 480p ou 960 × 544"){chooseProfile()};option("Modo de exibição","Diagnóstico Vulkan em paisagem.")}
@@ -318,6 +318,7 @@ class MainActivity : Activity() {
                     option("Teste cubo girando","12 matrizes do homebrew; comparação de pixels Vulkan"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkRotation",true))}
                     option("Teste cubo GXM","Cubo estático com profundidade e leitura dos pixels"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkCube",true))}
                     option("Teste FSR 1.0","EASU + RCAS no framebuffer original, comparação de referência"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkFsr",true))}
+                    option("Teste FSR GXM","Render offscreen do quad, EASU + RCAS e apresentação"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkFsrGxm",true))}
                     option("Teste áudio SDK","PCM original via AAudio; consultar log"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkAudio",true))}
                 }
                 option("Exportar diagnóstico ZIP","Motor, NIDs, instruções e GPU Vulkan"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"pitaya-diagnostico.zip")},3)}
