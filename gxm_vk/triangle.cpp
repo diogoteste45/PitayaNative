@@ -20,6 +20,8 @@ struct Triangle::Impl {
   VkShaderModule vs{},fs{};VkCommandPool pool{};VkCommandBuffer cmd{};VkSemaphore acquired{},finished{};
   VkImage texture{};VkDeviceMemory textureMemory{},stagingMemory{};VkBuffer staging{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
   std::filesystem::path cachePath;
+  gxm::Draw guestDraw;
+  VkBuffer vertexBuffer{},indexBuffer{};VkDeviceMemory vertexMemory{},indexMemory{};
   uint32_t texWidth=2,texHeight=2;
   std::vector<uint8_t> guestPixels;
   VkExtent2D extent{};std::vector<VkImageView> views;std::vector<VkFramebuffer> frames;
@@ -45,6 +47,8 @@ struct Triangle::Impl {
       if(textureView)vkDestroyImageView(device,textureView,nullptr);
       if(texture)vkDestroyImage(device,texture,nullptr);
       if(textureMemory)vkFreeMemory(device,textureMemory,nullptr);
+      if(vertexBuffer)vkDestroyBuffer(device,vertexBuffer,nullptr);if(vertexMemory)vkFreeMemory(device,vertexMemory,nullptr);
+      if(indexBuffer)vkDestroyBuffer(device,indexBuffer,nullptr);if(indexMemory)vkFreeMemory(device,indexMemory,nullptr);
       if(staging)vkDestroyBuffer(device,staging,nullptr);
       if(stagingMemory)vkFreeMemory(device,stagingMemory,nullptr);
       if(vs)vkDestroyShaderModule(device,vs,nullptr);if(fs)vkDestroyShaderModule(device,fs,nullptr);
@@ -62,6 +66,14 @@ struct Triangle::Impl {
     VkPhysicalDeviceMemoryProperties p{};vkGetPhysicalDeviceMemoryProperties(physical,&p);
     for(uint32_t i=0;i<p.memoryTypeCount;++i)if((mask&(1u<<i))&&(p.memoryTypes[i].propertyFlags&flags)==flags)return i;
     throw std::runtime_error("texture memory type unavailable");
+  }
+  void hostBuffer(VkBuffer& buf,VkDeviceMemory& mem,const void* data,size_t size,VkBufferUsageFlags usage){
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};info.size=size;info.usage=usage;info.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+    check(vkCreateBuffer(device,&info,nullptr,&buf),"GXM buffer");
+    VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,buf,&req);
+    VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=req.size;a.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    check(vkAllocateMemory(device,&a,nullptr,&mem),"GXM buffer memory");check(vkBindBufferMemory(device,buf,mem,0),"GXM buffer bind");
+    void* mapped=nullptr;check(vkMapMemory(device,mem,0,size,0,&mapped),"GXM map");std::memcpy(mapped,data,size);vkUnmapMemory(device,mem);
   }
   void initTexture(){
     VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=VkDeviceSize(texWidth)*texHeight*4;bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;bc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
@@ -140,17 +152,23 @@ struct Triangle::Impl {
       VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=images[i];vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format.format;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};check(vkCreateImageView(device,&vi,nullptr,&views[i]),"image view");
       VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fb.renderPass=pass;fb.attachmentCount=1;fb.pAttachments=&views[i];fb.width=extent.width;fb.height=extent.height;fb.layers=1;check(vkCreateFramebuffer(device,&fb,nullptr,&frames[i]),"framebuffer");
     }
-    if(guestPixels.empty()){vs=shader(triangle_vert,sizeof(triangle_vert));fs=shader(triangle_frag,sizeof(triangle_frag));}else{vs=shader(frame_vert,sizeof(frame_vert));fs=shader(frame_frag,sizeof(frame_frag));}
+    if(guestDraw.queued){vs=shader(reinterpret_cast<const unsigned char*>(guestDraw.vs.data()),guestDraw.vs.size()*4);fs=shader(reinterpret_cast<const unsigned char*>(guestDraw.fs.data()),guestDraw.fs.size()*4);
+      hostBuffer(vertexBuffer,vertexMemory,guestDraw.vertices.data(),guestDraw.vertices.size()*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+      hostBuffer(indexBuffer,indexMemory,guestDraw.indices.data(),guestDraw.indices.size()*2,VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    }else if(guestPixels.empty()){vs=shader(triangle_vert,sizeof(triangle_vert));fs=shader(triangle_frag,sizeof(triangle_frag));}else{vs=shader(frame_vert,sizeof(frame_vert));fs=shader(frame_frag,sizeof(frame_frag));}
     VkPipelineShaderStageCreateInfo stages[2]={{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[0].pName="main";stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fs;stages[1].pName="main";
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkVertexInputBindingDescription binding{0,16,VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attribute{0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0};
+    if(guestDraw.queued){vertex.vertexBindingDescriptionCount=1;vertex.pVertexBindingDescriptions=&binding;vertex.vertexAttributeDescriptionCount=1;vertex.pVertexAttributeDescriptions=&attribute;}
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};VkRect2D rect{{0,0},extent};VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=vp.scissorCount=1;vp.pViewports=&viewport;vp.pScissors=&rect;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};raster.polygonMode=VK_POLYGON_MODE_FILL;raster.cullMode=VK_CULL_MODE_NONE;raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;raster.lineWidth=1;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
-    initTexture();
-    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"pipeline layout");
+    if(!guestDraw.queued)initTexture();
+    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};if(!guestDraw.queued){pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;}check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"pipeline layout");
     VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> cached;std::error_code cacheError;
     if(!cachePath.empty()){
@@ -172,19 +190,23 @@ struct Triangle::Impl {
   void draw(){
     uint32_t i=0;check(vkAcquireNextImageKHR(device,swap,5000000000ULL,acquired,VK_NULL_HANDLE,&i),"acquire");
     check(vkResetCommandBuffer(cmd,0),"reset command");VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};check(vkBeginCommandBuffer(cmd,&begin),"begin command");
-    if(!uploaded)uploadTexture();
+    if(!uploaded&&!guestDraw.queued)uploadTexture();
     VkClearValue clear{};clear.color.float32[0]=0.035f;clear.color.float32[1]=0.045f;clear.color.float32[2]=0.07f;clear.color.float32[3]=1;
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=frames.at(i);rp.renderArea={{0,0},extent};rp.clearValueCount=1;rp.pClearValues=&clear;
-    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);vkCmdEndRenderPass(cmd);check(vkEndCommandBuffer(cmd),"end command");
+    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);check(vkEndCommandBuffer(cmd),"end command");
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&acquired;submit.pWaitDstStageMask=&wait;submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&finished;
     check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit");
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};present.waitSemaphoreCount=1;present.pWaitSemaphores=&finished;present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&i;check(vkQueuePresentKHR(queue,&present),"present");check(vkQueueWaitIdle(queue),"queue idle");
     uploaded=true;
-    __android_log_print(ANDROID_LOG_INFO,"PitayaVK","textured triangle submitted and presented %ux%u",extent.width,extent.height);
+    __android_log_print(ANDROID_LOG_INFO,"PitayaVK",guestDraw.queued?"GXM indexed draw submitted and presented %ux%u":"textured triangle submitted and presented %ux%u",extent.width,extent.height);
   }
 };
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache):p(std::make_unique<Impl>()){p->cachePath=cache;p->init(w);}
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels):p(std::make_unique<Impl>()){if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");p->cachePath=cache;p->texWidth=width;p->texHeight=height;p->guestPixels=std::move(pixels);p->init(w);}
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw):p(std::make_unique<Impl>()){
+ if(!draw.queued||draw.vertices.empty()||draw.vertices.size()%4||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
+ p->cachePath=cache;p->guestDraw=std::move(draw);p->init(w);
+}
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
 }

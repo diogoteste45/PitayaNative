@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <vector>
 #include <cstdint>
+#include "draw.hpp"
 namespace pitaya::vk {
 class Triangle {
   struct Impl;
@@ -11,6 +12,7 @@ class Triangle {
 public:
   explicit Triangle(ANativeWindow* window,const std::filesystem::path& cache={});
   Triangle(ANativeWindow* window,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels);
+  Triangle(ANativeWindow* window,const std::filesystem::path& cache,gxm::Draw draw);
   ~Triangle();
   void draw();
 };

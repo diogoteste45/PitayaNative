@@ -52,8 +52,8 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   if(sdk){
     const auto& frame=bridge.kernel.frame;
     bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;
-    ok=ok&&pixels&&trace.find("guest worker completed status=2")!=std::string::npos&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos&&trace.find("call _sceDisplaySetFrameBuf")!=std::string::npos;
-    if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;}
+    ok=ok&&pixels&&bridge.kernel.gxm.draw.queued&&trace.find("guest worker completed status=2")!=std::string::npos&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos&&trace.find("call _sceDisplaySetFrameBuf")!=std::string::npos;
+    if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;frameOut->draw=bridge.kernel.gxm.draw;}
   }
   else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;
   std::ostringstream out;out<<(sdk?"SDK homebrew":"SCE import fixture")<<(ok?" executed":" FAILED")<<" status="<<status<<" r0="<<r[0]<<" pc=0x"<<std::hex<<r[15];log(out.str());return ok;
@@ -65,9 +65,9 @@ bool has_sdk_guest(){
   return false;
 #endif
 }
-static std::atomic<bool> sdkRequested=false;
-void request_sdk(bool enabled){sdkRequested.store(enabled);}
-bool take_sdk_request(){return sdkRequested.exchange(false);}
+static std::atomic<int> sdkRequested=0;
+void request_sdk(int mode){sdkRequested.store(mode);}
+int take_sdk_request(){return sdkRequested.exchange(0);}
 GuestFrame run_sdk_frame(){
   GuestFrame frame;
   if(!has_sdk_guest()||!run_linked("libpitaya_guest_sdk.so",true,&frame))throw std::runtime_error("SDK homebrew failed");

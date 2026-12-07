@@ -14,4 +14,4 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nati
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeHasSdkGuest(JNIEnv*,jobject){return pitaya::engine::has_sdk_guest()?JNI_TRUE:JNI_FALSE;}
-extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetSdkMode(JNIEnv*,jobject,jboolean enabled){pitaya::engine::request_sdk(enabled==JNI_TRUE);}
+extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetSdkMode(JNIEnv*,jobject,jint mode){pitaya::engine::request_sdk(mode);}

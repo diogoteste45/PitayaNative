@@ -33,4 +33,26 @@ class SdkFrameTest {
             assertTrue(trace,trace.contains("SDK guest framebuffer submitted and presented via Vulkan"))
         }
     }
+    @Test fun actualGxmDrawPresented(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val file=File(context.filesDir,"pitaya-engine.log")
+        val offset=file.length().toInt()
+        val intent=Intent(context,VulkanActivity::class.java).putExtra("sdkGxm",true)
+        ActivityScenario.launch<VulkanActivity>(intent).use {
+            val end=SystemClock.elapsedRealtime()+20000L
+            var trace=""
+            while(SystemClock.elapsedRealtime()<end){
+                val bytes=file.readBytes()
+                trace=if(bytes.size>=offset)String(bytes,offset,bytes.size-offset,Charsets.UTF_8) else String(bytes,Charsets.UTF_8)
+                if(trace.contains("SDK GXM indexed draw submitted and presented")||trace.contains("Vulkan error:"))break
+                SystemClock.sleep(100)
+            }
+            assertTrue(trace,trace.contains("SDK homebrew executed status=0 r0=0"))
+            assertTrue(trace,trace.contains("call sceGxmDraw"))
+            assertTrue(trace,trace.contains("call sceGxmDisplayQueueAddEntry"))
+            assertTrue(trace,trace.contains("SDK GXM indexed draw submitted and presented via Vulkan"))
+        }
+    }
 }

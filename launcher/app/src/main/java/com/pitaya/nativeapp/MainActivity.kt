@@ -310,7 +310,7 @@ class MainActivity : Activity() {
             7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
-                if(nativeHasSdkGuest())option("Jogar homebrew de teste","Executar o homebrew original compilado no CI"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGuest",true))}
+                if(nativeHasSdkGuest())option("Jogar homebrew de teste","Executar o homebrew original compilado no CI"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGxm",true))}
                 option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
                 option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(diagnosticLogs().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
