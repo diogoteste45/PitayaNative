@@ -35,13 +35,18 @@ void Kernel::clear_thread_errno(){
  std::lock_guard lk(guard);auto it=errnoSlots.find(std::this_thread::get_id());if(it!=errnoSlots.end()){memory.release(it->second);errnoSlots.erase(it);}
 }
 Kernel::File::~File(){if(fd>=0)::close(fd);}
-void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path){
- struct stat st{};if(::lstat(path.c_str(),&st)<0)throw std::system_error(errno,std::generic_category());
+namespace {
+void fill_host_stat(std::span<uint8_t> out,const struct stat& st){
  std::fill(out.begin(),out.end(),0);
  uint32_t mode=S_ISDIR(st.st_mode)?0010000u:S_ISREG(st.st_mode)?0020000u:0040000u;
  uint32_t attr=S_ISDIR(st.st_mode)?0x10u:S_ISREG(st.st_mode)?0x20u:8u;
  write_le(out,0,mode|(st.st_mode&0707u),4);write_le(out,4,attr,4);write_le(out,8,st.st_size,8);
  date(out,16,st.st_ctime);date(out,32,st.st_atime);date(out,48,st.st_mtime);
+}
+}
+void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path){
+ struct stat st{};if(::lstat(path.c_str(),&st)<0)throw std::system_error(errno,std::generic_category());
+ fill_host_stat(out,st);
 }
 int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  if(whence>2)return io_error(EINVAL);
@@ -207,6 +212,23 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::read(f->fd,dest.data(),dest.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0xFDB32293,"sceIoRead",3,read);bind(0x713523E1,"sceIoRead2",3,read);
+  // SceOff is signed 64-bit; AAPCS aligns it to stack words 4 and 5.
+  bind(0x52315AD7,"sceIoPread",6,[this](auto a)->int32_t{
+    uint64_t offset=uint64_t(a[4])|(uint64_t(a[5])<<32);
+    if(a[2]>16*1024*1024||offset>uint64_t(INT64_MAX))return io_error(EINVAL);
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    if(!a[2])return 0;
+    auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);
+    auto n=::pread64(f->fd,dest.data(),dest.size(),int64_t(offset));
+    return n<0?io_error(errno):int32_t(n);
+  });
+  bind(0x57F8CD25,"sceIoGetstatByFd",2,[this](auto a)->int32_t{
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    auto out=memory.view(a[1],0x58);std::lock_guard lk(f->lock);
+    struct stat st{};if(::fstat(f->fd,&st)<0)return io_error(errno);
+    if(!S_ISREG(st.st_mode))return io_error(EINVAL);
+    fill_host_stat(out,st);return 0;
+  });
   auto write=[this](auto a)->int32_t{
     if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
     auto src=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::write(f->fd,src.data(),src.size());return n<0?io_error(errno):int32_t(n);
@@ -343,6 +365,53 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   };
   bind(0xB9336E16,"strchr",2,[=](auto a){return findChar(a,false);});
   bind(0xCEFDD143,"strrchr",2,[=](auto a){return findChar(a,true);});
+  // Original implementations of the bounded guest libc string/memory ABI.
+  // NIDs verified against VitaSDK vita-headers db/360/SceLibc.yml.
+  constexpr uint32_t maxString=1048576u;
+  auto readString=[this](uint32_t address,uint32_t limit,bool requireNul){
+    std::string result;
+    for(uint32_t i=0;i<limit;++i){
+      if(uint64_t(address)+i>UINT32_MAX)throw std::runtime_error("guest string overflow");
+      auto c=memory.view(address+i,1)[0];
+      if(!c)return result;
+      result.push_back(char(c));
+    }
+    if(requireNul)throw std::runtime_error("guest string limit");
+    return result;
+  };
+  bind(0x0D5200CB,"strstr",2,[=](auto a)->int32_t{
+    auto needle=readString(a[1],maxString,true);
+    if(needle.empty())return int32_t(a[0]);
+    auto hay=readString(a[0],maxString,true);
+    auto at=hay.find(needle);
+    return at==std::string::npos?0:int32_t(a[0]+uint32_t(at));
+  });
+  auto appendString=[=,this](auto a,bool bounded)->int32_t{
+    uint32_t limit=bounded?a[2]:maxString;
+    if(limit>maxString)return invalid;
+    auto dest=readString(a[0],maxString,true);
+    auto src=readString(a[1],limit,!bounded);
+    uint64_t bytes=uint64_t(dest.size())+src.size()+1;
+    if(bytes>maxString||uint64_t(a[0])+bytes>uint64_t(UINT32_MAX)+1)return invalid;
+    auto out=memory.view(a[0],size_t(bytes));
+    std::copy(src.begin(),src.end(),out.begin()+dest.size());
+    out[bytes-1]=0;
+    return int32_t(a[0]);
+  };
+  bind(0x1434FA46,"strcat",2,[=](auto a){return appendString(a,false);});
+  bind(0xFBA69BC2,"strncat",3,[=](auto a){return appendString(a,true);});
+  bind(0x2F3E5B16,"memchr",3,[this](auto a)->int32_t{
+    if(!a[2])return 0;
+    if(a[2]>16*1024*1024||uint64_t(a[0])+a[2]>uint64_t(UINT32_MAX)+1)return invalid;
+    auto bytes=memory.view(a[0],a[2]);
+    auto it=std::find(bytes.begin(),bytes.end(),uint8_t(a[1]));
+    return it==bytes.end()?0:int32_t(a[0]+uint32_t(it-bytes.begin()));
+  });
+  bind(0xB6DA8C56,"strnlen_s",2,[=](auto a)->int32_t{
+    if(!a[0]||!a[1])return 0;
+    if(a[1]>maxString)return invalid;
+    return int32_t(readString(a[0],a[1],false).size());
+  });
   auto parseLong=[this](uint32_t address,uint32_t endp,uint32_t radix,bool sign)->int32_t{
     if(endp)memory.view(endp,4);
     if(radix==1||radix>36){putword(memory,errno_slot(),22);if(endp)putword(memory,endp,address);return 0;}

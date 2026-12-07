@@ -91,6 +91,12 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
       t->cv.notify_all();
     });}catch(...){t->started=false;throw;}return 0;
   }
+  if(nid==0xD5DC26C4){
+    record("[HLE] call sceKernelGetThreadExitStatus");
+    std::lock_guard g(t->lock);
+    if(!t->started||!t->done)return int32_t(0x80028027u);
+    return t->result;
+  }
   if(nid==0xDDB395A9||nid==0xEA5C52F5){
     record("[HLE] call sceKernelWaitThreadEnd");if(a[0]==currentThread)return invalid;
     std::unique_lock g(t->lock);if(!t->started)return int32_t(0x80028027u);
@@ -120,6 +126,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
 const char* Bridge::direct_import_status(uint32_t nid){
  switch(nid){
  case 0xBD0139F2:return "stub"; // explicitly rejects priority change
+ case 0xB110C123:case 0x4C4672BF:case 0xE9F973B1:case 0xD5DC26C4:
  case 0xA604764A:case 0x99BA173E:case 0xF4EE4FA9:case 0x7595D9AA:case 0xC053DC6B:case 0x0C8A38E1:
  case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:return "hle";
  default:return nullptr;
@@ -134,10 +141,23 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);
-  switch(nid){case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:extra=1;break;}
+  switch(nid){case 0x52315AD7:extra=2;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:extra=1;break;}
   try{for(unsigned i=0;i<extra;++i){if(uint64_t(r[13])+4*i>UINT32_MAX)return -2;auto b=self.kernel.memory.view(r[13]+4*i,4);for(unsigned j=0;j<4;++j)args[4+i]|=uint32_t(b[j])<<(8*j);}}
   catch(const std::exception&){return -2;}
   if(nid==0xA604764A||nid==0x99BA173E){self.record("[HLE] call sceIoLseek");auto result=uint64_t(self.kernel.seek(args[0],int64_t(uint64_t(args[2])|(uint64_t(args[3])<<32)),args[4]));r[0]=uint32_t(result);r[1]=uint32_t(result>>32);return 0;}
+  if(nid==0xB110C123||nid==0x4C4672BF||nid==0xE9F973B1){
+    auto us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-self.started).count());
+    if(nid==0x4C4672BF){
+      if(!r[0]){r[0]=uint32_t(invalid);return 0;}
+      auto out=self.kernel.memory.view(r[0],8);
+      for(unsigned i=0;i<8;++i)out[i]=uint8_t(us>>(8*i));
+      r[0]=0;
+    }else{
+      r[0]=uint32_t(us);
+      if(nid==0xB110C123)r[1]=uint32_t(us>>32);
+    }
+    self.record("[HLE] call sceKernelGetProcessTime");return 0;
+  }
   if(nid==0xF4EE4FA9){
     auto us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-self.started).count());
     r[0]=uint32_t(us);r[1]=uint32_t(us>>32);self.record("[HLE] call sceKernelGetSystemTimeWide");return 0;
@@ -145,6 +165,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   if(nid==0x7595D9AA||nid==0xC053DC6B){self.record("[HLE] call sceKernelExitProcess");self.exited=true;self.exitCode=int32_t(r[0]);return 1;}
   if(nid==0x0C8A38E1){self.record("[HLE] call sceKernelExitThread");return 2;}
   switch(nid){
+    case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
