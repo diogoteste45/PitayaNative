@@ -134,7 +134,7 @@ extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint3
   auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28)|(uint32_t(s.q)<<27);return result;};
 )CPP";
 }
-static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr,const VitaModule* module=nullptr){
+static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr,const VitaModule* module=nullptr,bool firstBoot=false){
   const uint32_t entry=image.entry;
   Decoder arm(false),thumbDecoder(true);
   std::set<uint32_t> pending{entry};if(module)for(auto init:module->initializers)pending.insert(init);std::map<uint32_t,std::string> cases;std::set<uint32_t> interiors;
@@ -174,8 +174,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     uint32_t key=*pending.begin();pending.erase(pending.begin());
     if(cases.contains(key))continue;
     bool thumb=key&1;uint32_t pc=key&~1u;auto& d=thumb?thumbDecoder:arm;
-    if(cases.size()>=65536){if(analysis){analysis->truncated=true;break;}throw std::runtime_error("CFG instruction limit");}
-    if(interiors.contains(key)||(!thumb&&pc%4)){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error(fmt::format("CFG invalid target at {:08x}",key));}
+    if(cases.size()>=(firstBoot?262144u:65536u)){if(analysis){analysis->truncated=true;break;}if(firstBoot)break;throw std::runtime_error("CFG instruction limit");}
+    if(interiors.contains(key)||(!thumb&&pc%4)){if(analysis){++analysis->blockedTargets;continue;}if(firstBoot){cases.emplace(key,"return finish(-3);");continue;}throw std::runtime_error(fmt::format("CFG invalid target at {:08x}",key));}
     if(auto it=imports.find(pc);it!=imports.end()){
       ++linked;
       if(it->second.target){enqueue(it->second.target);cases.emplace(key,fmt::format("pc={}u;break;",it->second.target));continue;}
@@ -183,13 +183,13 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       continue;
     }
     auto r=std::find_if(image.regions.begin(),image.regions.end(),[&](const Region& a){return (a.flags&1)&&pc>=a.base&&uint64_t(pc)-a.base<a.data.size();});
-    if(r==image.regions.end()){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error(fmt::format("CFG target outside executable segment at {:08x}",key));}
+    if(r==image.regions.end()){if(analysis){++analysis->blockedTargets;continue;}if(firstBoot){cases.emplace(key,"return finish(-3);");continue;}throw std::runtime_error(fmt::format("CFG target outside executable segment at {:08x}",key));}
     auto member=itMembers.find(key);uint32_t decodeStart=member==itMembers.end()?pc:member->second.first;
     unsigned count=member==itMembers.end()?1:member->second.second+1;
-    if(decodeStart<r->base){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error("IT block crosses segment");}
+    if(decodeStart<r->base){if(analysis){++analysis->blockedTargets;continue;}if(firstBoot){cases.emplace(key,"return finish(-3);");continue;}throw std::runtime_error("IT block crosses segment");}
     const uint8_t* data=r->data.data()+(decodeStart-r->base);size_t left=r->data.size()-(decodeStart-r->base);
     Ins ins;ins.count=cs_disasm(d.h,data,left,decodeStart,count,&ins.p);
-    if(ins.count!=count||ins.p[count-1].address!=pc||uint64_t(pc)+ins.p[count-1].size>UINT32_MAX){if(analysis){++analysis->blockedTargets;continue;}throw std::runtime_error(fmt::format("CFG decode failed at {:08x}",key));}
+    if(ins.count!=count||ins.p[count-1].address!=pc||uint64_t(pc)+ins.p[count-1].size>UINT32_MAX){if(analysis){++analysis->blockedTargets;continue;}if(firstBoot){cases.emplace(key,"return finish(-3);");continue;}throw std::runtime_error(fmt::format("CFG decode failed at {:08x}",key));}
     auto* instruction=&ins.p[count-1];uint32_t addr=pc+instruction->size;
     ++decoded;decodedWidths.emplace(key,instruction->size);for(uint32_t x=pc;x<addr;++x)coveredBytes.insert(x);
     try{
@@ -600,7 +600,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     cases.emplace(key,analysis?std::string{}:std::move(op));
     if(analysis)++analysis->lifted;
     }catch(const std::runtime_error&){
-      if(!analysis)throw;
+      if(!analysis&&!firstBoot)throw;
+      if(firstBoot){cases.emplace(key,"return finish(-7);");continue;}
       // Stop at unknown control-flow/semantics; do not guess fallthrough.
       // Continue only independent CFG work already queued.
       std::string mnemonic=instruction->mnemonic;
@@ -624,18 +625,18 @@ static void emit(const std::string& code,const std::filesystem::path& dir){
   if(!(cpp<<code)||!(cm<<"cmake_minimum_required(VERSION 3.22)\nproject(guest LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nadd_library(guest SHARED guest.cpp)\n"))throw std::runtime_error("cannot emit");
 }
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir){emit(lift(image,{}),dir);}
-void generate_module(VitaModule& module,const std::filesystem::path& dir){
+void generate_module(VitaModule& module,const std::filesystem::path& dir,bool firstBoot){
   if(module.tls.memorySize>1024*1024||module.tls.initial.size()>module.tls.memorySize)throw std::runtime_error("TLS template runtime size limit");
   std::string report,decodedReport;std::string code;
   std::filesystem::create_directories(dir);
-  try{code=lift(module.image,module.symbols,&report,&decodedReport,nullptr,&module);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
+  try{code=lift(module.image,module.symbols,&report,&decodedReport,nullptr,&module,firstBoot);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
   std::ofstream(dir/"coverage.txt")<<report;
   std::ofstream(dir/"decoded.tsv")<<decodedReport;
   uint64_t low=UINT32_MAX,high=0;
   for(const auto& r:module.image.regions){low=std::min(low,uint64_t(r.base));high=std::max(high,uint64_t(r.base)+r.data.size());}
   high=(high+4095)&~4095ULL;
-  constexpr uint64_t extra=2*1024*1024;
-  if(high<=low||high-low>32*1024*1024||high+extra>UINT32_MAX)throw std::runtime_error("guest layout exceeds prototype limit");
+  const uint64_t extra=firstBoot?64ull*1024*1024:2ull*1024*1024;
+  if(high<=low||high-low>(firstBoot?64ull:32ull)*1024*1024||high+extra>UINT32_MAX)throw std::runtime_error("guest layout exceeds prototype limit");
   code+="#include <cstring>\n";
   code+=fmt::format("extern \"C\" uint32_t pitaya_guest_base(){{return {}u;}}\nextern \"C\" size_t pitaya_guest_size(){{return {}u;}}\nextern \"C\" size_t pitaya_guest_heap(){{return {}u;}}\n",low,high-low+extra,high-low);
   code+="extern \"C\" bool pitaya_guest_init(uint8_t* mem,size_t size){if(!mem||size!=pitaya_guest_size())return false;std::memset(mem,0,size);\n";
