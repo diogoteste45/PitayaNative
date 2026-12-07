@@ -251,9 +251,19 @@ struct Triangle::Impl : VulkanDispatch {
   }
   void init(ANativeWindow* w,const std::filesystem::path& driver){
     open(driver);
-    const char* ie[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    const char* ie[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_ANDROID_SURFACE_EXTENSION_NAME,VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME};
+    // Optional Vulkan 1.0 extension path: never increase the minimum API just
+    // to query descriptive metadata. Keep system/custom dispatch isolated.
+    auto enumerateInstanceExt=reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(gipa(VK_NULL_HANDLE,"vkEnumerateInstanceExtensionProperties"));
+    bool properties2=false;uint32_t extCount=0;
+    if(enumerateInstanceExt&&enumerateInstanceExt(nullptr,&extCount,nullptr)==VK_SUCCESS&&extCount&&extCount<=4096){
+      std::vector<VkExtensionProperties> extensions(extCount);
+      if(enumerateInstanceExt(nullptr,&extCount,extensions.data())==VK_SUCCESS){
+        properties2=std::any_of(extensions.begin(),extensions.end(),[](const auto& ext){return std::strcmp(ext.extensionName,VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)==0;});
+      }
+    }
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};app.pApplicationName="Pitaya Native";app.apiVersion=VK_API_VERSION_1_0;
-    VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};ic.pApplicationInfo=&app;ic.enabledExtensionCount=2;ic.ppEnabledExtensionNames=ie;
+    VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};ic.pApplicationInfo=&app;ic.enabledExtensionCount=properties2?3:2;ic.ppEnabledExtensionNames=ie;
     check(vkCreateInstance(&ic,nullptr,&instance),"instance");instanceFunctions(instance);
     VkAndroidSurfaceCreateInfoKHR sc{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};sc.window=w;
     check(vkCreateAndroidSurfaceKHR(instance,&sc,nullptr,&surface),"android surface");
@@ -268,7 +278,25 @@ struct Triangle::Impl : VulkanDispatch {
     }
     if(!physical)throw std::runtime_error("no graphics/present queue");
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
-    {std::ostringstream info;info<<"[Vulkan] loader="<<(driver.empty()?"system":"custom")<<" GPU="<<props.deviceName<<" API="<<VK_VERSION_MAJOR(props.apiVersion)<<"."<<VK_VERSION_MINOR(props.apiVersion)<<"."<<VK_VERSION_PATCH(props.apiVersion)<<" driverVersion=0x"<<std::hex<<props.driverVersion<<" vendor=0x"<<props.vendorID<<" device=0x"<<props.deviceID;deviceInfo=info.str();}
+    std::string driverName="unavailable",driverInfo;
+    if(properties2){
+      auto getProperties2=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2KHR>(gipa(instance,"vkGetPhysicalDeviceProperties2KHR"));
+      auto enumerateDeviceExt=reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(gipa(instance,"vkEnumerateDeviceExtensionProperties"));
+      bool supported=props.apiVersion>=VK_API_VERSION_1_2;uint32_t countExt=0;
+      if(!supported&&enumerateDeviceExt&&enumerateDeviceExt(physical,nullptr,&countExt,nullptr)==VK_SUCCESS&&countExt&&countExt<=4096){
+        std::vector<VkExtensionProperties> extensions(countExt);
+        if(enumerateDeviceExt(physical,nullptr,&countExt,extensions.data())==VK_SUCCESS)
+          supported=std::any_of(extensions.begin(),extensions.end(),[](const auto& ext){return std::strcmp(ext.extensionName,VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME)==0;});
+      }
+      if(supported&&getProperties2){
+        VkPhysicalDeviceDriverProperties driverProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 queried{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};queried.pNext=&driverProps;getProperties2(physical,&queried);
+        auto clean=[](const char* data,size_t size){std::string name(data,std::find(data,data+size,'\0'));for(auto& c:name)if(static_cast<unsigned char>(c)<32||c=='"')c=' ';return name;};
+        auto name=clean(driverProps.driverName,sizeof(driverProps.driverName));if(!name.empty())driverName=std::move(name);
+        driverInfo=clean(driverProps.driverInfo,sizeof(driverProps.driverInfo));
+      }
+    }
+    {std::ostringstream info;info<<"[Vulkan] loader="<<(driver.empty()?"system":"custom")<<" GPU="<<props.deviceName<<" API="<<VK_VERSION_MAJOR(props.apiVersion)<<"."<<VK_VERSION_MINOR(props.apiVersion)<<"."<<VK_VERSION_PATCH(props.apiVersion)<<" driverVersion=0x"<<std::hex<<props.driverVersion<<" vendor=0x"<<props.vendorID<<" device=0x"<<props.deviceID<<" driverName=\""<<driverName<<"\"";if(!driverInfo.empty())info<<" driverInfo=\""<<driverInfo<<"\"";deviceInfo=info.str();}
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK","%s",deviceInfo.c_str());
     float priority=1;VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;
     const char* de[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qi;dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=de;
