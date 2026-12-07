@@ -1,0 +1,140 @@
+#include "vita.hpp"
+#include <algorithm>
+#include <fstream>
+#include <stdexcept>
+#include <zlib.h>
+namespace pitaya {
+namespace {
+using Span=std::span<const uint8_t>;
+uint64_t number(Span b,uint64_t p,unsigned n){
+ if(p>b.size()||n>b.size()-p)throw std::runtime_error("truncated Vita binary");
+ uint64_t v=0;for(unsigned i=0;i<n;++i)v|=uint64_t(b[p+i])<<(i*8);return v;
+}
+Span slice(Span b,uint64_t p,uint64_t n){if(p>b.size()||n>b.size()-p)throw std::runtime_error("Vita binary range");return b.subspan(p,n);}
+uint32_t add(uint32_t a,uint32_t b){if(uint64_t(a)+b>UINT32_MAX)throw std::runtime_error("Vita address overflow");return a+b;}
+uint32_t u(Span b,size_t p){return uint32_t(number(b,p,4));}
+struct Segment {uint32_t type,va,fileSize,memSize,flags;std::vector<uint8_t> bytes;uint32_t base{};bool mapped=false;};
+std::string str(MappedElf& m,uint32_t p,size_t max){
+ std::string s;for(size_t i=0;i<max;++i){char c=char(m.at(add(p,uint32_t(i)),1)[0]);if(!c)return s;s+=c;}return s;
+}
+void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t symbol,uint32_t a){
+ if(code==0)return;
+ auto size=code==8?1u:4u;
+ if(off>seg.memSize||size>seg.memSize-off)throw std::runtime_error("relocation outside target segment");
+ auto p=add(seg.base,off),v=symbol+a;
+ switch(code){
+  case 2:case 38:m.write32(p,v);break;
+  case 3:case 41:m.write32(p,v-p);break;
+  case 8:m.at(p,1)[0]=uint8_t(v);break;
+  case 42:m.write32(p,(m.read32(p)&0x80000000u)|((v-p)&0x7fffffffu));break;
+  case 43:case 44:{if(code==44)v>>=16;auto old=m.read32(p);m.write32(p,(old&~0x000f0fffu)|(v&0xfffu)|((v&0xf000u)<<4));break;}
+  case 47:case 48:{if(code==48)v>>=16;auto old=m.read32(p);uint32_t imm=(v&0xf000u)>>12;imm|=(v&0x800u)>>1;imm|=(v&0xffu)<<16;imm|=(v&0x700u)<<20;m.write32(p,(old&~0x70ff040fu)|imm);break;}
+  default:throw std::runtime_error("unsupported SCE relocation code "+std::to_string(code));
+ }
+}
+void relocate(MappedElf& m,const std::vector<Segment>& segs,Span b){
+ auto seg=[&](uint32_t i)->const Segment&{if(i>=segs.size()||!segs[i].mapped)throw std::runtime_error("bad SCE segment index");return segs[i];};
+ uint32_t prior=0,offset=0;bool have=false;
+ for(size_t pos=0;pos<b.size();){
+   auto word=u(b,pos),fmt=word&15u,sym=(word>>4)&15u,code=(word>>8)&255u;
+   auto symbol=sym==15?0u:seg(sym).base;
+   if(fmt==0){
+     prior=(word>>16)&15u;auto a=u(b,pos+4);offset=u(b,pos+8);
+     patch(m,seg(prior),offset,code,symbol,a);
+     auto code2=(word>>20)&255u;if(code2)patch(m,seg(prior),add(offset,(word>>28)*2),code2,symbol,a);
+     pos+=12;have=true;
+   }else if(fmt==1){
+     prior=(word>>16)&15u;auto extra=u(b,pos+4);
+     offset=(word>>20)|((extra&1023)<<12);patch(m,seg(prior),offset,code,symbol,extra>>10);pos+=8;have=true;
+   }else if(fmt==2&&have){
+     offset=add(offset,word>>16);patch(m,seg(prior),offset,code,symbol,u(b,pos+4));pos+=8;
+   }else throw std::runtime_error("unsupported SCE relocation format "+std::to_string(fmt));
+ }
+}
+}
+VitaModule load_vita(Span b){
+ if(b.size()<52)throw std::runtime_error("truncated guest");
+ bool self=u(b,0)==0x00454353;
+ Span elf=b;uint64_t ph=0,info=0;
+ if(self){
+   if(b.size()<128||u(b,4)!=3||number(b,10,2)!=1)throw std::runtime_error("unsupported SELF header");
+   elf=slice(b,number(b,64,8),52);ph=number(b,72,8);info=number(b,88,8);
+ }
+ if(u(elf,0)!=0x464c457f||elf[4]!=1||elf[5]!=1||elf[6]!=1||number(elf,18,2)!=40||u(elf,20)!=1)throw std::runtime_error("expected little-endian ARM ELF32");
+ auto type=number(elf,16,2);bool sce=type==0xfe00||type==0xfe04;
+ if(!sce){if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
+ auto count=number(elf,44,2),stride=number(elf,42,2);
+ if(!count||count>16||stride!=32)throw std::runtime_error("bad SCE program table");
+ if(!self)ph=u(elf,28);
+ slice(b,ph,count*stride);if(self)slice(b,info,count*32);
+ std::vector<Segment> segs;VitaModule result;uint64_t total=0,next=0x81000000;
+ for(unsigned i=0;i<count;++i){
+   auto p=slice(b,ph+i*stride,stride);
+   Segment s{u(p,0),u(p,8),u(p,16),u(p,20),u(p,24),{}};
+   if(s.type==1||s.type==0x60000000){
+     if(s.fileSize>128*1024*1024||(total+=std::max(s.fileSize,s.memSize))>128*1024*1024)throw std::runtime_error("Vita segment size limit");
+     if(s.fileSize){
+       Span payload;
+       if(self){
+         auto q=slice(b,info+i*32,32);
+         if(number(q,24,8)!=2)throw std::runtime_error("encrypted SELF rejected; supply plaintext input");
+         payload=slice(b,number(q,0,8),number(q,8,8));
+         auto compression=number(q,16,8);
+         if(compression==1){if(payload.size()!=s.fileSize)throw std::runtime_error("SELF size mismatch");s.bytes.assign(payload.begin(),payload.end());}
+         else if(compression==2){s.bytes.resize(s.fileSize);uLongf n=s.fileSize;if(uncompress(s.bytes.data(),&n,payload.data(),payload.size())!=Z_OK||n!=s.fileSize)throw std::runtime_error("invalid compressed plaintext segment");}
+         else throw std::runtime_error("unknown SELF compression");
+       }else{payload=slice(b,u(p,4),s.fileSize);s.bytes.assign(payload.begin(),payload.end());}
+     }
+     if(s.type==1){
+       if(s.fileSize>s.memSize||!s.memSize)throw std::runtime_error("bad SCE PT_LOAD");
+       uint64_t addr=type==0xfe00?s.va:next;
+       if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
+       s.base=uint32_t(addr);s.mapped=true;
+       for(auto& r:result.image.regions)if(addr<r.base+uint64_t(r.data.size())&&r.base<addr+s.memSize)throw std::runtime_error("SCE overlapping load regions");
+       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes)});
+       next=(addr+s.memSize+4095)&~4095ULL;
+     }
+   }
+   segs.push_back(std::move(s));
+ }
+ for(auto& s:segs)if(s.type==0x60000000)relocate(result.image,segs,s.bytes);
+ auto encoded=u(elf,24),index=encoded>>30,offset=encoded&0x3fffffffu;
+ if(index>=segs.size()||!segs[index].mapped||offset>segs[index].memSize||92>segs[index].memSize-offset)throw std::runtime_error("bad module info");
+ auto base=segs[index].base,mi=add(base,offset);auto& m=result.image;
+ auto field=[&](uint32_t pos){return m.read32(add(mi,pos));};
+ result.name=str(m,add(mi,4),27);result.moduleNid=field(52);
+ auto start=field(68);if(!start||start==UINT32_MAX)throw std::runtime_error("no module start");
+ m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
+ if(!exec)throw std::runtime_error("module start outside executable memory");
+ auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
+   if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
+   for(uint32_t i=0;i<n;++i)result.symbols.push_back({lib,m.read32(add(nids,4*i)),m.read32(add(entries,4*i)),imported,variable});
+ };
+ auto tables=[&](uint32_t top,uint32_t end,bool imports){
+   if(top>end||end>segs[index].memSize)throw std::runtime_error("module table range");
+   for(auto off=top;off<end;){
+     auto at=add(base,off);uint32_t size=m.at(at,1)[0];
+     if(size>end-off||(imports?(size!=36&&size!=52):size!=32))throw std::runtime_error("unsupported module table record");
+     auto r=[&](uint32_t p){return m.read32(add(at,p));};
+     auto functions=r(4)>>16;
+     if(imports){
+       auto vars=r(8)&0xffffu;if(r(8)>>16)throw std::runtime_error("TLS imports unsupported");
+       auto lib=r(size==36?12:16),f=size==36?20u:28u;
+       symbols(lib,r(f),r(f+4),functions,true,false);symbols(lib,r(f+8),r(f+12),vars,true,true);
+     }else{
+       auto vars=r(8);if(r(12))throw std::runtime_error("TLS exports unsupported");
+       auto lib=r(16),nids=r(24),entries=r(28);
+       symbols(lib,nids,entries,functions,false,false);symbols(lib,add(nids,4*functions),add(entries,4*functions),vars,false,true);
+     }
+     off+=size;
+   }
+ };
+ tables(field(36),field(40),false);tables(field(44),field(48),true);
+ return result;
+}
+VitaModule load_guest_file(const std::filesystem::path& p){
+ std::ifstream f(p,std::ios::binary|std::ios::ate);if(!f)throw std::runtime_error("cannot open guest");
+ auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
+ std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b);
+}
+}

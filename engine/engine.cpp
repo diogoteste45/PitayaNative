@@ -1,6 +1,7 @@
 #include "engine.hpp"
 #include "recomp.hpp"
 #include "cfg.hpp"
+#include "vita.hpp"
 #include "kernel.hpp"
 #include <fstream>
 #include <mutex>
@@ -46,7 +47,7 @@ std::string initialize(const std::filesystem::path& path){
   return "engine loaded";
 }
 std::string prepare(const std::filesystem::path& in,const std::filesystem::path& out){
-  try{auto elf=load_file(in);auto mapped=map_plain_elf(elf.bytes);generate_cfg(mapped,out);log("guest C++ generated");return "C++ generated. Native game build and execution unavailable.";}
+  try{auto module=load_guest_file(in);log("Loaded module "+module.name+", NID entries="+std::to_string(module.symbols.size()));for(const auto& n:module.symbols)if(n.imported)throw std::runtime_error("SCE imports discovered but guest import linking is not implemented");generate_cfg(module.image,out);log("guest C++ generated");return "C++ generated. Native game build and execution unavailable.";}
   catch(const std::exception& e){std::string msg="ERROR: ";msg+=e.what();log(msg);return msg;}
 }
 }
