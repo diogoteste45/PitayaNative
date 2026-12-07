@@ -35,6 +35,35 @@ class GraphicsTest {
             }
         }finally{File(context.filesDir,"invalid-driver.so").delete()}
     }
+    @Test fun validElfWithoutVulkanExportsFallsBackToSystem() {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION))
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val candidate=File(context.filesDir,"invalid-driver.so")
+        // Use our original compiled guest fixture, not a downloaded library.
+        // APK packaging may store the native library unextracted.
+        java.util.zip.ZipFile(context.applicationInfo.sourceDir).use { apk ->
+            val entry=apk.entries().asSequence().firstOrNull{it.name.startsWith("lib/")&&it.name.endsWith("/libpitaya_guest_fixture.so")}
+                ?:error("Original fixture native library missing")
+            apk.getInputStream(entry).use{input->candidate.outputStream().use{input.copyTo(it)}}
+        }
+        val file=File(context.filesDir,"pitaya-engine.log")
+        val offset=file.length().toInt()
+        try{
+            ActivityScenario.launch<VulkanActivity>(android.content.Intent(context,VulkanActivity::class.java).putExtra("invalidDriverTest",true)).use{
+                val end=SystemClock.elapsedRealtime()+15000L;var trace=""
+                while(SystemClock.elapsedRealtime()<end){
+                    val bytes=file.readBytes();trace=if(bytes.size>=offset)String(bytes,offset,bytes.size-offset,Charsets.UTF_8) else String(bytes,Charsets.UTF_8)
+                    if(trace.contains("Vulkan textured triangle submitted and presented")||trace.contains("Vulkan error:"))break
+                    SystemClock.sleep(100)
+                }
+                assertTrue(trace,trace.contains("loader=system GPU="))
+                assertTrue(trace,trace.contains("fallback=custom driver rejected: unsupported ICD loader interface"))
+                assertTrue(trace,trace.contains("Vulkan textured triangle submitted and presented"))
+                assertFalse(trace,trace.contains("Vulkan error:"))
+            }
+        }finally{candidate.delete()}
+    }
     @Test fun textureDiagnosticPresents() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue("runner does not advertise Vulkan",context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION))
