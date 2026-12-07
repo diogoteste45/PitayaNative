@@ -57,7 +57,8 @@ class DiagnosticZipTest {
   DiagnosticZip.write(data,log,"Android test","test-version","0123456789012345678901234567890123456789","module.so\t0\t1\n","sequence\tthread\tlibrary NID\tfunction NID\n1\t1\t0x1\t0x2\n")
   val entries=linkedMapOf<String,String>()
   ZipInputStream(ByteArrayInputStream(data.toByteArray())).use{z->while(true){val e=z.nextEntry?:break;entries[e.name]=z.readBytes().toString(Charsets.UTF_8);z.closeEntry()}}
-  assertEquals(11,entries.size)
+  assertEquals(12,entries.size)
+  assertTrue(entries["isolated-probe.txt"]!!.contains("Nenhum teste"))
   assertTrue(entries["guest-faults.txt"]!!.contains("Nenhuma falha"))
   assertTrue(entries["compatibility.txt"]!!.contains("Nenhum relatório"))
   assertTrue(entries["engine-version.txt"]!!.contains("commit=0123456789012345678901234567890123456789"))

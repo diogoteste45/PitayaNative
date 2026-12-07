@@ -312,7 +312,8 @@ class MainActivity : Activity() {
             7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
-          option("Teste watchdog","Guest sintético: TLS, NID e loop infinito"){task("Testando watchdog…"){if(nativeWatchdogProbe())"Watchdog e TLS: teste passou. Exporte o diagnóstico." else "ERROR: teste watchdog falhou"}}
+          option("Teste watchdog","Guest sintético em processo separado"){task("Testando watchdog…"){if(GuestProbeClient.run(this,false).outcome=="finished")"Watchdog e TLS: teste passou. Exporte o diagnóstico." else "ERROR: teste watchdog falhou"}}
+          option("Teste isolamento","Encerra somente o processo de diagnóstico sintético"){task("Testando isolamento…"){if(GuestProbeClient.run(this,true).outcome=="process_died")"Processo guest encerrado; launcher preservado. Exporte o diagnóstico." else "ERROR: isolamento não confirmado"}}
                 if(nativeHasSdkGuest()){
                     option("Jogar homebrew de teste","Triângulo GXM original"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGxm",true))}
                     option("Teste quad GXM","Textura do guest e comparação dos pixels da GPU"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkTextured",true))}
@@ -469,7 +470,7 @@ class MainActivity : Activity() {
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
                 val log=diagnosticLogs()
                 task("Exportando diagnóstico…"){
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3))}?:error("Não foi possível escrever")
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}

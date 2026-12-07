@@ -12,7 +12,7 @@ object DiagnosticZip {
         else counts.entries.sortedWith(compareByDescending<Map.Entry<String,Int>>{it.value}.thenBy{it.key})
             .joinToString("\n",postfix="\n"){ "${it.value}\t${it.key}" }
     }
-    fun write(output:OutputStream,log:String,device:String,version:String,commit:String,modules:String,hle:String,compatibility:String="",faults:String=""){
+    fun write(output:OutputStream,log:String,device:String,version:String,commit:String,modules:String,hle:String,compatibility:String="",faults:String="",isolatedProbe:String=""){
         // Strip legacy raw shader dumps even if a previous installed build wrote them.
         val bounded=log.takeLast(2*1024*1024).lineSequence().map{line->
             val legacy=Regex("USSE word \\d+ 0x([0-9a-fA-F]{16})").find(line)
@@ -27,6 +27,7 @@ object DiagnosticZip {
             "last-200-hle.txt" to hle,
             "compatibility.txt" to compatibility.ifBlank{"Nenhum relatório estático disponível.\n"},
             "guest-faults.txt" to faults.ifBlank{"Nenhuma falha guest registrada.\n"},
+            "isolated-probe.txt" to isolatedProbe.ifBlank{"Nenhum teste de isolamento registrado.\n"},
             "performance.txt" to bounded.lineSequence().filter{it.startsWith("[PERF] ")}.joinToString("\n",postfix="\n"),
             "missing-nids.txt" to frequency(bounded,Regex("unimplemented NID (0x[0-9a-fA-F]{8})")),
             "unsupported-instructions.txt" to frequency(bounded,Regex("unsupported at [0-9a-fA-F]+: (\\S+)")),
