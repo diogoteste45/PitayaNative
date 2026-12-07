@@ -31,6 +31,8 @@ public:
   Memory memory;
   Controller controller;
   Display display;
+  struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};
+  Frame frame;
   void mount(std::filesystem::path app,std::filesystem::path data){filesystem=std::make_unique<Filesystem>(std::move(app),std::move(data));}
   explicit Kernel(size_t bytes,std::function<void(const std::string&)> logger={});
 };

@@ -1,5 +1,6 @@
 #include "kernel.hpp"
 #include <stdexcept>
+#include <algorithm>
 namespace pitaya::hle {
 std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
 Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes){
@@ -39,6 +40,22 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   });
   bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a){
     auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);if(m->locked)return unsupported;return remove(mutexes,a[0]);
+  });
+  bind(0xF51523CB,"_sceDisplaySetFrameBuf",3,[this](auto a)->int32_t{
+    if(a[1]!=1)return int32_t(0x80290006u); // next-frame mode only
+    if(!a[0]){frame={};return 0;}
+    auto desc=memory.view(a[0],24);
+    auto word=[&](size_t pos){uint32_t v=0;for(unsigned i=0;i<4;++i)v|=uint32_t(desc[pos+i])<<(8*i);return v;};
+    auto len=word(0),addr=word(4),pitch=word(8),format=word(12),width=word(16),height=word(20);
+    if(len!=24)return int32_t(0x80290001u);
+    if(!addr||(addr&255u))return int32_t(0x80290002u);
+    if(format!=0)return int32_t(0x80290003u);
+    if((pitch&63u)||pitch<width||pitch-width>=512)return int32_t(0x80290004u);
+    if(!((width==960&&height==544)||(width==480&&height==272)||(width==640&&height==368)||(width==720&&height==408)))return int32_t(0x80290005u);
+    auto source=memory.view(addr,size_t(pitch)*height*4);
+    Frame next;next.width=width;next.height=height;next.rgba.resize(size_t(width)*height*4);
+    for(uint32_t y=0;y<height;++y)std::copy_n(source.data()+size_t(y)*pitch*4,size_t(width)*4,next.rgba.data()+size_t(y)*width*4);
+    frame=std::move(next);display.frames++;return 0;
   });
   bind(0xB6FDE0BA,"sceDisplayGetVcount",0,[this](auto){return int32_t(display.frames.load());});
   bind(0x4B675D05,"sceKernelDelayThread",1,[](auto a){if(a[0]>1000000)return unsupported;std::this_thread::sleep_for(std::chrono::microseconds(a[0]));return 0;});
