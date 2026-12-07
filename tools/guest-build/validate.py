@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local input validation; no paths, digest, content or names printed."""
-import hashlib, pathlib, struct, sys
+import hashlib, pathlib, sys
 def validate(src, receipt):
     path=pathlib.Path(src)
     if not path.is_file() or path.is_symlink() or not 52<=path.stat().st_size<=256*1024*1024:
@@ -17,7 +17,11 @@ def validate(src, receipt):
             raise ValueError("ELF")
         f.seek(0); digest=hashlib.sha256()
         for block in iter(lambda:f.read(1024*1024),b""): digest.update(block)
-    pathlib.Path(receipt).write_text(digest.hexdigest()+"\n",encoding="ascii")
+    # Local fingerprint only; never publish. Verify the bytes once more from disk.
+    value=digest.hexdigest()
+    with path.open("rb") as f:
+        if hashlib.file_digest(f,"sha256").hexdigest()!=value: raise ValueError("changed input")
+    pathlib.Path(receipt).write_text(value+"\n",encoding="ascii")
 if __name__=="__main__":
     try: validate(sys.argv[1],sys.argv[2])
     except (OSError,ValueError,IndexError):

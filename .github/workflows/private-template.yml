@@ -20,15 +20,23 @@ jobs:
         run: |
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == false ]]; then
             if bash tools/guest-build/guard.sh; then echo 'Public guard unexpectedly allowed'; exit 1; fi
+            # Test the independent LIVE API check with a deliberately inconsistent fixture event.
+            printf '{"repository":{"private":true}}\n' >"$RUNNER_TEMP/private-event.json"
+            if GITHUB_EVENT_PATH="$RUNNER_TEMP/private-event.json" bash tools/guest-build/guard.sh; then echo 'Live API guard unexpectedly allowed'; exit 1; fi
           else
             bash tools/guest-build/guard.sh
           fi
       - name: Confirm tracked guest is rejected without revealing path
         run: |
           set -euo pipefail
-          trap 'git reset -q HEAD -- test-input.bin; rm -f test-input.bin' EXIT
+          trap 'git reset -q HEAD -- test-input.bin disguised.cpp; rm -f test-input.bin disguised.cpp' EXIT
           printf 'synthetic denied file' >test-input.bin
           git add -f test-input.bin
+          if python3 tools/check_public_inputs.py; then exit 1; fi
+          git reset -q HEAD -- test-input.bin; rm test-input.bin
+          printf '\177ELF\000synthetic' >disguised.cpp
+          git add -f disguised.cpp
+          printf 'int harmless;\n' >disguised.cpp
           if python3 tools/check_public_inputs.py; then exit 1; fi
 
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts

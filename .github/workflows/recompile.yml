@@ -7,15 +7,17 @@ jobs:
   recompile:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Require private repository and clean tracked tree
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tools/guest-build/guard.sh
       - name: Download and validate private release input
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input"
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
@@ -42,6 +44,8 @@ jobs:
       - name: Recheck live privacy before any output
         if: always()
         id: privacy
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash tools/guest-build/guard.sh
       - name: Upload redacted compatibility report
         if: always() && steps.privacy.outcome == 'success'
