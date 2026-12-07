@@ -81,12 +81,12 @@ class MainActivity : Activity() {
     private var query=""
     private var message="Pronto"
     private val logs=StringBuilder()
-    private external fun nativeCompile(input:String,output:String):String
+    external fun nativeCompile(input:String,output:String):String
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
     external fun nativeDiagnostics(kind:Int):String
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
-    private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")+logs.toString()
+    private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")
     companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+0.5f).toInt()
     private fun shape(color:Int,r:Int=16,stroke:Int?=null)=GradientDrawable().apply {
@@ -467,7 +467,7 @@ class MainActivity : Activity() {
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
                 val log=diagnosticLogs()
                 task("Exportando diagnóstico…"){
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2))}?:error("Não foi possível escrever")
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}

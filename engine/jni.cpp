@@ -10,7 +10,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nati
 }
 extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeCompile(JNIEnv* e,jobject,jstring input,jstring output){
   Utf in(e,input),out(e,output);if(!in.p||!out.p)return e->NewStringUTF("ERROR: invalid path");
-  return e->NewStringUTF(pitaya::engine::prepare(in.p,out.p).c_str());
+  try{return e->NewStringUTF(pitaya::engine::prepare(in.p,out.p).c_str());}catch(...){return e->NewStringUTF("ERROR: compatibility analysis failed");}
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeHasSdkGuest(JNIEnv*,jobject){return pitaya::engine::has_sdk_guest()?JNI_TRUE:JNI_FALSE;}

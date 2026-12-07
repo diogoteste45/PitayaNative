@@ -9,6 +9,9 @@ struct Bridge {
   std::mutex logLock;
   std::function<void(const std::string&)> logger;
   std::function<void(uint32_t,uint32_t,uint32_t)> audit;
+  std::function<void(const std::string&)> fault;
+  int execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t start=0);
+  static thread_local uint32_t threadLastNid,threadLastLibrary;
   hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
   std::atomic<uint32_t> lastNid=0,lastLibrary=0;

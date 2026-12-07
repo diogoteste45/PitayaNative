@@ -51,6 +51,7 @@ constexpr auto prefix=R"CPP(#include <cstdint>
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 struct State {
   uint32_t r[16]{};
   uint8_t fp[256]{};uint32_t fpscr=0;
@@ -122,6 +123,8 @@ struct State {
   static uint32_t divide(uint32_t a,uint32_t b,bool sign){if(!b)return 0;if(!sign)return a/b;return uint32_t(int64_t(int32_t(a))/int64_t(int32_t(b)));}
 };
 static thread_local uint32_t guest_tls_pointer=0;
+static thread_local uint32_t guest_watchdog_ms=10000;
+extern "C" void pitaya_guest_set_watchdog_ms(uint32_t ms){guest_watchdog_ms=ms&&ms<=10000?ms:10000;}
 extern "C" void pitaya_guest_set_tls(uint32_t address){guest_tls_pointer=address;}
 using Import = int(*)(void*,uint32_t,uint32_t,uint32_t*,uint8_t*,uint32_t,size_t);
 extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint32_t base,size_t size,uint32_t budget,uint32_t start,Import call,void* ctx){
@@ -494,9 +497,9 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   if(analysis){analysis->decoded=decoded;analysis->coveredBytes=coveredBytes.size();for(auto& region:image.regions)if(region.flags&1)analysis->executableBytes+=region.data.size();return {};}
   if(decodedReport){*decodedReport="address\twidth\tmode\n";for(auto [pc,width]:decodedWidths)*decodedReport+=fmt::format("{:08x}\t{}\t{}\n",pc&~1u,width,pc&1?"Thumb":"ARM");}
   if(report){uint64_t total=0;for(const auto& r:image.regions)if(r.flags&1)total+=r.data.size();*report=fmt::format("Decoded guest instructions: {}\nLinked import addresses: {}\nConservative pointer/prologue seeds: {}\nUnique decoded executable bytes: {} / {} ({:.2f}%)\nByte coverage is not instruction coverage: executable regions may include data, stubs and padding.\n",decoded,linked,pointerSeeds,coveredBytes.size(),total,total?100.0*coveredBytes.size()/total:0.0);}
-  std::string out=prefix;out+=fmt::format("uint32_t pc=start?start:{}u;while(budget--){{if(pc==0xffffffffu)return finish(0);s.r[15]=pc;switch(pc){{\n",entry);
+  std::string out=prefix;out+=fmt::format("uint32_t pc=start?start:{}u;auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(guest_watchdog_ms);uint32_t ticks=0;while(budget--){{if(pc==0xffffffffu)return finish(0);s.r[15]=pc;if((ticks++&1023u)==0&&std::chrono::steady_clock::now()>=deadline)return finish(-5);switch(pc){{\n",entry);
   for(auto& [pc,code]:cases)out+=fmt::format("case {}u:{{{}}}\n",pc,code);
-  return out+"default:std::fprintf(stderr,\"[AOT] undiscovered guest PC 0x%08x\\n\",unsigned(pc));return finish(-3);}}return finish(-1);}\nextern \"C\" int pitaya_guest_entry(uint32_t* r,uint32_t* f,uint8_t* m,uint32_t b,size_t n,uint32_t budget){if(!r)return -3;r[14]=0xffffffffu;return pitaya_guest_run(r,f,m,b,n,budget,0,nullptr,nullptr);}\n";
+  return out+"default:std::fprintf(stderr,\"[AOT] undiscovered guest PC 0x%08x\\n\",unsigned(pc));return finish(-3);}}s.r[15]=pc;return finish(pc==0xffffffffu?0:-1);}\nextern \"C\" int pitaya_guest_entry(uint32_t* r,uint32_t* f,uint8_t* m,uint32_t b,size_t n,uint32_t budget){if(!r)return -3;r[14]=0xffffffffu;return pitaya_guest_run(r,f,m,b,n,budget,0,nullptr,nullptr);}\n";
 }
 CfgAnalysis analyze_cfg(VitaModule& module){CfgAnalysis result;lift(module.image,module.symbols,nullptr,nullptr,&result);return result;}
 std::string lift_cfg(MappedElf& image){return lift(image,{});}

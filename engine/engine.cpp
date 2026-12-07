@@ -19,7 +19,7 @@
 #endif
 namespace pitaya::engine {
 namespace {std::mutex lock;std::filesystem::path logFile;DiagnosticState diagnostics;}
-std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==2){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/"compatibility.txt";std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
+std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==3)return diagnostics.fault_text();if(kind==2){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/"compatibility.txt";std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
 std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
 void log(const std::string& message){
   std::lock_guard guard(lock);
@@ -58,12 +58,13 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   auto tlsSet=reinterpret_cast<Bridge::TlsSet>(dlsym(handle,"pitaya_guest_set_tls"));
   if(tlsSize&&!bridge.configure_tls(tlsSize(),tlsInit,tlsSet)){log("guest TLS allocation failed");return false;}
   bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
+  bridge.fault=[](const std::string& text){diagnostics.fault(text);};
   auto cp=cache_path();if(!cp.empty())bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
   auto input=sdk_input();
   if(mode==7){bridge.kernel.controller.buttons=(input&1)?0x4000:0;if(input&2){hle::Kernel::TouchPoint p{0,128,uint16_t((input>>2)&2047),uint16_t((input>>13)&2047)};bridge.kernel.set_touch(0,{&p,1});}}
   uint32_t r[16]{},f=0;r[13]=base+uint32_t(size)-16;r[14]=0xffffffff;
   if(sdk)r[0]=uint32_t(mode);
-  auto status=entry(r,&f,memory.data(),base,size,sdk?1000000u:10000u,0,Bridge::call,&bridge);
+  auto status=bridge.execute(r,&f,sdk?1000000u:10000u);
   bridge.finish_threads();
   if(sdk)log("GXM shader cache hits="+std::to_string(bridge.kernel.gxm.shaderHits)+" misses="+std::to_string(bridge.kernel.gxm.shaderMisses));
   bool ok=status==0&&r[0]==(sdk?0u:0xffffffffu)&&trace.find("call _sceKernelCreateSema")!=std::string::npos&&trace.find("call _sceKernelWaitSema")!=std::string::npos;

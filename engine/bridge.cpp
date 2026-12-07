@@ -3,14 +3,28 @@
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
+#include <sstream>
+#include <iomanip>
 namespace pitaya::engine {
 thread_local uint32_t Bridge::currentThread=1;
+thread_local uint32_t Bridge::threadLastNid=0,Bridge::threadLastLibrary=0;
 namespace {
 constexpr int32_t invalid=int32_t(0x80020005u),unknown=int32_t(0x80028021u),notDormant=int32_t(0x80028028u),timeout=int32_t(0x80028005u),noMemory=int32_t(0x8002710bu);
 uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
 void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
 Bridge::~Bridge(){finish_threads();if(moduleTlsSet)moduleTlsSet(0);}
+int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t start){
+ if(!run||!regs||!flags)return -4;
+ threadLastNid=threadLastLibrary=0;
+ int status=-4;try{status=run(regs,flags,guestMemory,guestBase,guestSize,budget,start,call,this);}catch(...){status=-4;}
+ if(status<0&&fault){
+   std::ostringstream s;s<<"status="<<status<<" thread="<<currentThread<<" pc=0x"<<std::hex<<regs[15]<<" library=0x"<<threadLastLibrary<<" nid=0x"<<threadLastNid<<" flags=0x"<<*flags;
+   for(unsigned i=0;i<4;i++)s<<" r"<<i<<"=0x"<<regs[i];
+   s<<" sp=0x"<<regs[13]<<" lr=0x"<<regs[14];fault(s.str());
+ }
+ return status;
+}
 uint32_t Bridge::allocate_module_tls(){
  if(!moduleTlsSize)return 0;
  auto p=kernel.memory.allocate(moduleTlsSize,16);
@@ -67,7 +81,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     try{t->host=std::thread([this,t,id,len,argp]{
       currentThread=id;uint32_t r[16]{},f=0;r[0]=len;r[1]=len?argp:0;r[13]=argp-16;r[14]=0xffffffffu;
       if(moduleTlsSet)moduleTlsSet(t->moduleTls);
-      int status=-3;try{status=run(r,&f,guestMemory,guestBase,guestSize,1000000,t->address,call,this);}catch(...){}
+      int status=execute(r,&f,1000000,t->address);
       if(moduleTlsSet)moduleTlsSet(0);
       kernel.clear_thread_errno();
       record("[HLE] guest worker completed status="+std::to_string(status));
@@ -112,7 +126,8 @@ const char* Bridge::direct_import_status(uint32_t nid){
 int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,uint32_t,size_t){
   if(!ctx||!r)return -4;
   auto& self=*static_cast<Bridge*>(ctx);
-  self.lastNid.store(nid);self.lastLibrary.store(library);
+  self.lastNid.store(nid);self.lastLibrary.store(library);threadLastNid=nid;threadLastLibrary=library;
+  try{
   if(self.audit)self.audit(library,nid,currentThread);
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
@@ -132,6 +147,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   }
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));return 0;
+  }catch(...){return -4;}
 }
 
 }

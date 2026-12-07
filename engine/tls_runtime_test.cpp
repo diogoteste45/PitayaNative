@@ -5,7 +5,7 @@ using namespace pitaya::engine;
 extern "C" uint32_t pitaya_guest_base();
 extern "C" size_t pitaya_guest_size(),pitaya_guest_heap(),pitaya_guest_tls_size();
 extern "C" bool pitaya_guest_init(uint8_t*,size_t),pitaya_guest_tls_init(uint8_t*,size_t);
-extern "C" void pitaya_guest_set_tls(uint32_t);
+extern "C" void pitaya_guest_set_tls(uint32_t),pitaya_guest_set_watchdog_ms(uint32_t);
 extern "C" int pitaya_guest_run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 int main(){
  Bridge bridge([](const std::string&){});std::vector<uint8_t> mem(pitaya_guest_size());auto base=pitaya_guest_base();
@@ -21,6 +21,10 @@ int main(){
  auto result=bridge.kernel.memory.allocate(4,4);uint32_t wait[3]{uint32_t(id),result,0};if(bridge.thread_call(0xDDB395A9,wait)||bridge.kernel.memory.view(result,4)[0]!=42)return 8;
  uint32_t del[1]{uint32_t(id)};if(bridge.thread_call(0x1BBDE3D9,del)||run()!=44)return 9;
  uint32_t regs[16]{},flags=0;regs[14]=0xffffffff;
- if(pitaya_guest_run(regs,&flags,mem.data(),base,mem.size(),1000,base+20,Bridge::call,&bridge)!=-1||regs[15]!=base+20)return 10;
+ std::string fault;bridge.fault=[&](const std::string& s){fault=s;};
+ if(bridge.execute(regs,&flags,1000,base+20)!=-1||regs[15]!=base+20||fault.find("status=-1 thread=1 pc=0x81000014")==std::string::npos)return 10;
+ pitaya_guest_set_watchdog_ms(1);
+ if(bridge.execute(regs,&flags,UINT32_MAX,base+20)!=-5||fault.find("status=-5 thread=1 pc=0x81000014")==std::string::npos)return 11;
+ pitaya_guest_set_watchdog_ms(10000);
  std::cout<<"TLS initialization, zero fill, TPIDRURO, independent worker storage and bounded loop verified\n";return 0;
 }

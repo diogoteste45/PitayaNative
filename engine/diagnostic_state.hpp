@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <deque>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -14,10 +15,13 @@ class DiagnosticState {
  std::array<Call,200> calls{};
  uint64_t count=0;
  std::map<std::string,Module> modules;
+ std::deque<std::string> faults;
 public:
  void hle(uint32_t library,uint32_t nid,uint32_t thread){
    std::lock_guard lock(guard);calls[count%calls.size()]={library,nid,thread,count+1};++count;
  }
+ void fault(const std::string& text){std::lock_guard lock(guard);if(faults.size()==16)faults.pop_front();faults.push_back(text.substr(0,512));}
+ std::string fault_text()const{std::lock_guard lock(guard);std::ostringstream out;for(auto& f:faults)out<<f<<'\n';return out.str();}
  void loaded(const std::string& name){
    std::lock_guard lock(guard);if(modules.size()>=64&&!modules.contains(name))return;
    auto& m=modules[name];++m.active;++m.loads;
