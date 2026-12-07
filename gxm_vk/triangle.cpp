@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <vector>
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 #include <string>
 #include <cstring>
@@ -22,6 +23,7 @@ struct Triangle::Impl {
   VkImage texture{};VkDeviceMemory textureMemory{},stagingMemory{};VkBuffer staging{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
   std::filesystem::path cachePath;
   std::string deviceInfo;
+  VkImage depthImage{};VkDeviceMemory depthMemory{};VkImageView depthView{};VkFormat depthFormat=VK_FORMAT_UNDEFINED;
   VkBuffer readback{};VkDeviceMemory readbackMemory{};bool bgra=false;
   std::vector<VkImage> swapImages;
   std::vector<uint8_t> readbackPixels;
@@ -37,6 +39,7 @@ struct Triangle::Impl {
       if(finished)vkDestroySemaphore(device,finished,nullptr);if(acquired)vkDestroySemaphore(device,acquired,nullptr);
       if(pool)vkDestroyCommandPool(device,pool,nullptr);
       for(auto x:frames)if(x)vkDestroyFramebuffer(device,x,nullptr);
+      if(depthView)vkDestroyImageView(device,depthView,nullptr);if(depthImage)vkDestroyImage(device,depthImage,nullptr);if(depthMemory)vkFreeMemory(device,depthMemory,nullptr);
       if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);
       if(cache){
         try{size_t bytes=0;if(!cachePath.empty()&&vkGetPipelineCacheData(device,cache,&bytes,nullptr)==VK_SUCCESS&&bytes<=4*1024*1024){
@@ -118,6 +121,17 @@ struct Triangle::Impl {
     b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
   }
+  void initDepth(){
+    VkFormatProperties props{};
+    for(auto candidate:{VK_FORMAT_D32_SFLOAT,VK_FORMAT_D16_UNORM}){vkGetPhysicalDeviceFormatProperties(physical,candidate,&props);if(props.optimalTilingFeatures&VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT){depthFormat=candidate;break;}}
+    if(depthFormat==VK_FORMAT_UNDEFINED)throw std::runtime_error("no depth attachment format");
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};ci.imageType=VK_IMAGE_TYPE_2D;ci.format=depthFormat;ci.extent={extent.width,extent.height,1};ci.mipLevels=ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;ci.tiling=VK_IMAGE_TILING_OPTIMAL;ci.usage=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;ci.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+    check(vkCreateImage(device,&ci,nullptr,&depthImage),"depth image");VkMemoryRequirements req{};vkGetImageMemoryRequirements(device,depthImage,&req);
+    VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=req.size;a.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    check(vkAllocateMemory(device,&a,nullptr,&depthMemory),"depth memory");check(vkBindImageMemory(device,depthImage,depthMemory,0),"bind depth");
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=depthImage;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=depthFormat;vi.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+    check(vkCreateImageView(device,&vi,nullptr,&depthView),"depth view");
+  }
   void init(ANativeWindow* w){
     const char* ie[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};app.pApplicationName="Pitaya Native";app.apiVersion=VK_API_VERSION_1_0;
@@ -167,11 +181,13 @@ struct Triangle::Impl {
     VkAttachmentDescription attachment{};attachment.format=format.format;attachment.samples=VK_SAMPLE_COUNT_1_BIT;attachment.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachment.storeOp=VK_ATTACHMENT_STORE_OP_STORE;attachment.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachment.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachment.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachment.finalLayout=sampled()?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;
     VkSubpassDependency dep{};dep.srcSubpass=VK_SUBPASS_EXTERNAL;dep.dstSubpass=0;dep.srcStageMask=dep.dstStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;dep.dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};rp.attachmentCount=1;rp.pAttachments=&attachment;rp.subpassCount=1;rp.pSubpasses=&sub;rp.dependencyCount=1;rp.pDependencies=&dep;check(vkCreateRenderPass(device,&rp,nullptr,&pass),"render pass");
+    VkAttachmentDescription attachments[2]={attachment,{}};VkAttachmentReference depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    if(guestDraw.depthEnabled){initDepth();auto& z=attachments[1];z.format=depthFormat;z.samples=VK_SAMPLE_COUNT_1_BIT;z.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;z.storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;z.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;z.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;z.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;z.finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;sub.pDepthStencilAttachment=&depthRef;dep.srcStageMask|=VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;dep.dstStageMask|=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;dep.dstAccessMask|=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;}
+    VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};rp.attachmentCount=guestDraw.depthEnabled?2:1;rp.pAttachments=attachments;rp.subpassCount=1;rp.pSubpasses=&sub;rp.dependencyCount=1;rp.pDependencies=&dep;check(vkCreateRenderPass(device,&rp,nullptr,&pass),"render pass");
     views.resize(n);frames.resize(n);
     for(uint32_t i=0;i<n;++i){
       VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=images[i];vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format.format;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};check(vkCreateImageView(device,&vi,nullptr,&views[i]),"image view");
-      VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fb.renderPass=pass;fb.attachmentCount=1;fb.pAttachments=&views[i];fb.width=extent.width;fb.height=extent.height;fb.layers=1;check(vkCreateFramebuffer(device,&fb,nullptr,&frames[i]),"framebuffer");
+      VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fb.renderPass=pass;VkImageView fbViews[]={views[i],depthView};fb.attachmentCount=guestDraw.depthEnabled?2:1;fb.pAttachments=fbViews;fb.width=extent.width;fb.height=extent.height;fb.layers=1;check(vkCreateFramebuffer(device,&fb,nullptr,&frames[i]),"framebuffer");
     }
     if(guestDraw.queued){vs=shader(reinterpret_cast<const unsigned char*>(guestDraw.vs.data()),guestDraw.vs.size()*4);fs=shader(reinterpret_cast<const unsigned char*>(guestDraw.fs.data()),guestDraw.fs.size()*4);
       hostBuffer(vertexBuffer,vertexMemory,guestDraw.vertices.data(),guestDraw.vertices.size()*4,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -187,6 +203,8 @@ struct Triangle::Impl {
     VkViewport viewport{0,0,float(extent.width),float(extent.height),0,1};VkRect2D rect{{0,0},extent};VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=vp.scissorCount=1;vp.pViewports=&viewport;vp.pScissors=&rect;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};raster.polygonMode=VK_POLYGON_MODE_FILL;raster.cullMode=VK_CULL_MODE_NONE;raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;raster.lineWidth=1;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    ds.depthTestEnable=guestDraw.depthEnabled;ds.depthWriteEnable=guestDraw.depthEnabled&&guestDraw.depthWrite;ds.depthCompareOp=VkCompareOp(guestDraw.depthCompare);
     VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
     if(!guestDraw.queued||sampled())initTexture();
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};if(!guestDraw.queued||sampled()){pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;}check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"pipeline layout");
@@ -202,7 +220,7 @@ struct Triangle::Impl {
       }
     }
     if(vkCreatePipelineCache(device,&pc,nullptr,&cache)!=VK_SUCCESS){pc.initialDataSize=0;pc.pInitialData=nullptr;check(vkCreatePipelineCache(device,&pc,nullptr,&cache),"pipeline cache");}
-    VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vertex;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&raster;gp.pMultisampleState=&ms;gp.pColorBlendState=&cb;gp.layout=layout;gp.renderPass=pass;
+    VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vertex;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&raster;gp.pMultisampleState=&ms;gp.pColorBlendState=&cb;gp.pDepthStencilState=&ds;gp.layout=layout;gp.renderPass=pass;
     check(vkCreateGraphicsPipelines(device,cache,1,&gp,nullptr,&pipeline),"pipeline");
     VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cp.queueFamilyIndex=family;cp.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;check(vkCreateCommandPool(device,&cp,nullptr,&pool),"command pool");
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=pool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&ca,&cmd),"command buffer");
@@ -212,8 +230,8 @@ struct Triangle::Impl {
     uint32_t i=0;check(vkAcquireNextImageKHR(device,swap,5000000000ULL,acquired,VK_NULL_HANDLE,&i),"acquire");
     check(vkResetCommandBuffer(cmd,0),"reset command");VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};check(vkBeginCommandBuffer(cmd,&begin),"begin command");
     if(!uploaded&&(!guestDraw.queued||sampled()))uploadTexture();
-    VkClearValue clear{};clear.color.float32[0]=0.035f;clear.color.float32[1]=0.045f;clear.color.float32[2]=0.07f;clear.color.float32[3]=1;
-    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=frames.at(i);rp.renderArea={{0,0},extent};rp.clearValueCount=1;rp.pClearValues=&clear;
+    VkClearValue clear[2]{};clear[0].color.float32[0]=0.035f;clear[0].color.float32[1]=0.045f;clear[0].color.float32[2]=0.07f;clear[0].color.float32[3]=1;clear[1].depthStencil={guestDraw.clearDepth,0};
+    VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=frames.at(i);rp.renderArea={{0,0},extent};rp.clearValueCount=guestDraw.depthEnabled?2:1;rp.pClearValues=clear;
     vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);
     if(sampled()){
       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=swapImages.at(i);b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
@@ -247,6 +265,16 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
 std::string Triangle::device_info() const{return p->deviceInfo;}
+bool Triangle::verify_cube() const{
+ if(!p->guestDraw.depthEnabled||p->guestDraw.indices.size()!=36||p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
+ // The nearest face is red and is submitted before the far blue face.
+ // The centre must stay red only if depth ordering is effective.
+ for(int dx:{-1,0,1})for(int dy:{-1,0,1}){
+  size_t x=p->extent.width/2+dx*int(p->extent.width/20),y=p->extent.height/2+dy*int(p->extent.height/20),off=(y*p->extent.width+x)*4;
+  if(p->readbackPixels[off]<250||p->readbackPixels[off+1]>4||p->readbackPixels[off+2]>4)return false;
+ }
+ return true;
+}
 bool Triangle::verify_quad() const{
  if(p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
  const unsigned colors[4][3]={{255,0,0},{0,255,0},{0,0,255},{255,255,255}};

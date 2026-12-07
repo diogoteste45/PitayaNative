@@ -46,6 +46,8 @@ module_start:
   beq sdk_display_only
   cmp r5,#4
   beq sdk_quad_only
+  cmp r5,#5
+  beq sdk_quad_only
   bl gxm_probe
   cmp r0,#0
   bne fail
@@ -598,7 +600,9 @@ quad_probe:
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=0
-  ldr r2,=quad_vertices
+  cmp r5,#5
+  ldreq r2,=cube_vertices
+  ldrne r2,=quad_vertices
   bl sceGxmSetVertexStream
   ldr r0,=quad_texture
   ldr r1,=quad_pixels
@@ -618,6 +622,31 @@ quad_probe:
   bl sceGxmSetFragmentTexture
   cmp r0,#0
   bne quad_fail
+  cmp r5,#5
+  bne quad_no_depth
+  ldr r0,=cube_depth
+  ldr r1,=0x00044000
+  mov r2,#0
+  ldr r3,=480
+  ldr r4,=cube_depth_data
+  str r4,[sp]
+  mov r4,#0
+  str r4,[sp,#4]
+  bl sceGxmDepthStencilSurfaceInit
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=cube_depth
+  ldr r1,=0x3f800000
+  bl sceGxmDepthStencilSurfaceSetBackgroundDepth
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0x00400000
+  bl sceGxmSetFrontDepthFunc
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  mov r1,#0
+  bl sceGxmSetFrontDepthWriteEnable
+quad_no_depth:
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=0
@@ -631,7 +660,9 @@ quad_probe:
   str r4,[sp,#4]
   ldr r4,=gxm_surface
   str r4,[sp,#8]
-  ldr r4,=0
+  cmp r5,#5
+  ldreq r4,=cube_depth
+  movne r4,#0
   str r4,[sp,#12]
   bl sceGxmBeginScene
   cmp r0,#0
@@ -640,8 +671,11 @@ quad_probe:
   ldr r0,[r0]
   ldr r1,=0
   ldr r2,=0
-  ldr r3,=quad_indices
-  ldr r4,=6
+  cmp r5,#5
+  ldreq r3,=cube_indices
+  ldrne r3,=quad_indices
+  moveq r4,#36
+  movne r4,#6
   str r4,[sp,#0]
   bl sceGxmDraw
   cmp r0,#0
@@ -870,3 +904,43 @@ quad_fragment:
 .bss
 .balign 16
 quad_texture: .space 16
+
+.data
+.balign 4
+cube_vertices:
+  .float -0.7264672,-0.4600639,0.3322794,1.0000000,0.2500000,0.2500000
+  .float 0.2779307,-0.3447539,0.1549544,1.0000000,0.2500000,0.2500000
+  .float 0.2779307,0.7182751,0.2706406,1.0000000,0.2500000,0.2500000
+  .float -0.7264672,0.6029651,0.4479656,1.0000000,0.2500000,0.2500000
+  .float -0.2779307,-0.7182751,0.7293594,1.0000000,0.7500000,0.2500000
+  .float -0.7264672,-0.4600639,0.3322794,1.0000000,0.7500000,0.2500000
+  .float -0.7264672,0.6029651,0.4479656,1.0000000,0.7500000,0.2500000
+  .float -0.2779307,0.3447539,0.8450456,1.0000000,0.7500000,0.2500000
+  .float 0.2779307,-0.3447539,0.1549544,1.0000000,0.7500000,0.7500000
+  .float 0.7264672,-0.6029651,0.5520344,1.0000000,0.7500000,0.7500000
+  .float 0.7264672,0.4600639,0.6677206,1.0000000,0.7500000,0.7500000
+  .float 0.2779307,0.7182751,0.2706406,1.0000000,0.7500000,0.7500000
+  .float -0.2779307,-0.7182751,0.7293594,1.0000000,0.7500000,0.2500000
+  .float 0.7264672,-0.6029651,0.5520344,1.0000000,0.7500000,0.2500000
+  .float 0.2779307,-0.3447539,0.1549544,1.0000000,0.7500000,0.2500000
+  .float -0.7264672,-0.4600639,0.3322794,1.0000000,0.7500000,0.2500000
+  .float -0.7264672,0.6029651,0.4479656,1.0000000,0.7500000,0.7500000
+  .float 0.2779307,0.7182751,0.2706406,1.0000000,0.7500000,0.7500000
+  .float 0.7264672,0.4600639,0.6677206,1.0000000,0.7500000,0.7500000
+  .float -0.2779307,0.3447539,0.8450456,1.0000000,0.7500000,0.7500000
+  .float 0.7264672,-0.6029651,0.5520344,1.0000000,0.2500000,0.7500000
+  .float -0.2779307,-0.7182751,0.7293594,1.0000000,0.2500000,0.7500000
+  .float -0.2779307,0.3447539,0.8450456,1.0000000,0.2500000,0.7500000
+  .float 0.7264672,0.4600639,0.6677206,1.0000000,0.2500000,0.7500000
+cube_indices:
+  .hword 0,1,2,0,2,3
+  .hword 4,5,6,4,6,7
+  .hword 8,9,10,8,10,11
+  .hword 12,13,14,12,14,15
+  .hword 16,17,18,16,18,19
+  .hword 20,21,22,20,22,23
+.bss
+.balign 4
+cube_depth: .space 20
+.balign 256
+cube_depth_data: .space 522240

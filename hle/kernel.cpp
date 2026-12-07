@@ -144,6 +144,10 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0xB7BBA6D5,"sceGxmShaderPatcherCreateVertexProgram",7,[this](auto a){return gxm.invoke(0xB7BBA6D5,a);});
   bind(0x4ED2E49D,"sceGxmShaderPatcherCreateFragmentProgram",7,[this](auto a){return gxm.invoke(0x4ED2E49D,a);});
   bind(0xED0F6E25,"sceGxmColorSurfaceInit",9,[this](auto a){return gxm.invoke(0xED0F6E25,a);});
+  bind(0xCA9D41D1,"sceGxmDepthStencilSurfaceInit",6,[this](auto a){return gxm.invoke(0xCA9D41D1,a);});
+  bind(0x32F280F0,"sceGxmDepthStencilSurfaceSetBackgroundDepth",2,[this](auto a){return gxm.invoke(0x32F280F0,a);});
+  bind(0x14BD831F,"sceGxmSetFrontDepthFunc",2,[this](auto a){return gxm.invoke(0x14BD831F,a);});
+  bind(0xF32CBF34,"sceGxmSetFrontDepthWriteEnable",2,[this](auto a){return gxm.invoke(0xF32CBF34,a);});
   bind(0x6A6013E1,"sceGxmSyncObjectCreate",1,[this](auto a){return gxm.invoke(0x6A6013E1,a);});
   bind(0x31FF8ABD,"sceGxmSetVertexProgram",2,[this](auto a){return gxm.invoke(0x31FF8ABD,a);});
   bind(0xAD2F48D9,"sceGxmSetFragmentProgram",2,[this](auto a){return gxm.invoke(0xAD2F48D9,a);});

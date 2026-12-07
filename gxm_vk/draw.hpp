@@ -10,5 +10,8 @@ struct Draw {
  bool queued=false;
  uint32_t stride=16,texWidth=0,texHeight=0,minFilter=0,magFilter=0,uAddr=2,vAddr=2;
  std::vector<uint8_t> texRgba;
+ bool depthEnabled=false,depthWrite=true;
+ uint32_t depthCompare=1;
+ float clearDepth=1.f;
 };
 }

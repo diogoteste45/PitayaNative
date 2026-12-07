@@ -58,6 +58,20 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    require(target&&a[1]==0&&a[2]==0&&a[3]==0&&a[4]==0&&a[5]==width&&a[6]==height&&a[7]==width,"unsupported color surface");
    mem.view(a[8],size_t(width)*height*4);auto b=mem.view(a[0],48);std::fill(b.begin(),b.end(),0);surface=a[0];return 0;
  }
+ // Public ABI and enums: VitaSDK include/psp2/gxm.h, db/360/SceGxm.yml.
+ case 0xCA9D41D1:{
+   require(a[0]&&a[1]==0x00044000u&&a[2]==0&&a[3]&&a[3]<=4096&&a[4]&&!(a[4]&3)&&!a[5],"only linear DF32 depth-only surface supported");
+   auto b=mem.view(a[0],20);mem.view(a[4],size_t(a[3])*4);
+   std::fill(b.begin(),b.end(),0);put(a[0]+4,a[4]);put(a[0]+12,0x3f800000u);
+   depthSurfaces[a[0]]={a[4],a[3],1.f};return 0;
+ }
+ case 0x32F280F0:{
+   auto it=depthSurfaces.find(a[0]);float clear=std::bit_cast<float>(a[1]);
+   require(it!=depthSurfaces.end()&&std::isfinite(clear)&&clear>=0&&clear<=1,"invalid depth clear");
+   it->second.clear=clear;put(a[0]+12,a[1]);return 0;
+ }
+ case 0x14BD831F:require(context&&a[0]==context&&!(a[1]&~0x01c00000u),"invalid front depth function");depthCompare=a[1]>>22;return 0;
+ case 0xF32CBF34:require(context&&a[0]==context&&(a[1]==0||a[1]==0x00100000u),"invalid depth write enable");depthWrite=a[1]==0;return 0;
  case 0x6A6013E1:{require(syncs.size()<16,"sync limit");mem.view(a[0],4);auto id=handle();syncs.insert(id);put(a[0],id);return 0;}
  case 0x31FF8ABD:require(context&&a[0]==context&&vertices.contains(a[1]),"invalid vertex binding");vs=a[1];return 0;
  case 0xAD2F48D9:require(context&&a[0]==context&&fragments.contains(a[1]),"invalid fragment binding");fs=a[1];return 0;
@@ -70,8 +84,9 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  case 0x895DF2E9:require(context&&a[0]==context&&a[1]==0,"invalid vertex stream");mem.view(a[2],16);stream=a[2];return 0;
  case 0x8734FF4E:case 0xDBA33160:
-   require(context&&a[0]==context&&!scene&&!ended&&a[1]==0&&target&&a[2]==target&&a[3]==0&&a[4]==0&&syncs.contains(a[5])&&surface&&a[6]==surface&&a[7]==0,"unsupported scene");
-   scene=true;sceneSync=a[5];draw={};return 0;
+   require(context&&a[0]==context&&!scene&&!ended&&a[1]==0&&target&&a[2]==target&&a[3]==0&&a[4]==0&&syncs.contains(a[5])&&surface&&a[6]==surface,"unsupported scene");
+   if(a[7]){auto it=depthSurfaces.find(a[7]);require(it!=depthSurfaces.end()&&it->second.stride>=width,"invalid depth surface");mem.view(it->second.address,size_t(it->second.stride)*height*4);}
+   sceneDepth=a[7];scene=true;sceneSync=a[5];draw={};return 0;
  case 0xBC059AFC:{
    require(scene&&a[0]==context&&a[1]==0&&a[2]==0&&a[4]>=3&&a[4]<=65535&&a[4]%3==0&&vs&&fs&&stream&&draw.indices.empty(),"unsupported indexed draw");
    auto b=mem.view(a[3],size_t(a[4])*2);std::vector<uint16_t> idx;idx.reserve(a[4]);uint16_t max=0;
@@ -81,6 +96,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    auto data=mem.view(stream,size_t(max+1)*stride);std::vector<float> v;v.reserve(size_t(max+1)*stride/4);
    for(size_t i=0;i<data.size();i+=4){uint32_t x=0;for(unsigned j=0;j<4;++j)x|=uint32_t(data[i+j])<<(j*8);float f=std::bit_cast<float>(x);require(std::isfinite(f),"nonfinite vertex");v.push_back(f);}
    draw={vertices.at(vs),fragments.at(fs),std::move(v),std::move(idx),width,height,false};draw.stride=stride;
+   if(sceneDepth){draw.depthEnabled=true;draw.depthCompare=depthCompare;draw.depthWrite=depthWrite;draw.clearDepth=depthSurfaces.at(sceneDepth).clear;}
    if(sampled){
     auto d=gxm::texture_desc(texture);auto rgba=gxm::decode_texture(d,mem.view(texture[2]&~3u,gxm::texture_bytes(d)));
     draw.texWidth=d.width;draw.texHeight=d.height;draw.minFilter=(texture[0]>>10)&3;draw.magFilter=(texture[0]>>12)&3;draw.uAddr=(texture[0]>>6)&7;draw.vAddr=(texture[0]>>3)&7;

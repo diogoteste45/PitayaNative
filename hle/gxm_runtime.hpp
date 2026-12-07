@@ -14,6 +14,9 @@ class Gxm {
  uint32_t next=0x10000,context=0,patcher=0,target=0,vs=0,fs=0,stream=0;
  uint32_t width=0,height=0,surface=0,sceneSync=0;
  bool initialized=false,scene=false,ended=false;
+ struct DepthSurface {uint32_t address,stride;float clear=1.f;};
+ std::map<uint32_t,DepthSurface> depthSurfaces;
+ uint32_t sceneDepth=0,depthCompare=1;bool depthWrite=true;
  std::map<uint32_t,gxm::Program> programs;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
  std::set<uint32_t> syncs,texturedFragments;

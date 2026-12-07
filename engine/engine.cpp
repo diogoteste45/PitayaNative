@@ -63,6 +63,7 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
     else ok=ok&&trace.find("call _sceDisplaySetFrameBuf")==std::string::npos;
     if(mode!=1)ok=ok&&bridge.kernel.gxm.draw.queued&&trace.find("call sceGxmDraw")!=std::string::npos;
     else ok=ok&&!bridge.kernel.gxm.draw.queued;
+    if(mode==5)ok=ok&&bridge.kernel.gxm.draw.depthEnabled&&bridge.kernel.gxm.draw.depthWrite&&bridge.kernel.gxm.draw.indices.size()==36&&bridge.kernel.gxm.draw.texRgba.size()==16;
     if(mode==4)ok=ok&&bridge.kernel.gxm.draw.texRgba.size()==16&&trace.find("call sceGxmSetFragmentTexture")!=std::string::npos;
     if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;frameOut->draw=bridge.kernel.gxm.draw;}
   }

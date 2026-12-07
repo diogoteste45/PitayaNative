@@ -313,6 +313,7 @@ class MainActivity : Activity() {
                 if(nativeHasSdkGuest()){
                     option("Jogar homebrew de teste","Triângulo GXM original"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGxm",true))}
                     option("Teste quad GXM","Textura do guest e comparação dos pixels da GPU"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkTextured",true))}
+                    option("Teste cubo GXM","Cubo estático com profundidade e leitura dos pixels"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkCube",true))}
                     option("Teste áudio SDK","PCM original via AAudio; consultar log"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkAudio",true))}
                 }
                 option("Exportar diagnóstico ZIP","Motor, NIDs, instruções e GPU Vulkan"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"pitaya-diagnostico.zip")},3)}
