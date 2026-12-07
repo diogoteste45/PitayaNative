@@ -311,7 +311,7 @@ class MainActivity : Activity() {
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
                 if(nativeHasSdkGuest())option("Jogar homebrew de teste","Executar o homebrew original compilado no CI"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGxm",true))}
-                option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
+                option("Exportar diagnóstico ZIP","Motor, NIDs, instruções e GPU Vulkan"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(Intent.CATEGORY_OPENABLE);putExtra(Intent.EXTRA_TITLE,"pitaya-diagnostico.zip")},3)}
                 option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(diagnosticLogs().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
             9->group("PITAYA NATIVE"){option("Versão","0.1.6-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
@@ -439,7 +439,14 @@ class MainActivity : Activity() {
             }
             2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}
             4->try{sources.add(uri);scanSources()}catch(e:Exception){message=e.message?:"Falha ao adicionar pasta";status.text=message;status.visibility=View.VISIBLE;if(setupView!=null)showSetup()}
-            3->try{contentResolver.openOutputStream(uri)?.use{it.write(diagnosticLogs().toByteArray())}?:error("Não foi possível escrever");status.text="Logs exportados"}catch(e:Exception){status.text=e.message}
+            3->try{
+                val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
+                val log=diagnosticLogs()
+                task("Exportando diagnóstico…"){
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device)}?:error("Não foi possível escrever")
+                    "Diagnóstico ZIP exportado"
+                }
+            }catch(e:Exception){status.text=e.message}
         }
     }
     override fun onDestroy(){drawerPanel?.animate()?.cancel();drawerShade?.animate()?.cancel();worker.shutdown();super.onDestroy()}

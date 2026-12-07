@@ -16,13 +16,13 @@ void command(android_app* app,int32_t cmd){
         auto frame=pitaya::engine::run_sdk_frame(s.sdk);
         if(s.sdk==2){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw));
-          s.triangle->draw();pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
         }else{
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));
-          s.triangle->draw();pitaya::engine::log("SDK guest framebuffer submitted and presented via Vulkan (SceDisplay, not GXM)");
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("SDK guest framebuffer submitted and presented via Vulkan (SceDisplay, not GXM)");
         }
       }else{
-        s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (system Vulkan)");
+        s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path());pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (system Vulkan)");
       }
     }
     catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"PitayaVK","%s",e.what());pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}

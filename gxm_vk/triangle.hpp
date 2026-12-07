@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <vector>
 #include <cstdint>
+#include <string>
 #include "draw.hpp"
 namespace pitaya::vk {
 class Triangle {
@@ -15,5 +16,6 @@ public:
   Triangle(ANativeWindow* window,const std::filesystem::path& cache,gxm::Draw draw);
   ~Triangle();
   void draw();
+  std::string device_info() const;
 };
 }

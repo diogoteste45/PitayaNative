@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <filesystem>
+#include <sstream>
 #include "triangle_vert.hpp"
 #include "triangle_frag.hpp"
 #include "frame_vert.hpp"
@@ -20,6 +21,7 @@ struct Triangle::Impl {
   VkShaderModule vs{},fs{};VkCommandPool pool{};VkCommandBuffer cmd{};VkSemaphore acquired{},finished{};
   VkImage texture{};VkDeviceMemory textureMemory{},stagingMemory{};VkBuffer staging{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
   std::filesystem::path cachePath;
+  std::string deviceInfo;
   gxm::Draw guestDraw;
   VkBuffer vertexBuffer{},indexBuffer{};VkDeviceMemory vertexMemory{},indexMemory{};
   uint32_t texWidth=2,texHeight=2;
@@ -128,7 +130,8 @@ struct Triangle::Impl {
     }
     if(!physical)throw std::runtime_error("no graphics/present queue");
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
-    __android_log_print(ANDROID_LOG_INFO,"PitayaVK","device=%s api=%u.%u",props.deviceName,VK_VERSION_MAJOR(props.apiVersion),VK_VERSION_MINOR(props.apiVersion));
+    {std::ostringstream info;info<<"[Vulkan] loader=system GPU="<<props.deviceName<<" API="<<VK_VERSION_MAJOR(props.apiVersion)<<"."<<VK_VERSION_MINOR(props.apiVersion)<<"."<<VK_VERSION_PATCH(props.apiVersion)<<" driverVersion=0x"<<std::hex<<props.driverVersion<<" vendor=0x"<<props.vendorID<<" device=0x"<<props.deviceID;deviceInfo=info.str();}
+    __android_log_print(ANDROID_LOG_INFO,"PitayaVK","%s",deviceInfo.c_str());
     float priority=1;VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;
     const char* de[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qi;dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=de;
     check(vkCreateDevice(physical,&dc,nullptr,&device),"device");vkGetDeviceQueue(device,family,0,&queue);
@@ -209,4 +212,5 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw
 }
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
+std::string Triangle::device_info() const{return p->deviceInfo;}
 }
