@@ -20,7 +20,7 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 
 [SDK homebrew build](https://github.com/diogoteste45/PitayaNative/actions/workflows/homebrew.yml) → PitayaNative-SDK-homebrew-debug (ARM64).
 [Standard build](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml) → PitayaNative-debug (without SDK guest).
-[Latest fully verified SDK APK at this snapshot](https://github.com/diogoteste45/PitayaNative/actions/runs/47811658873/artifacts/16055073327). Use a completed successful run. This verified snapshot includes the rotating cube and shader cache. See STATUS for newer validation; these are original homebrew fixtures, not full emulation or game compatibility.
+[Latest fully verified SDK APK at this snapshot](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706896/artifacts/16057451082). Use a completed successful run. This verified snapshot includes the rotating cube and shader cache. See STATUS for newer validation; these are original homebrew fixtures, not full emulation or game compatibility.
 
 [STATUS](docs/STATUS.md) · [BLOCKERS](docs/BLOCKERS.md) · [Private build](docs/PRIVATE_BUILD.md) · [Graphics](docs/GRAPHICS.md) · [USSE subset](docs/USSE.md) · [Research](docs/RESEARCH.md) · [References](docs/REFERENCES.md) · [Performance](docs/PERF.md)
 

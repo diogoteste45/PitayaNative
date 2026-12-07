@@ -7,7 +7,7 @@ No commercial game or dump used. Native Linux ARM64 CTest, Android ARM64 packagi
 - Baseline 67cd111a: [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47808676932), [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47808677026), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47808676949) all green; 13 Android tests including static depth cube.
 - Rotating cube 3828da89: [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47811658873), [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47811659025), [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47811658978) all green. 14 Android instrumentation tests, including cubeRotationGpuReadback; 8 SDK host tests + 1 import test. [Verified ARM64 SDK APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47811658873/artifacts/16055073327).
 - Input and staging 9762eb01: [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47812540658) completed green, 11 host SDK tests + 1 import test, Android ARM64 packaging and 15 emulator tests. This revision's separate native ISA regression was red; do not call that entire revision green.
-- Code revision 8c1910e3: [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706830) 22/22 green, including module-test, isa-test and upscale-plan-test; [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706811) desktop job passed CTest and shader/SPIR-V validation; [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706896) host job 11/11 + 1/1 green. Android jobs were not yet complete when this record was written. Use the fully green rotating-cube APK above until a newer entire code revision is verified.
+- Code revision 8c1910e3: [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706830) 22/22 green, including module-test, isa-test and upscale-plan-test; [Build](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706811) desktop job passed CTest and shader/SPIR-V validation; [SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706896) host job 11/11 + 1/1 green. Android ARM64 packaging and emulator completed green. [Newer fully green ARM64 SDK APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706896/artifacts/16057451082).
 
 ## Requested continuation
 
@@ -27,3 +27,11 @@ No commercial game or dump used. Native Linux ARM64 CTest, Android ARM64 packagi
 At 8c1910e3, the SDK assembly has 764/765 decoded instructions (99.87%); separate ABI/file fixture 137/138 (99.28%). Independent objdump instruction census; not all ARM ISA coverage or dynamic title coverage. Report lists only intentional synthetic missing NID 0xDEADBEEF, no observed unsupported instruction or USSE word in passing logs. No retail frequency assumptions.
 
 See [research](RESEARCH.md), [references](REFERENCES.md), [blockers](BLOCKERS.md), [performance](PERF.md), [private setup](PRIVATE_BUILD.md).
+
+## Additional CI evidence at session close
+
+- [960684c6 SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47814363109): 11/11 + 1/1 green, including independent CPU raster reference comparison of two guest matrices; [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47814363219) 22/22 green.
+- [68415143 SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47814599173): 13/13 + 1/1 green, including original PVRTC1 2bpp and 4bpp guest texture-init/HLE RGBA pixel tests. SDK assembly census 784/785 (99.87%), ABI fixture 137/138 (99.28%). Android GPU-specific PVRTC instrumentation still needs completed run evidence.
+- [5ba02797 SDK](https://github.com/diogoteste45/PitayaNative/actions/runs/47814728216): host completed successfully; adds Android sine PCM write/drain instrumentation, not yet confirmed on Android at this snapshot. The only observed missing NID in the passing fixture reports is the intentional synthetic 0xDEADBEEF.
+
+- 792e8276 additionally implements a bounded Thumb BL relocation and forward/backward/rejection fixtures. Its CI is still pending; compact record formats 3–9 remain incomplete.
