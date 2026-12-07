@@ -204,6 +204,10 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       else if(id==ARM_INS_BLX&&a.operands[0].type==ARM_OP_REG){op=fmt::format("{{auto target={};s.r[14]={}u;pc=target;break;}}",val(0),next);}
       else fail();
     }
+    else if((id==ARM_INS_CBZ||id==ARM_INS_CBNZ)&&thumb&&member==itMembers.end()&&a.op_count==2&&a.operands[0].type==ARM_OP_REG&&a.operands[1].type==ARM_OP_IMM){
+      auto target=uint32_t(a.operands[1].imm)|1u;enqueue(target);
+      op="if("+val(0)+(id==ARM_INS_CBZ?"==0":"!=0")+"){"+go(target)+"}";
+    }
     else if(id==ARM_INS_B&&a.op_count==1&&a.operands[0].type==ARM_OP_IMM){auto target=(uint32_t(a.operands[0].imm)&~1u)|uint32_t(thumb);enqueue(target);op=go(target);falls=cond!="true";}
     else if(id==ARM_INS_NOP){}
     else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
@@ -403,13 +407,24 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     else if((id==ARM_INS_ADD||id==ARM_INS_SUB)&&(a.op_count==2||a.op_count==3)){
       auto dest=dst();auto lhs=a.op_count==2?dest:val(1);auto rhs=val(a.op_count-1);
       op=dest+"=s."+(id==ARM_INS_ADD?"add":"sub")+"("+lhs+","+rhs+","+(a.update_flags?"true":"false")+");";
-    }else if(id==ARM_INS_CMP&&a.op_count==2){op="s.sub("+val(0)+","+val(1)+",true);";}
+    }else if(id==ARM_INS_RSB&&(a.op_count==2||a.op_count==3)){
+      auto dest=dst(),lhs=a.op_count==2?dest:val(1),rhs=val(a.op_count-1);
+      op=dest+"=s.sub("+rhs+","+lhs+","+(a.update_flags?"true":"false")+");";
+    }else if((id==ARM_INS_CMP||id==ARM_INS_CMN)&&a.op_count==2){op=std::string(id==ARM_INS_CMP?"s.sub(":"s.add(")+val(0)+","+val(1)+",true);";}
     else if((id==ARM_INS_LDR||id==ARM_INS_STR||id==ARM_INS_LDRB||id==ARM_INS_STRB||id==ARM_INS_LDRH||id==ARM_INS_STRH||id==ARM_INS_LDRSB||id==ARM_INS_LDRSH||id==ARM_INS_LDRD||id==ARM_INS_STRD)&&a.op_count==((id==ARM_INS_LDRD||id==ARM_INS_STRD)?3:2)&&a.operands[a.op_count-1].type==ARM_OP_MEM){
-      const auto& m=a.operands[a.op_count-1];if(m.mem.index!=ARM_REG_INVALID||m.shift.type!=ARM_SFT_INVALID)fail();
+      const auto& m=a.operands[a.op_count-1];
+      if(m.mem.index==ARM_REG_INVALID&&m.shift.type!=ARM_SFT_INVALID)fail();
       if(a.writeback)fail();
       auto base=m.mem.base==ARM_REG_PC?std::to_string(thumb?((pc+4)&~3u):(pc+8))+"u":reg(m.mem.base);
       auto address=base+"+"+std::to_string(uint32_t(m.mem.disp))+"u";
-      if(id==ARM_INS_LDR&&m.mem.base==ARM_REG_PC){try{auto loc=(thumb?((pc+4)&~3u):(pc+8))+uint32_t(m.mem.disp);pointerSeed(image.read32(loc));}catch(const std::exception&){} }
+      if(m.mem.index!=ARM_REG_INVALID){
+        if(m.mem.base==ARM_REG_PC||m.mem.disp||m.mem.scale!=1&&m.mem.scale!=-1)fail();
+        std::string idx=reg(m.mem.index);
+        if(m.shift.type==ARM_SFT_LSL&&m.shift.value<32)idx="("+idx+"<<"+std::to_string(m.shift.value)+")";
+        else if(m.shift.type!=ARM_SFT_INVALID)fail();
+        address="("+base+(m.subtracted||m.mem.scale<0?"-":"+")+idx+")";
+      }
+      if(id==ARM_INS_LDR&&m.mem.base==ARM_REG_PC&&m.mem.index==ARM_REG_INVALID){try{auto loc=(thumb?((pc+4)&~3u):(pc+8))+uint32_t(m.mem.disp);pointerSeed(image.read32(loc));}catch(const std::exception&){} }
       bool pair=id==ARM_INS_LDRD||id==ARM_INS_STRD;
       unsigned n=pair?8:((id==ARM_INS_LDRB||id==ARM_INS_STRB||id==ARM_INS_LDRSB)?1:((id==ARM_INS_LDRH||id==ARM_INS_STRH||id==ARM_INS_LDRSH)?2:4));
       auto width=std::to_string(n);

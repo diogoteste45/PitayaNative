@@ -180,6 +180,23 @@ integer_probe:
   usat r3,#4,r1
   cmp r3,#15
   bne int_fail
+  mov r1,#5
+  rsbs r3,r1,#0
+  cmn r3,r1
+  bne int_fail
+  mov r2,#4
+  mov r3,#77
+  str r3,[sp,r2]
+  ldr r0,[sp,r2]
+  cmp r0,#77
+  bne int_fail
+  mov r2,#1
+  ldr r0,[sp,r2,lsl #2]
+  cmp r0,#77
+  bne int_fail
+  bl thumb_branch_probe
+  cmp r0,#42
+  bne int_fail
   mov r0,#0
   b int_done
 int_fail:
@@ -187,6 +204,23 @@ int_fail:
 int_done:
   add sp,sp,#20
   pop {r4-r7,pc}
+ .align 2
+.thumb
+.thumb_func
+thumb_branch_probe:
+  movs r0,#0
+  cbz r0,1f
+  movs r0,#99
+  bx lr
+1:
+  movs r0,#1
+  cbnz r0,2f
+  movs r0,#99
+  bx lr
+2:
+  movs r0,#42
+  bx lr
+.arm
  .align 2
 fp_probe:
   sub sp,sp,#16
