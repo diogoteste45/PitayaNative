@@ -31,5 +31,21 @@ int main(){
  w(128+60,17);try{load_vita(elf);return 5;}catch(const std::exception&){}
  elf=saved;w(80,3);try{load_vita(elf);return 6;}catch(const std::exception&){}
  elf=saved;w(68,257);try{load_vita(elf);return 7;}catch(const std::exception&){}
+ // Independently specified Thumb-2 BL halfwords: positive/negative displacement.
+ // SCE explicit addend includes the Thumb PC bias (-4) and may carry bit 0.
+ elf=saved;w(100,48);w(104,48);
+ w(128+192,0xf800f000);w(128+196,0xf800f000);
+ w(408,10u<<8);w(412,0xdd);w(416,192);
+ w(420,10u<<8);w(424,0x9d);w(428,196);
+ auto thumb=load_vita(elf);
+ if(thumb.image.read32(0x810000c0)!=0xf80ef000u||thumb.image.read32(0x810000c4)!=0xffecf7ffu)return 8;
+ // Reject out-of-range and unsupported opcode rather than emit corrupted code.
+ auto thumbSaved=elf;w(408,(10u<<8)|(15u<<4));w(412,0x83000000);
+ try{load_vita(elf);return 9;}catch(const std::exception&){}
+ elf=thumbSaved;w(128+192,0xe800f000);
+ try{load_vita(elf);return 10;}catch(const std::exception&){}
+ elf=thumbSaved;w(416,193);
+ try{load_vita(elf);return 11;}catch(const std::exception&){}
+ std::cout<<"Thumb BL SCE relocation positive, negative and invalid cases verified\n";
  std::cout<<"Vita module, SCE RELA, import NID and plaintext SELF verified\n";
 }

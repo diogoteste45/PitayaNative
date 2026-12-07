@@ -27,6 +27,21 @@ void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t s
  switch(code){
   case 2:case 38:m.write32(p,v);break;
   case 3:case 41:m.write32(p,v-p);break;
+  case 10:{ // R_ARM_THM_CALL: preserve the already-selected Thumb BL form.
+    // AAELF32 branch displacement, with the SCE explicit addend (including PC bias).
+    // BLX/interworking is not silently converted; it needs a separate ABI test.
+    auto old=m.read32(p);auto hi=uint16_t(old),lo=uint16_t(old>>16);
+    if((p&1u)||(hi&0xf800u)!=0xf000u||(lo&0xd000u)!=0xd000u)
+      throw std::runtime_error("unsupported THM_CALL instruction (expected Thumb BL)");
+    auto delta=int32_t((v&~1u)-p);
+    if(delta<-(1<<24)||delta>=(1<<24)||(delta&1))
+      throw std::runtime_error("Thumb BL relocation range");
+    auto bits=uint32_t(delta);unsigned s=(bits>>24)&1u,i1=(bits>>23)&1u,i2=(bits>>22)&1u;
+    unsigned j1=1u^(i1^s),j2=1u^(i2^s);
+    hi=uint16_t(0xf000u|(s<<10)|((bits>>12)&0x3ffu));
+    lo=uint16_t(0xd000u|(j1<<13)|(j2<<11)|((bits>>1)&0x7ffu));
+    m.write32(p,uint32_t(hi)|(uint32_t(lo)<<16));break;
+  }
   case 28:case 29:{
     auto old=m.read32(p);int32_t delta=int32_t(v-p);
     if((delta&3)||delta<-(1<<25)||delta>=(1<<25))throw std::runtime_error("ARM branch relocation range");
