@@ -169,8 +169,8 @@ std::string initialize(const std::filesystem::path& path){
   return "engine loaded";
 }
 std::string prepare(const std::filesystem::path& in,const std::filesystem::path& out){
- (void)out; // Static analysis only. No generated C++ or guest execution on phone.
- auto report=compatibility_file(in);
+ // Static analysis only. No generated C++ or guest execution on phone.
+ auto report=compatibility_file(in,out);
  {std::lock_guard guard(lock);if(logFile.empty())return "ERROR: engine not initialized";
  auto path=logFile.parent_path()/"compatibility.txt";auto temp=path;temp+=".tmp";
  std::ofstream file(temp);if(!(file<<report))return "ERROR: report write failed";file.close();std::error_code ec;std::filesystem::rename(temp,path,ec);if(ec)return "ERROR: report save failed";}

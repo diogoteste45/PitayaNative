@@ -52,6 +52,7 @@ class GameStore(private val context: Context) {
                 candidates.forEachIndexed{i,f->copy(f.inputStream(),File(modules,"module-$i.suprx"))}
                 File(game.folder,"sce_pfs").isDirectory
             }
+            if(pfs)File(work,".pfs-present").writeText("1")
             return block(executable,modules,pfs)
         }finally{work.deleteRecursively()}
     }

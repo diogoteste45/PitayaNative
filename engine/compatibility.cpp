@@ -85,8 +85,55 @@ std::string compatibility_report(VitaModule& module){
  out<<"gxp_scope=first rejected instruction per shader; contextual failures separate; all classes in failed programs are not individually proven unsupported; external assets not scanned\n";
  return out.str();
 }
-std::string compatibility_file(const std::filesystem::path& input){
- try{auto module=load_guest_file(input);return compatibility_report(module);}
+std::string module_inventory(const VitaModule& main,const std::vector<VitaModule>& libraries){
+ Bridge bridge([](const std::string&){});
+ using Key=std::pair<uint32_t,uint32_t>;std::map<Key,unsigned> exports;
+ for(auto& m:libraries)for(auto& n:m.symbols)if(!n.imported&&!n.variable&&n.library){
+   bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){return (r.flags&1)&&(n.address&~1u)>=r.base&&uint64_t(n.address&~1u)-r.base<r.data.size();});
+   if(executable)++exports[{n.library,n.nid}];
+ }
+ std::map<std::tuple<uint32_t,uint32_t,std::string>,uint64_t> counts;
+ for(auto& n:main.symbols)if(n.imported){
+   std::string status="missing";
+   if(n.variable)status="variable_unsupported";
+   else if(auto direct=Bridge::direct_import_status(n.nid);direct&&std::string_view(direct)=="hle")status="internal_hle";
+   else if(bridge.kernel.imports.bound(n.nid))status="internal_hle";
+   else if(exports[{n.library,n.nid}]==1)status="external_export_candidate";
+   else if(exports[{n.library,n.nid}]>1)status="ambiguous_export";
+   else if(Bridge::direct_import_status(n.nid)||!bridge.kernel.imports.label(n.nid).empty())status="internal_stub";
+   ++counts[{n.library,n.nid,status}];
+ }
+ std::ostringstream out;out<<"module_import_count\tlibrary_nid\tfunction_nid\tprovider_status\n";
+ for(auto& [key,count]:ordered(counts)){auto& [lib,nid,status]=key;out<<count<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<status<<'\n';}
+ out<<"module_provider_scope=exact library/function export candidates; no initialization, TLS or execution guarantee; HLE namespace limitations remain\n";
+ return out.str();
+}
+std::string compatibility_file(const std::filesystem::path& input,const std::filesystem::path& moduleDirectory){
+ try{
+   auto module=load_guest_file(input);std::vector<VitaModule> libraries;
+   unsigned candidates=0,rejected=0;std::map<std::string,unsigned> reasons;
+   if(!moduleDirectory.empty()&&std::filesystem::is_directory(moduleDirectory)){
+     std::vector<std::filesystem::path> paths;
+     for(auto& entry:std::filesystem::directory_iterator(moduleDirectory)){
+       if(entry.is_symlink()||!entry.is_regular_file())continue;
+       auto ext=entry.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+       if(ext==".suprx"){if(paths.size()>=7)throw std::runtime_error("module count limit");paths.push_back(entry.path());}
+     }
+     std::sort(paths.begin(),paths.end());uint64_t total=0;
+     for(auto& p:paths){
+       ++candidates;
+       try{
+         auto size=std::filesystem::file_size(p);if(size>64*1024*1024||total+size>64*1024*1024)throw std::runtime_error("guest file size limit");total+=size;
+         auto m=load_guest_file(p,0x85000000u,true);libraries.push_back(std::move(m));
+       }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
+     }
+   }
+   auto report=compatibility_report(module)+module_inventory(module,libraries);
+   report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
+   for(auto& [reason,count]:reasons)report+="module_rejected_count="+std::to_string(count)+" reason="+reason+"\n";
+   report+=std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n";
+   return report;
+ }
  catch(const std::exception& e){return "pitaya-compat-v1\nloader=failed\nreason="+loader_error(e.what())+"\n"+safe_relocation_fields(e.what());}
 }
 }
