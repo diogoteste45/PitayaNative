@@ -2,26 +2,28 @@
 
 [![Build](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml/badge.svg)](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml)
 [![VitaSDK homebrew](https://github.com/diogoteste45/PitayaNative/actions/workflows/homebrew.yml/badge.svg)](https://github.com/diogoteste45/PitayaNative/actions/workflows/homebrew.yml)
+[![ARM64 host](https://github.com/diogoteste45/PitayaNative/actions/workflows/arm64.yml/badge.svg)](https://github.com/diogoteste45/PitayaNative/actions/workflows/arm64.yml)
 
 Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts Native.
 
-**v0.1.5-dev: first real VitaSDK homebrew CPU/HLE/framebuffer milestone. No commercial game is playable.**
+**v0.1.6-dev: original VitaSDK homebrew with real CPU/FP/NEON, guest native threads and first bounded GXM indexed triangle. No commercial game is playable.**
 
-- Original launcher and animations, SAF VPK/dump library and exportable engine logs.
-- Real VitaSDK assembly test compiled with official SDK stub libraries, transformed into plaintext SELF, loaded and statically recompiled into C++. Desktop CI asserts real HLE calls, successful exit and guest-produced 480x272 RGBA pixels.
-- Native engine library, AAPCS NID bridge, bounded ARM/Thumb dispatcher, mapped guest image and stack.
-- Read-only HLE file descriptors, semaphore primitives, delay/system time and SceDisplay capture.
-- SDK-specific workflow cross-compiles the same generated guest into an Android library and includes a play diagnostic under Developer. The Android x86_64 instrumentation test passed, presenting guest pixels via Vulkan, not GXM/USSE shader translation. [Verified run](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156).
-- GXM rendering ABI, full ISA/HLE, arbitrary game build/launch, FSR, FG and custom Turnip remain incomplete.
+- Original launcher, SAF library, exportable engine logs, per-game profile editor.
+- Real VitaSDK assembly linked with SDK stub libraries, plaintext SELF → C++ AOT, guest memory, NID bridge, conservative CFG, explicit unsupported PC and coverage report.
+- Tested integer/Thumb IT and FP/NEON subsets, native worker lifecycle and isolated stack, aligned memblocks, bounded synchronization and mapped filesystem APIs.
+- Narrow GXP/USSE VMOV-to-SPIR-V translator; CTest and spirv-val; first actual guest indexed GXM draw passed Android x86_64 presentation. No texture/general shader/3D support.
+- SDK-only test menu: **Configurações → Desenvolvedor → Jogar homebrew de teste**. This is not a commercial game launcher.
+- Native ARM64 Linux tests and ARM64 Android APK packaging are separate; no physical Adreno 610 test.
+- Public tracked-input guard; reusable private library build templates in [tools/private-build](tools/private-build), not deployed.
 
 ## Downloads
 
-[Standard build](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml) → PitayaNative-debug.
-[SDK test build](https://github.com/diogoteste45/PitayaNative/actions/workflows/homebrew.yml) → PitayaNative-SDK-homebrew-debug when Android job succeeds.
-A green x86_64 emulator run is not proof of physical ARM64 execution.
+[SDK homebrew build](https://github.com/diogoteste45/PitayaNative/actions/workflows/homebrew.yml) → PitayaNative-SDK-homebrew-debug (ARM64).
+[Standard build](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml) → PitayaNative-debug (without SDK guest).
+Use a completed successful run. The SDK test proves a bounded untextured GXM path, not full emulation or game compatibility.
 
-See [STATUS](docs/STATUS.md), [BLOCKERS](docs/BLOCKERS.md), [private build](docs/PRIVATE_BUILD.md) and [graphics](docs/GRAPHICS.md).
+[STATUS](docs/STATUS.md) · [BLOCKERS](docs/BLOCKERS.md) · [Private build](docs/PRIVATE_BUILD.md) · [Graphics](docs/GRAPHICS.md) · [USSE subset](docs/USSE.md)
 
-No commercial executable, firmware, keys, saves or generated commercial code belongs in the public repository. Users supply legally obtained plaintext input. No decryption or DRM bypass. Dependencies retain upstream licenses; no project-wide license selected.
+No commercial executable, firmware, keys, saves or generated commercial code belongs in the public repository. Only original fixtures generated in CI. No decryption or DRM bypass. Dependencies retain upstream licenses; no project-wide license selected.
 
-Created by [diogoteste45](https://github.com/diogoteste45). Vita3K reference only, not linked. Independent of Sony Interactive Entertainment.
+Created by [diogoteste45](https://github.com/diogoteste45). Independent of Sony Interactive Entertainment.

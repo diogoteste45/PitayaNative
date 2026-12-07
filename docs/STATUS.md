@@ -1,53 +1,64 @@
-# Pitaya Native engine — v0.1.5-dev
+# Pitaya Native engine — v0.1.6-dev
 
-The launcher design and animations are preserved. Only SDK diagnostic integration/version changes were made.
+Scope: original fixtures only; no commercial game has been executed. All evidence comes from GitHub Actions. The launcher is preserved except the SDK diagnostic launch mode and version.
 
-| Area | Status | Evidence / scope |
+## Verified runs
+
+- [Build / CTest + SPIR-V validation](https://github.com/diogoteste45/PitayaNative/actions/runs/47794283263): green before GXM ABI integration.
+- [SDK GXM presentation milestone](https://github.com/diogoteste45/PitayaNative/actions/runs/47795300460): SDK, ARM64 APK packaging and x86_64 Android instrumentation green. The actual guest GXM draw is rendered with guest vertex/index buffers and translated SPIR-V, not the hardcoded diagnostic triangle.
+- [ARM64 Linux native tests](https://github.com/diogoteste45/PitayaNative/actions/runs/47795461406): 16/16 CTests; runner reports no KVM and no installed Android emulator. This is not Android/Adreno validation.
+- [SDK separated modes and coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628): SDK CTest job green: combined, display-only, GXM-only and import-test; GXM-only rejects any SceDisplay framebuffer call. Android jobs must be checked independently. [Coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628/artifacts/16049755353) and [missing NID/opcode frequency](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628/artifacts/16050200299).
+
+## A–F implementation ledger
+
+| Item | Status | Implemented/tested and limits |
 |---|---|---|
-| Engine JNI / native packaging | Working | v0.1.4 full CI run 47786205663, subsequent import fixture builds. |
-| Loader | Partial | SCE ELF and plaintext SELF, standard REL and SCE formats 0–2 subset, empty PT_LOAD handling. Original real VitaSDK SELF recompiled in run 47789419173 (9 NID entries). No encrypted content or retail verification. |
-| Import linking | Working for tested subset | Generated call targets from actual loader NID table invoke the AAPCS bridge. Synthetic SCE test calls create/wait semaphore and unknown 0xDEADBEEF; desktop and Android emulator passed run 47788634899. Known names logged; unknown NID logged. Library NID carried but dispatch is currently NID-only. |
-| Recompiler | Partial | One bounded address dispatcher seeded by module start, executable exports, BL/BLX and imports. ARM/Thumb mode-aware branch/call targets, BX/BLX register dispatch to discovered targets, LR sentinel, PUSH/POP, MOVW/MOVT, PC-relative LDR, basic arithmetic, MUL, explicit shifts and LDM/STM increment-after. Tests run generated C++ (including sdk assembly). Not full per-function CFG, no general switch discovery. |
-| Guest ABI | Partial | Guest image copied to bounded contiguous memory, 32-bit base/offset, stack and AAPCS argument words; exit process bridge produces a distinct status. No full TLS, scheduler, process startup or guest ELF ABI. |
-| HLE | Partial | Semaphore create/wait/delete, default mutex/event subset, delay, 64-bit system time, read-only file/dir handle APIs tested, and SceDisplay framebuffer capture. Host memory and logs shared with generated guest. No guest threading or controller binding yet. |
-| VitaSDK sample | Desktop and Android x86_64 verified | Run 47789419173 sdk job: real SDK assembly, real stub archives, vita-elf-create, vita-make-fself, loader/AOT/HLE, six logged imports, r0=0, two-color 480x272 guest framebuffer asserted. Run 47789611156 completed all SDK, ARM64 packaging and x86_64 emulator jobs, with nine instrumentation tests including the guest frame presentation. |
-| Vulkan | Partial | v0.1.4 texture diagnostic; new guest framebuffer upload, fullscreen sampling pipeline and presentation success logging. SDK frame presentation asserted on Android x86_64 in run 47789611156. Physical ARM64 execution remains unverified. This is SceDisplay, **not GXM**. |
-| GXM/USSE | Not implemented | GXP header/instruction/parameter parser exists; no functional sceGxm rendering ABI, shader translation, context/draw/display queue. Named calls deliberately remain unsupported. |
-| Play | Partial | SDK-specific build includes a Developer-menu `Jogar homebrew de teste` action for bundled homebrew; ordinary game preparation still emits C++ only. No arbitrary game loading or continuous loop. |
-| Private workflow | Template only | Private repo not accessible and connector has no create-repo action. Templates in tools/private-build, [instructions](PRIVATE_BUILD.md). Never executed with private data. |
-| FSR/FG/custom Turnip | Not changed | Explicitly deferred this round. |
+| A1 integer CPU | Partial | ARM/Thumb conditional dispatch, Thumb IT fixture, LDM/STM IA/IB/DA/DB (restricted register lists), byte/halfword/signed/pair load/store, UXT/SXT, CLZ/REV/RBIT, bitfield ops, long multiply/MLA, basic divide. SDK integer assertions and CTests pass. Saturation/Q, general shifted operands, writeback variants and complete ISA/flags missing. |
+| A2 VFP/NEON | Partial, SDK verified | Aliased S/D/Q bank, scalar add/sub/mul/div/sqrt, comparisons, conversion, VMRS, loads/stores and moves; basic NEON VADD/VSUB/VMUL, VDUP, VLD1/VST1. Tested SDK scalar conversion/mul/add/sqrt/comparison and vector integer duplicate/add/mul/load/store. FPSCR exceptions/rounding, VEXT/VZIP and full NEON shifts/lane forms incomplete. |
+| A3 indirect execution | Partial | BL/BLX/BX and runtime dispatch to discovered guest addresses. Unknown PC fails explicitly and is logged. TBB/TBH, arbitrary dynamic code and general switch discovery not implemented. |
+| A4 discovery | Partial | Entry, executable exports, direct branch targets, imports and conservative data/PC-relative pointer seeds that resolve to PUSH prologues. Emits actual instruction count and unique executable-byte coverage. Not a whole-program instruction census. |
+| A5 tests | Working for subset | One original VitaSDK homebrew with distinct integer, FP/vector, thread and GXM probes; CTest combined/display-only/GXM-only modes and separate synthetic ISA/IT fixtures. Not exhaustive per-opcode differential testing. |
+| B6 threads/TLS | Partial, SDK verified | Native std::thread workers, isolated stack, start/wait/exit/delete, thread ID, 64 bounded TLS slots, delay. Worker returns 42 through sceKernelExitThread. Safe join on shutdown. Guest priorities and full TLS/process ABI not implemented. |
+| B7 synchronization | Partial | Semaphore, mutex, bounded waits/timeouts, event create/set/clear/delete. Full wait-event semantics, lwmutex/condvar/MsgPipe/timers, scheduler and precise Vita errors missing. |
+| B8 memory | Partial | Reusable aligned guest allocation/free; AllocMemBlock/GetMemBlockBase/FreeMemBlock; tested logical user/CDRAM/PHYCONT layouts. No actual GPU/physical contiguous placement, VM permission model or full Vita heap. |
+| B9 I/O | Partial | POSIX descriptors, open/read/write/close/seek32/64, directory enumeration, stat, mkdir/remove; ux0:/app read-only and ux0:/data / savedata0:/ constrained writable mappings. Host sandbox tests green. Real installed-game mount lifecycle, async IO and complete stat/error ABI missing. |
+| B10 input | Partial | Controller ABI snapshot, digital/analog fields and sampling mode tested in host fixture. Not connected to live Android/game profiles; touch missing. |
+| B11 modules | Partial | Basic memcpy/memmove/memset/strlen/memcmp and RTC tick; audio/net/sysmodule named unsupported stubs. No full libc/libm, AppUtil savedata lifecycle or audio output. |
+| C12 GXM ABI | Partial, SDK verified | Initialize, one context/target/patcher, register GXP, create vertex/fragment programs, bind programs/stream, linear color surface, sync handles, BeginScene, indexed Draw, EndScene and one DisplayQueueAddEntry. Explicit errors for unsupported options. No general resource lifecycle or GPU sync/callbacks. |
+| C13 USSE | Partial | Decode GXP header/parameters/primary/secondary/literals; narrow identity VMOV vertex float4 and literal-backed F16 RGBA fragment to SPIR-V. Mutation test verifies shader constants matter; spirv-val passes. Unsupported word fails with word index/hex. No general float ALU, texture sampling, varying/uniform lowering. Original bounded shader containers, not retail shader corpus. |
+| C14 render state | Partial | One indexed triangle draw uses guest vertex/index data and translated modules in real Vulkan pipeline; color surface and sync handles validated. No guest render-target writeback, blend/depth/stencil state, textures, tiled/swizzled/compressed formats or real display callback. |
+| C15 caches | Partial | Existing persistent Vulkan pipeline cache with device UUID check; translated shaders held in memory. No persistent SPIR-V cache. Actual GXM untextured triangle presentation tested, textured/3D target not reached. |
+| D16 launch | Partial | Developer-menu bundled SDK test launches fullscreen GXM path; log records status, guest PC, last NID/library; worker teardown. No arbitrary game library loading, ongoing frame loop, live audio/input, guest crash recovery or game pause/resume. |
+| D17 ARM64 | Partial | Native Linux ARM64 CTest green, Android ARM64 APK packages engine and guest library. No KVM or Android emulator on tested ARM64 runner. No physical Adreno 610 log. |
+| D18 optimization | Not implemented | No final offscreen render graph for compute EASU/RCAS; no continuous frame stream for FG; no custom ICD loading integration. System Vulkan only. |
+| E19 private build | Template, guard verified | Private ingestion/reusable AOT workflow with same-private-repo run check, pinned SHA, quiet build, library + checksum artifact, seven-day retention. Public tracked-input guard tested. Private repo not provisioned or run; no playable commercial APK. |
+| F20 reporting | Working | This ledger, blocker list, coverage and observed frequency artifact. |
+| F21 APK | Working packaging | SDK debug ARM64 APK artifact generated on successful android job; emulator and native host are separate. |
 
-## Verified logs
+## Observed missing NIDs/instructions (frequency, original fixtures only)
 
-- [Public main build](https://github.com/diogoteste45/PitayaNative/actions/runs/47788634899): desktop, ARM64 APK and Android x86_64 instrumentation green for SCE import bridge and IO.
-- [SDK CPU/framebuffer test](https://github.com/diogoteste45/PitayaNative/actions/runs/47789419173): sdk job green, `SDK homebrew status=0 r0=0`, `SDK guest framebuffer verified: 480x272, two colors`. This proves guest memory contents, not physical GPU rendering.
+From [SDK CTest logs and report](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628/artifacts/16050200299):
 
-- [SDK end-to-end Android CI](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156): all three jobs green; nine instrumentation tests completed, including SdkFrameTest checking the guest import and Vulkan presentation success. [ARM64 APK artifact](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156/artifacts/16044829164).
-- [Native engine CTest and standard APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611121): 12/12 desktop CTests passed; Android build and emulator green. SDK-specific test skipped only in the standard build by design.
+| Count | NID or instruction | Meaning |
+|---:|---|---|
+| 1 | 0xDEADBEEF | Intentional synthetic unimplemented import. |
+| 0 observed | Unsupported instruction | Successful original SDK fixture, not coverage of all ARM instructions. |
 
-## Missing NIDs / APIs (not exhaustive)
+**Coverage of this SDK executable:** 369 decoded guest instructions, 1,476 unique decoded executable bytes / 2,772 executable bytes = **53.25%**. The denominator includes padding, literal data and import stubs; not percentage of the ARM ISA or a game's instructions. 30 NID entries in earlier equivalent GXM fixture. See linked artifact for exact current counts.
 
-The first actual SDK sample's six required imports were resolved. The synthetic unknown NID 0xDEADBEEF is intentionally unresolved; named stub errors are exported in the engine log. Remaining planned imports include:
+## Remaining named NIDs (untested, no measured frequency)
 
-| Function | NID |
+| API | NID |
 |---|---|
-| sceKernelCreateThread / sceKernelCreateThreadForUser | 0xC5C11EE7 / 0xC0FAF6A3 |
-| sceKernelStartThread / _sceKernelStartThread | 0xF08DE149 / 0xC30B1745 |
-| sceKernelWaitThreadEnd / _sceKernelWaitThreadEnd | 0xDDB395A9 / 0xEA5C52F5 |
-| sceKernelGetThreadId | 0x0FB972F9 |
-| sceKernelAllocMemBlock / sceKernelFreeMemBlock | 0xB9D5EBDE / 0xA91E15EE |
 | _sceKernelWaitEventFlag | 0xFCE2F728 |
-| sceCtrlPeekBufferPositive | 0xA9C3CED6 |
+| sceKernelChangeThreadPriority | 0xBD0139F2 (explicit unsupported return) |
 | sceTouchPeek | 0xFF082DF0 |
-| sceGxmInitialize | 0xB0F1E4EC |
-| sceGxmCreateContext | 0xE84CE5B4 |
-| sceGxmBeginScene / _sceGxmBeginScene | 0x8734FF4E / 0xDBA33160 |
-| sceGxmEndScene | 0xFE300E2F |
-| sceGxmDraw | 0xBC059AFC |
-| sceGxmDisplayQueueAddEntry | 0xEC5C26B5 |
+| sceAudioOutOpenPort / Output / ReleasePort | 0x5BC341E4 / 0x02DB3F5F / 0x69E2E6B5 |
+| sceNetInit / Term / Socket | 0xEB03E265 / 0xEA3CC286 / 0xF084FCE3 |
+| sceSysmoduleLoadModule / IsLoaded / UnloadModule | 0x79A0160A / 0x53099B7A / 0x31D87805 |
 
-## Unsupported instructions / semantics
+Further absent API families: lwmutex, condvars, MsgPipe, timers, apputil, most libm/libc, audio, GXM texture/uniform/depth/scene state and full resource lifecycle. No retail import trace exists to rank them by frequency. Unknown NIDs are logged with an explicit error.
 
-IT blocks, VFP/NEON, arbitrary shifted operands, ADC/SBC and most logical operations, LDM/STM other addressing modes and PC/base-list variants, load/store byte/halfword and indexed/writeback variants, atomics/exclusive ops, system/TLS registers, jump table discovery, arbitrary indirect destinations, comprehensive exception handling. Unsupported reachable instructions fail during generation, typically with PC and mnemonic; runtime unknown PC returns -3 and is logged by the engine. The tested ARM fixture does not establish full Thumb2 correctness.
+Remaining instruction/semantic families: ADC/SBC, most logical and shifted operands, saturating operations/Q, TBB/TBH, indexed/writeback memory variants, LDM/STM PC/base-list variants, atomics/exclusives, complete system/TLS registers, full VFP rounding/exception flags and NEON lane/shuffle/shift variants. Failure includes address/mnemonic/opcode or undiscovered PC. Loader remains plaintext-only with incomplete SCE relocations and module linking.
 
-The emulator is x86_64; packaging ARM64 does not prove execution on physical Adreno 610. No commercial game is playable.
+No commercial game playable; no device-specific FPS claims.

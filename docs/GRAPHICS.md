@@ -1,13 +1,13 @@
-# Graphics milestone
+# Graphics milestones
 
-Android Vulkan triangle diagnostic: Android surface, graphics/present queue, swapchain, render pass, GLSL-to-SPIR-V at build time, graphics pipeline, in-memory pipeline cache and presentation. Success is logged only after submit/present/queue idle. This is not a Vita GXM renderer.
+## v0.1.5 — SceDisplay (not GXM)
 
-Pending: physical Adreno 610/Turnip test; custom driver loading; resize and continuous render loop; GXP/USSE shader decoding and translation; persistent shader/pipeline cache; actual GXM commands, texture formats, synchronization and framebuffer emulation.
+The original SDK guest writes a 480x272 RGBA framebuffer and calls _sceDisplaySetFrameBuf. Android uploads guest pixels to a Vulkan texture and presents them. [Verified run](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156).
 
-## Engine milestone
+## v0.1.6 — bounded GXM draw
 
-The diagnostic uses a real sampled 2x2 RGBA texture, staging buffer, image barriers, descriptor/sampler and GLSL SPIR-V. Pipeline cache data is persisted and header/UUID validated before reuse. The separate GXP parser reads bounded version-1 headers, instruction words and parameter records; it does not decode USSE or translate to SPIR-V. Format offsets were checked against [Vita3K GXM type declarations](https://github.com/Vita3K/Vita3K/blob/master/vita3k/gxm/include/gxm/types.h); implementation is independent. Vulkan diagnostic success is written to the exportable engine log after presentation. It uses system Vulkan, not custom Turnip.
+The SDK assembly calls sceGxmInitialize, CreateContext, CreateRenderTarget, ShaderPatcherCreate/RegisterProgram/CreateVertexProgram/CreateFragmentProgram, ColorSurfaceInit, SyncObjectCreate, SetVertexProgram/SetFragmentProgram/SetVertexStream, BeginScene, Draw, EndScene and DisplayQueueAddEntry. The real AAPCS import bridge captures guest vertex float4 data and uint16 indices, reads constructed original GXP shader containers and decodes the supported VMOV fields/literals to SPIR-V. The Vulkan backend creates vertex/index buffers and shader modules from that draw and calls vkCmdDrawIndexed, submits, presents and waits for the queue. This path does not use the framebuffer texture or the hardcoded diagnostic shader. [First full presentation run](https://github.com/diogoteste45/PitayaNative/actions/runs/47795300460).
 
-## SDK guest framebuffer milestone (v0.1.5)
+Three SDK CTests exercise combined, SceDisplay-only and GXM-only modes. The GXM-only test rejects a SceDisplay call. [CTest evidence](https://github.com/diogoteste45/PitayaNative/actions/runs/47796587628). Android instrumentation separately checks GXM-only presentation and absence of a SceDisplay framebuffer call.
 
-The original SDK guest writes a 480x272 RGBA framebuffer and calls _sceDisplaySetFrameBuf through its real import stub. The HLE bridge validates and captures guest pixels. The Android SDK diagnostic runs the compiled guest and uploads those pixels as a Vulkan texture, then presents a fullscreen sample. The SDK instrumentation assertion passed in [run 47789611156](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156). This is a one-frame SceDisplay path, not GXM, and not a physical ARM64 GPU test.
+Scope is deliberately one untextured draw, one scene, no callback and no render-target memory writeback. The display queue is a restricted host presentation handoff, not a Vita scheduler. No texture sampling, general ALU/varyings/uniforms, 3D sample, depth/blend/stencil or general GXM lifecycle. Existing persistent Vulkan pipeline cache validates device UUID/header; no persistent translated shader cache yet. The backend uses system Vulkan; not custom Turnip. No ARM64 Android or Adreno device execution proof.
