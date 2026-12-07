@@ -312,8 +312,8 @@ class MainActivity : Activity() {
             7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
-          option("Teste watchdog","Guest sintético em processo separado"){task("Testando watchdog…"){if(GuestProbeClient.run(this,false).outcome=="finished")"Watchdog e TLS: teste passou. Exporte o diagnóstico." else "ERROR: teste watchdog falhou"}}
-          option("Teste isolamento","Encerra somente o processo de diagnóstico sintético"){task("Testando isolamento…"){if(GuestProbeClient.run(this,true).outcome=="process_died")"Processo guest encerrado; launcher preservado. Exporte o diagnóstico." else "ERROR: isolamento não confirmado"}}
+          option("Teste watchdog","Guest sintético em processo separado"){task("Testando watchdog…"){if(GuestProbeClient.run(this@MainActivity,false).outcome=="finished")"Watchdog e TLS: teste passou. Exporte o diagnóstico." else "ERROR: teste watchdog falhou"}}
+          option("Teste isolamento","Encerra somente o processo de diagnóstico sintético"){task("Testando isolamento…"){if(GuestProbeClient.run(this@MainActivity,true).outcome=="process_died")"Processo guest encerrado; launcher preservado. Exporte o diagnóstico." else "ERROR: isolamento não confirmado"}}
                 if(nativeHasSdkGuest()){
                     option("Jogar homebrew de teste","Triângulo GXM original"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGxm",true))}
                     option("Teste quad GXM","Textura do guest e comparação dos pixels da GPU"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkTextured",true))}
