@@ -119,12 +119,14 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
        auto ext=entry.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
        if(ext==".suprx"){if(paths.size()>=7)throw std::runtime_error("module count limit");paths.push_back(entry.path());}
      }
-     std::sort(paths.begin(),paths.end());uint64_t total=0;
+     std::sort(paths.begin(),paths.end());uint64_t total=0,mappedTotal=0;
      for(auto& p:paths){
        ++candidates;
        try{
          auto size=std::filesystem::file_size(p);if(size>64*1024*1024||total+size>64*1024*1024)throw std::runtime_error("guest file size limit");total+=size;
-         auto m=load_guest_file(p,0x85000000u,true);libraries.push_back(std::move(m));
+         auto m=load_guest_file(p,0x85000000u,true);uint64_t mapped=0;for(auto& r:m.image.regions)mapped+=r.data.size();
+         if(mapped>64*1024*1024||mappedTotal+mapped>64*1024*1024)throw std::runtime_error("guest file size limit");mappedTotal+=mapped;
+         libraries.push_back(std::move(m));
        }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
      }
    }

@@ -399,6 +399,7 @@ class MainActivity : Activity() {
             setPadding(dp(18),dp(12),dp(18),dp(12))
             addView(text(meta["TITLE_ID"]?:"Dump local",14f,mint,true));gap(this,8)
             addView(text("Versão: "+(meta["APP_VER"]?:"Não informada"),14f))
+            addView(text("Estado: "+games.state(game)+" • Compilado: não • Jogável: não",14f,muted));gap(this,5)
             addView(text("Execução nativa ainda indisponível. Análise estática sem executar o jogo.",14f,muted));gap(this)
             addView(action("Perfil e controles"){GameProfiles.edit(this@MainActivity,game)});gap(this,8)
             if(game.tree!=null&&meta["TITLE_ID"]?.matches(Regex("[A-Za-z0-9]{9}"))==true){

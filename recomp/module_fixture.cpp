@@ -1,5 +1,7 @@
 #include "cfg.hpp"
 #include <iostream>
+#include <fstream>
+#include <string_view>
 #include <stdexcept>
 using namespace pitaya;
 static std::vector<uint8_t> fixture(bool library){
@@ -23,6 +25,11 @@ static std::vector<uint8_t> fixture(bool library){
  return b;
 }
 int main(int argc,char** argv){
+ if(argc==3&&std::string_view(argv[1])=="--inputs"){
+   std::filesystem::path root=argv[2];std::filesystem::create_directories(root/"sce_module");
+   auto write=[&](const std::filesystem::path& p,bool library){auto bytes=fixture(library);std::ofstream out(p,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());return bool(out);};
+   return write(root/"eboot.bin",false)&&write(root/"sce_module"/"original.suprx",true)?0:5;
+ }
  if(argc!=2)return 1;
  auto a=load_vita(fixture(false)),b=load_vita(fixture(true),0x81001000u,true);
  auto result=link_modules({a,b});

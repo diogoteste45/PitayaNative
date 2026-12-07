@@ -80,6 +80,24 @@ jobs:
           grep -Fx build=success "$RUNNER_TEMP/fixture-output/compatibility.txt"
           grep -Fx decoded_instructions=2 "$RUNNER_TEMP/fixture-output/compatibility.txt"
           grep -Fx lifted_instructions=2 "$RUNNER_TEMP/fixture-output/compatibility.txt"
+      - name: Build and inspect complete original synthetic folder
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/folder-host" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/folder-host" --target module-fixture --parallel 2
+          "$RUNNER_TEMP/folder-host/recomp/module-fixture" --inputs "$RUNNER_TEMP/full-folder"
+          python3 tools/guest-build/folder_fixture.py "$RUNNER_TEMP/full-folder"
+          bash tools/guest-build/build.sh . "$RUNNER_TEMP/full-folder/eboot.bin" "$RUNNER_TEMP/full-output"
+          grep -Fx module_candidates=1 "$RUNNER_TEMP/full-output/compatibility.txt"
+          grep -Fx module_parsed=1 "$RUNNER_TEMP/full-output/compatibility.txt"
+          grep -F $'1\t0x00001357\t0x00002468\texternal_export_candidate' "$RUNNER_TEMP/full-output/compatibility.txt"
+          grep -Fx build=success "$RUNNER_TEMP/full-output/compatibility.txt"
+          readelf -h "$RUNNER_TEMP/full-output/libguest.so" | grep AArch64
+          test "$(find "$RUNNER_TEMP/full-output" -maxdepth 1 -type f | wc -l)" = 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-full-folder-report
+          path: ${{ runner.temp }}/full-output/compatibility.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: synthetic-compatibility-report
