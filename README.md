@@ -6,13 +6,16 @@
 
 Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts Native.
 
-**Development after v0.1.6-dev: expanded CPU/NEON, independent SDK ABI/file fixture, textured quad, rotating depth-tested cube fixture, PVRTC1 decoding, persistent shader cache and diagnostic ZIP. No commercial game is playable.**
+**Development after v0.1.6-dev: expanded CPU/NEON, independent SDK ABI/file fixture, textured quad, rotating depth-tested cube fixture, PVRTC1 decoding, persistent shader cache, EASU/RCAS compute for final SceDisplay frames, optional Vulkan driver import, expanded diagnostic ZIP and original multi-file C stress fixture. No commercial game is playable.**
 
 - Original launcher, SAF library, diagnostic ZIP with engine log, missing NIDs/instructions/USSE and Vulkan device details, per-game profile editor.
 - Real VitaSDK assembly linked with SDK stub libraries, plaintext SELF → C++ AOT, guest memory, NID bridge, conservative CFG, explicit unsupported PC and coverage report.
 - Tested integer/Thumb IT and FP/NEON subsets, native worker lifecycle and isolated stack, aligned memblocks, bounded synchronization and mapped filesystem APIs.
 - Narrow GXP/USSE VMOV-to-SPIR-V translator; CTest and spirv-val; first actual guest indexed GXM draw passed Android x86_64 presentation. Texture conversion, sampler metadata and a narrow sampled SPIR-V path are under development; see STATUS for current quad test results. The original matrix/UV GXP profile and twelve guest uniform updates drive a depth-tested rotating cube. Android emulator tests verify first-frame depth and a second distinct GPU readback. PVRTC1 2/4bpp pixel fixtures pass native CTest. The input diagnostic reacts to one button and touch, exercising a three-slot staging ring; general rendering/continuous guest execution remain incomplete.
 - SDK-only test menu: **Configurações → Desenvolvedor → Jogar homebrew de teste**. This is not a commercial game launcher.
+- Experimental FSR 1.0: independent scalar EASU and RCAS Vulkan compute, 2x SceDisplay framebuffer diagnostic; per-game switch defaults off and can be tested from the profile dialog. No general GXM offscreen path or real-game launch yet. The two-color reference comparison passed with 0 RGBA8 levels of maximum error (limit 2) in the Android emulator, not a full AMD conformance test.
+- Optional trusted Vulkan driver file import with isolated instance/device dispatch and fallback to system Vulkan on initialization exceptions. Invalid-driver fallback passed the standard Android instrumentation; a working custom Turnip binary has not been verified on physical hardware.
+- Diagnostics include engine commit/version, loaded-module history, latest 200 HLE calls, Vulkan properties and measured CPU-side render counters. Compact SCE relocation formats 3–9 have original positive and rejection fixtures. Multi-file C media/thread fixture passes VitaSDK host CTest.
 - Native ARM64 Linux tests and ARM64 Android APK packaging are separate; no physical Adreno 610 test.
 - Public tracked-input guard; reusable private library build templates in [tools/private-build](tools/private-build), not deployed.
 
