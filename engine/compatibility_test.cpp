@@ -8,6 +8,7 @@ int main(){
  m.symbols.push_back({1,0xdeadbeef,0x2000,true,false});m.symbols.push_back({1,0xdeadbeef,0x2004,true,false});
  m.symbols.push_back({1,0x7205bfdb,0x2008,true,false});
  m.symbols.push_back({1,0x9a004680,0x200c,true,false});
+ m.symbols.push_back({1,0x00001234,0x2010,true,false,0x1004});
  // Valid embedded fragment GXP with phase followed by an unsupported instruction.
  std::vector<uint8_t> shader(168);auto write=[&](size_t p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)shader[p+i]=uint8_t(v>>(8*i));};
  write(0,0x00505847,4);shader[4]=1;shader[5]=4;write(8,168,4);write(20,1,4);write(60,2,4);write(64,88,4);
@@ -15,7 +16,7 @@ int main(){
  m.image.regions.push_back({0x3000,4,std::move(shader)});
  m.name="PRIVATE_SENTINEL";
  auto report=pitaya::engine::compatibility_report(m);std::cout<<report;
- for(auto s:{"loader=ok","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf"})
+ for(auto s:{"loader=ok","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf","0x00001234\tlinked","lifted_share_basis_points=3333"})
    if(report.find(s)==std::string::npos)return 1;
  if(report.find("PRIVATE_SENTINEL")!=std::string::npos||report.find("e7f000f0")!=std::string::npos||report.find("1234567890abcdef")!=std::string::npos)return 2;
  if(report.find("embedded_gxp_failed=1")==std::string::npos||report.find("first_rejected_instruction_count\topcode_class\n1\t2\n")==std::string::npos)return 3;

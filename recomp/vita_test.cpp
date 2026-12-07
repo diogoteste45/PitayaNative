@@ -83,5 +83,22 @@ int main(){
  elf=compactSaved;w(448,15);try{load_vita(elf);return 17;}catch(const std::exception& e){if(std::string(e.what()).find("type 15 at byte 64")==std::string::npos)return 18;}
  elf=compactSaved;w(100,39);try{load_vita(elf);return 19;}catch(const std::exception&){}
  std::cout<<"Original SCE compact record formats 3 through 9 and malformed inputs verified\n";
+ // Explicit addends for independent narrow data and PC-relative instruction fixtures.
+ elf=saved;w(100,120);w(104,120);w(128+148,0x11223344);
+ w(128+192,0xb800f000);w(128+196,0xe3000000);w(128+200,0xe3400000);
+ w(128+204,0x0000f240);w(128+208,0x0000f2c0);w(128+212,0x80000000);
+ unsigned at=408;
+ auto record=[&](uint32_t code,uint32_t value,uint32_t offset){w(at,(code<<8)|(15u<<4));w(at+4,value);w(at+8,offset);at+=12;};
+ record(5,0xbeef,148);record(8,0x7f,150);record(30,0x810000dc,192);
+ record(45,0x810000c4+0x12345678u,196);record(46,0x810000c8+0x12345678u,200);
+ record(49,0x810000cc+0x12345678u,204);record(50,0x810000d0+0x12345678u,208);record(42,0x810001d4,212);
+ auto rel=load_vita(elf);
+ for(auto [off,val]:std::initializer_list<std::pair<unsigned,uint32_t>>{{148,0x117fbeef},{192,0xb80ef000},{196,0xe3050678},{200,0xe3410234},{204,0x6078f245},{208,0x2034f2c1},{212,0x80000100}})
+   if(rel.image.read32(0x81000000u+off)!=val)return 26;
+ auto relativeSaved=elf;w(412,0x10000);try{load_vita(elf);return 27;}catch(const std::exception&){}
+ elf=relativeSaved;w(128+192,0xf800f000);try{load_vita(elf);return 28;}catch(const std::exception&){}
+ elf=relativeSaved;w(128+196,0xe1a00000);try{load_vita(elf);return 29;}catch(const std::exception&){}
+ elf=relativeSaved;w(496,0x010000d4);try{load_vita(elf);return 30;}catch(const std::exception&){}
+ std::cout<<"ABS16/ABS8, Thumb B.W, ARM/Thumb PC-relative MOVW/MOVT and PREL31 range checks verified\n";
  std::cout<<"Vita module, SCE RELA, import NID and plaintext SELF verified\n";
 }

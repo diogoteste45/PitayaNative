@@ -21,25 +21,26 @@ std::string str(MappedElf& m,uint32_t p,size_t max){
 }
 void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t symbol,uint32_t a){
  if(code==0)return;
- auto size=code==8?1u:4u;
+ auto size=code==8?1u:code==5?2u:4u;
  if(off>seg.memSize||size>seg.memSize-off)throw std::runtime_error("relocation outside target segment");
  auto p=add(seg.base,off),v=symbol+a;
  switch(code){
   case 2:case 38:m.write32(p,v);break;
   case 3:case 41:m.write32(p,v-p);break;
-  case 10:{ // R_ARM_THM_CALL: preserve the already-selected Thumb BL form.
+  case 10:case 30:{ // Preserve selected Thumb BL or unconditional B.W form.
     // AAELF32 branch displacement, with the SCE explicit addend (including PC bias).
     // BLX/interworking is not silently converted; it needs a separate ABI test.
     auto old=m.read32(p);auto hi=uint16_t(old),lo=uint16_t(old>>16);
-    if((p&1u)||(hi&0xf800u)!=0xf000u||(lo&0xd000u)!=0xd000u)
-      throw std::runtime_error("unsupported THM_CALL instruction (expected Thumb BL)");
+    auto opcode=code==10?0xd000u:0x9000u;
+    if((p&1u)||(hi&0xf800u)!=0xf000u||(lo&0xd000u)!=opcode)
+      throw std::runtime_error("unsupported Thumb branch instruction");
     auto delta=int32_t((v&~1u)-p);
     if(delta<-(1<<24)||delta>=(1<<24)||(delta&1))
       throw std::runtime_error("Thumb BL relocation range");
     auto bits=uint32_t(delta);unsigned s=(bits>>24)&1u,i1=(bits>>23)&1u,i2=(bits>>22)&1u;
     unsigned j1=1u^(i1^s),j2=1u^(i2^s);
     hi=uint16_t(0xf000u|(s<<10)|((bits>>12)&0x3ffu));
-    lo=uint16_t(0xd000u|(j1<<13)|(j2<<11)|((bits>>1)&0x7ffu));
+    lo=uint16_t(opcode|(j1<<13)|(j2<<11)|((bits>>1)&0x7ffu));
     m.write32(p,uint32_t(hi)|(uint32_t(lo)<<16));break;
   }
   case 28:case 29:{
@@ -48,10 +49,30 @@ void patch(MappedElf& m,const Segment& seg,uint32_t off,uint32_t code,uint32_t s
     m.write32(p,(old&0xff000000u)|((uint32_t(delta)>>2)&0xffffffu));break;
   }
   case 40:break;
-  case 8:m.at(p,1)[0]=uint8_t(v);break;
-  case 42:m.write32(p,(m.read32(p)&0x80000000u)|((v-p)&0x7fffffffu));break;
-  case 43:case 44:{if(code==44)v>>=16;auto old=m.read32(p);m.write32(p,(old&~0x000f0fffu)|(v&0xfffu)|((v&0xf000u)<<4));break;}
-  case 47:case 48:{if(code==48)v>>=16;auto old=m.read32(p);uint32_t imm=(v&0xf000u)>>12;imm|=(v&0x800u)>>1;imm|=(v&0xffu)<<16;imm|=(v&0x700u)<<20;m.write32(p,(old&~0x70ff040fu)|imm);break;}
+  case 5:case 8:{
+    // AAELF32 permits either signed or unsigned values in a narrow data field.
+    auto signedValue=int64_t(int32_t(v));auto min=code==5?-32768:-128;auto max=code==5?65535:255;
+    if(signedValue<min||signedValue>max)throw std::runtime_error("narrow ABS relocation overflow");
+    auto bytes=m.at(p,size);for(unsigned i=0;i<size;i++)bytes[i]=uint8_t(v>>(8*i));break;
+  }
+  case 42:{
+    int32_t delta=int32_t(v-p);
+    if(delta<-(1<<30)||delta>=(1<<30))throw std::runtime_error("PREL31 relocation overflow");
+    m.write32(p,(m.read32(p)&0x80000000u)|(uint32_t(delta)&0x7fffffffu));break;
+  }
+  case 43:case 44:case 45:case 46:{
+    bool high=code==44||code==46;auto old=m.read32(p);
+    if((p&3)||(old&0x0ff00000u)!=(high?0x03400000u:0x03000000u)||((old>>12)&15u)==15u)throw std::runtime_error("invalid ARM MOVW/MOVT relocation instruction");
+    if(code>=45)v-=p;if(high)v>>=16;
+    m.write32(p,(old&~0x000f0fffu)|(v&0xfffu)|((v&0xf000u)<<4));break;
+  }
+  case 47:case 48:case 49:case 50:{
+    bool high=code==48||code==50;auto old=m.read32(p);auto first=uint16_t(old),second=uint16_t(old>>16);
+    if((p&1)||(first&0xfbf0u)!=(high?0xf2c0u:0xf240u)||(second&0x8000u)||((second>>8)&15u)==15u)throw std::runtime_error("invalid Thumb MOVW/MOVT relocation instruction");
+    if(code>=49)v-=p;if(high)v>>=16;
+    uint32_t imm=(v&0xf000u)>>12;imm|=(v&0x800u)>>1;imm|=(v&0xffu)<<16;imm|=(v&0x700u)<<20;
+    m.write32(p,(old&~0x70ff040fu)|imm);break;
+  }
   default:throw std::runtime_error("unsupported SCE relocation code "+std::to_string(code));
  }
 }

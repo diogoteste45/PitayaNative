@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <string_view>
 #include <tuple>
+#include <charconv>
 namespace pitaya::engine {
 namespace {
 template<class K> auto ordered(const std::map<K,uint64_t>& map){
@@ -15,6 +16,15 @@ template<class K> auto ordered(const std::map<K,uint64_t>& map){
  std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.second!=b.second?a.second>b.second:a.first<b.first;});return result;
 }
 std::string hex(uint32_t v){std::ostringstream s;s<<"0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<v;return s.str();}
+std::string safe_relocation_fields(std::string_view e){
+ std::string result;
+ for(auto [marker,key]:{std::pair{"SCE relocation record type ","relocation_record_type"},std::pair{" at byte ","relocation_record_offset"},std::pair{"unsupported SCE relocation code ","relocation_code"}}){
+   auto pos=e.find(marker);if(pos==std::string_view::npos)continue;pos+=std::string_view(marker).size();
+   uint32_t n=0;auto parsed=std::from_chars(e.data()+pos,e.data()+e.size(),n);
+   if(parsed.ec==std::errc{}&&parsed.ptr!=e.data()+pos)result+=std::string(key)+"="+std::to_string(n)+"\n";
+ }
+ return result;
+}
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
  for(auto label:{"encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","bad module info","unsupported module table record","guest file size limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
@@ -28,6 +38,7 @@ std::string compatibility_report(VitaModule& module){
  try{
    auto a=analyze_cfg(module);
    out<<"decoded_instructions="<<a.decoded<<"\nlifted_instructions="<<a.lifted<<"\ncovered_executable_bytes="<<a.coveredBytes<<"\nexecutable_bytes="<<a.executableBytes<<"\nblocked_targets="<<a.blockedTargets<<"\ncfg_truncated="<<a.truncated<<"\n";
+   out<<"lifted_share_basis_points="<<(a.decoded?10000*a.lifted/a.decoded:0)<<"\ncovered_byte_share_basis_points="<<(a.executableBytes?10000*a.coveredBytes/a.executableBytes:0)<<"\n";
    out<<"unsupported_instruction_count\tmnemonic\n";
    for(auto& [name,n]:ordered(a.unsupported))out<<n<<'\t'<<name<<'\n';
  }catch(const std::exception&){out<<"cfg_status=structural_failure\n";}
@@ -73,6 +84,6 @@ std::string compatibility_report(VitaModule& module){
 }
 std::string compatibility_file(const std::filesystem::path& input){
  try{auto module=load_guest_file(input);return compatibility_report(module);}
- catch(const std::exception& e){return "pitaya-compat-v1\nloader=failed\nreason="+loader_error(e.what())+"\n";}
+ catch(const std::exception& e){return "pitaya-compat-v1\nloader=failed\nreason="+loader_error(e.what())+"\n"+safe_relocation_fields(e.what());}
 }
 }
