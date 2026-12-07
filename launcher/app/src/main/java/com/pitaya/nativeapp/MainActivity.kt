@@ -288,7 +288,7 @@ class MainActivity : Activity() {
                     option("Adicionar pasta","VPKs e dumps locais"){pickLibrary()}
                     option("Pastas","Gerenciar locais autorizados"){manageSources()}
                     option("Reexaminar","Procurar novos jogos nas pastas"){scanSources()}
-                    option("Importar arquivo","Selecionar VPK individual"){page=1;render()}
+                    option("Importar arquivo","Selecionar ZIP/VPK/7z individual"){page=1;render()}
                 }
                 group("COMPILAÇÕES"){
                     option("Preparação local","Análise estática local; build ARM64 via CI privado.")
@@ -434,7 +434,7 @@ class MainActivity : Activity() {
         body.addView(text("Importe seus próprios dumps. Não são necessários PC ou permissões de acesso a todos os arquivos.",14f,muted))
         gap(body)
         body.addView(card().apply {
-            addView(text("Arquivo VPK",19f,ink,true));gap(this,5)
+            addView(text("Arquivo ZIP/VPK/7z",19f,ink,true));gap(this,5)
             addView(text("Pacote de jogo com eboot.bin na raiz.",13f,muted));gap(this)
             addView(action("Selecionar arquivo",true,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},1)})
         });gap(body)
@@ -466,10 +466,10 @@ class MainActivity : Activity() {
         if(resultCode!=RESULT_OK)return
         val uri=data?.data?:return
         when(requestCode){
-            1->task("Importando VPK…"){
+            1->task("Importando pacote…"){
                 val title=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"VPK"
                 val input=contentResolver.openInputStream(uri)?:error("Não foi possível abrir")
-                val game=input.use{games.importVpk(it,title)}
+                val game=input.use{games.importArchive(it,title)}
                 "Importado: ${game.title}"
             }
             2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}

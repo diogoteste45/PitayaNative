@@ -13,6 +13,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.io.File
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 
 @RunWith(AndroidJUnit4::class)
 class ImportTest {
@@ -46,6 +49,23 @@ class ImportTest {
                 }
             }
         } finally {game.folder.deleteRecursively()}
+    }
+    @Test fun nestedZipAndSevenZImport(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val store=GameStore(context)
+        val zipGame=store.importArchive(ByteArrayInputStream(zip("app/TEST00001/eboot.bin")),"Nested ZIP fixture")
+        try{assertTrue(File(zipGame.folder,"eboot.bin").isFile)}finally{zipGame.folder.deleteRecursively()}
+        val file=File.createTempFile("original-fixture-",".7z",context.cacheDir)
+        try{
+            SevenZOutputFile(file).use{archive->
+                for((name,bytes) in listOf("app/TEST00001/eboot.bin" to fixture(),"app/TEST00001/data/fixture.txt" to "original".toByteArray())){
+                    val entry=SevenZArchiveEntry().apply{this.name=name;size=bytes.size.toLong()}
+                    archive.putArchiveEntry(entry);archive.write(bytes);archive.closeArchiveEntry()
+                }
+            }
+            val game=file.inputStream().use{store.importArchive(it,"Nested 7z fixture")}
+            try{assertTrue(File(game.folder,"eboot.bin").isFile);assertEquals("original",File(game.folder,"data/fixture.txt").readText())}finally{game.folder.deleteRecursively()}
+        }finally{file.delete()}
     }
     @Test fun rejectTraversal() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext

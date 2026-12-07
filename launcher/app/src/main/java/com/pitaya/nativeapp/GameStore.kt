@@ -11,6 +11,8 @@ import android.content.Intent
 import android.util.AtomicFile
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
+import java.io.BufferedInputStream
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
 
 data class Game(val folder: File, val title: String, val tree:Uri?=null,val documentId:String?=null,val metadata:Map<String,String> = emptyMap())
 class GameStore(private val context: Context) {
@@ -28,7 +30,7 @@ class GameStore(private val context: Context) {
     fun metadata(game:Game)=if(game.tree!=null)game.metadata else VitaMetadata.read(File(game.folder,"sce_sys/param.sfo"))
     fun state(game:Game):String {
         if(game.tree!=null && context.contentResolver.persistedUriPermissions.none{it.uri==game.tree&&it.isReadPermission})return "ACESSO REVOGADO"
-        return if(File(game.folder,".analysis-ok").isFile)"ANALISADO" else "IMPORTADO"
+        return if(File(game.folder,".analysis-ok").isFile)"ANALISADO" else if(File(game.folder,".unknown-executable").isFile)"EXECUTÁVEL NÃO RECONHECIDO" else "IMPORTADO"
     }
     fun saveRoot(game:Game)=File(context.filesDir,"savedata/"+game.folder.name).apply{check(isDirectory||mkdirs());File(this,"savedata").mkdirs()}
     fun references(tree:Uri)=list().any{it.tree==tree}
@@ -63,7 +65,7 @@ class GameStore(private val context: Context) {
         var entries = 0
         fun target(name: String): File {
             require(++entries <= 40000) { "Too many entries" }
-            require(name.isNotBlank() && !name.startsWith("/") && !name.contains('\\') && name.split('/').none { it == ".." || it == ".pitaya-title" }) { "Unsafe path" }
+            require(name.isNotBlank() && !name.startsWith("/") && !name.contains('\\') && name.split('/').none { it.isEmpty() || it == ".." || it == "." || it.startsWith(".pitaya-") || it == ".analysis-ok" || it == ".unknown-executable" }) { "Unsafe path" }
             val f = File(staging,name).canonicalFile
             require(f.path.startsWith(staging.canonicalPath + File.separator)) { "Path outside import directory" }
             return f
@@ -89,23 +91,82 @@ class GameStore(private val context: Context) {
         check(staging.mkdirs()) { "Cannot create import directory" }
         try {
             block(Import(staging))
-            require(File(staging,"eboot.bin").isFile) { "Missing eboot.bin at root" }
-            File(staging,".pitaya-title").writeText(title.take(120))
+            val candidate=locateGameRoot(staging)
+            // Normalize the conventional root names only; retain the original asset tree.
+            for(name in listOf("eboot.bin","data","sce_sys","sce_module","sce_pfs")){
+                val matches=candidate.listFiles().orEmpty().filter{it.name.equals(name,true)}
+                require(matches.size<=1){"Nomes de arquivos ambíguos"}
+                val f=matches.singleOrNull()?:continue
+                if(f.name!=name)check(f.renameTo(File(candidate,name))){"Não foi possível normalizar a pasta"}
+            }
+            val meta=VitaMetadata.read(File(candidate,"sce_sys/param.sfo"))
+            val display=meta["TITLE"]?.takeIf{it.isNotBlank()}?.take(120)?:title.take(120)
+            if(!knownHeader(File(candidate,"eboot.bin").inputStream()))File(candidate,".unknown-executable").writeText("unknown")
+            File(candidate,".pitaya-title").writeText(display)
             val final = File(root,id)
-            check(staging.renameTo(final)) { "Cannot finish import" }
-            return Game(final,title.take(120))
+            check(candidate.renameTo(final)) { "Cannot finish import" }
+            return Game(final,display)
         } finally {
             if(staging.exists()) staging.deleteRecursively()
         }
     }
-    fun importVpk(input: InputStream, title: String): Game = transact(title) { state ->
-        ZipInputStream(input.buffered()).use { zip ->
-            while(true) {
-                val entry = zip.nextEntry ?: break
-                val out = state.target(entry.name.trimEnd('/'))
-                if(entry.isDirectory) { check(out.isDirectory || out.mkdirs()) }
-                else state.copy(zip,out)
-                zip.closeEntry()
+    private fun locateGameRoot(staging:File):File{
+        val candidates=mutableListOf<File>()
+        fun walk(dir:File,depth:Int){
+            val children=dir.listFiles().orEmpty()
+            if(children.any{it.isFile&&it.name.equals("eboot.bin",true)}){
+                candidates.add(dir);return
+            }
+            if(depth<4)children.filter{it.isDirectory}.forEach{walk(it,depth+1)}
+        }
+        walk(staging,0)
+        require(candidates.size==1){"O pacote deve conter exatamente uma pasta de jogo com eboot.bin"}
+        return candidates.single()
+    }
+    private fun knownHeader(input:InputStream):Boolean=input.use{
+        val bytes=ByteArray(4);var offset=0
+        while(offset<4){val n=it.read(bytes,offset,4-offset);if(n<=0)return false;offset+=n}
+        bytes.contentEquals(byteArrayOf(0x7f,0x45,0x4c,0x46))||bytes.contentEquals(byteArrayOf(0x53,0x43,0x45,0))
+    }
+    fun importVpk(input: InputStream, title: String): Game = importArchive(input,title)
+    fun importArchive(input:InputStream,title:String):Game = BufferedInputStream(input).use { source ->
+        source.mark(8);val header=ByteArray(6);var got=0
+        while(got<header.size){val n=source.read(header,got,header.size-got);if(n<=0)break;got+=n}
+        source.reset()
+        val seven=got==6&&header.contentEquals(byteArrayOf(0x37,0x7a,0xbc.toByte(),0xaf.toByte(),0x27,0x1c))
+        val zip=got>=4&&header[0]==0x50.toByte()&&header[1]==0x4b.toByte()&&header[2]==3.toByte()&&header[3]==4.toByte()
+        require(seven||zip){"Formato de pacote desconhecido: use ZIP, VPK ou 7z"}
+        transact(title){state->
+            if(zip){
+                ZipInputStream(source).use{archive->
+                    while(true){
+                        val entry=archive.nextEntry?:break
+                        val out=state.target(entry.name.trimEnd('/'))
+                        if(entry.isDirectory)check(out.isDirectory||out.mkdirs()) else state.copy(archive,out)
+                        archive.closeEntry()
+                    }
+                }
+            }else{
+                // 7z needs random access; keep only a bounded temporary archive.
+                val temp=File.createTempFile("pitaya-archive-",".7z",context.cacheDir)
+                try{
+                    temp.outputStream().use{out->
+                        val buf=ByteArray(65536);var total=0L
+                        while(true){val n=source.read(buf);if(n<0)break;total+=n;require(total<=8L*1024*1024*1024){"Pacote excede 8 GiB"};out.write(buf,0,n)}
+                    }
+                    SevenZFile.builder().setFile(temp).setMaxMemoryLimitKiB(65536).get().use{archive->
+                        while(true){
+                            val entry=archive.nextEntry?:break
+                            require(!entry.isAntiItem){"Entrada 7z não suportada"}
+                            val out=state.target(entry.name.trimEnd('/'))
+                            if(entry.isDirectory)check(out.isDirectory||out.mkdirs())
+                            else state.copy(object:InputStream(){
+                                override fun read():Int=archive.read()
+                                override fun read(b:ByteArray,off:Int,len:Int):Int=archive.read(b,off,len)
+                            },out)
+                        }
+                    }
+                }finally{temp.delete()}
             }
         }
     }

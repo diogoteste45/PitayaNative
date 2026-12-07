@@ -26,3 +26,7 @@ No APK de teste, use a análise de compatibilidade de um arquivo local e **Expor
 ### Executável com formato desconhecido
 
 Se `reason=unrecognized executable header`, o arquivo não começa com ELF ou SELF. Isso não prova criptografia PFS. O loader rejeita o arquivo antes de analisar NIDs. Verifique a integridade do próprio dump e use uma exportação já legível/compatível. A simples extração de um arquivo compactado não altera a proteção interna do conteúdo. Nenhuma tentativa de descriptografia é feita pelo motor.
+
+## Instalação de arquivo compactado
+
+O importador detecta ZIP/VPK ou 7z pelo cabeçalho e aceita uma pasta de jogo única, inclusive `app/TITLEID/` dentro do pacote. Extrai em staging privado, limita quantidade de entradas e bytes, rejeita travessia, normaliza nomes convencionais e registra o título do SFO. Para economizar armazenamento, continue preferindo SAF na pasta já extraída. O 7z pode precisar de espaço temporário adicional e usa limite de memória de 64 MiB para LZMA/LZMA2. Esta etapa não descriptografa executáveis ou assets protegidos; um cabeçalho desconhecido aparece como bloqueio, não como jogo jogável. CI usa somente fixtures originais.

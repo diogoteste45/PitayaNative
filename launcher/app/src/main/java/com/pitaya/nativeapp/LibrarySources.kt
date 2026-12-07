@@ -44,11 +44,11 @@ class LibrarySources(private val context:Context,private val store:GameStore){
                 for(entry in files){
                     val key="$value|${entry.id}"
                     if(key in seen)continue
-                    if(!entry.directory&&entry.name.endsWith(".vpk",true)){
+                    if(!entry.directory&&listOf(".vpk",".zip",".7z").any{entry.name.endsWith(it,true)}){
                         importOnce(key){
                             val uri=DocumentsContract.buildDocumentUriUsingTree(tree,entry.id)
                             val input=resolver.openInputStream(uri)?:error("Não foi possível abrir VPK")
-                            input.use{store.importVpk(it,entry.name)}
+                            input.use{store.importArchive(it,entry.name)}
                         }
                     }else if(entry.directory){
                         try{
