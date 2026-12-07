@@ -31,11 +31,16 @@ jobs:
         run: |
           set -o pipefail
           build/recomp/pitaya-recomp generated/sdk/eboot.bin generated/sdk/aot 2>&1 | tee generated/sdk/recomp.log
-      - run: cat generated/sdk/aot/coverage.txt
+      - run: |
+          cat generated/sdk/aot/coverage.txt
+          python3 tools/instruction_coverage.py generated/sdk/disassembly.txt generated/sdk/aot/decoded.tsv | tee generated/sdk/instruction-coverage.txt
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-coverage
-          path: generated/sdk/aot/coverage.txt
+          path: |
+            generated/sdk/aot/coverage.txt
+            generated/sdk/instruction-coverage.txt
+            generated/sdk/aot/decoded.tsv
       - name: Build and execute generated code in CTest
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

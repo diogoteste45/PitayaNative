@@ -129,13 +129,14 @@ extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint3
   auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28)|(uint32_t(s.q)<<27);return result;};
 )CPP";
 }
-static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr){
+static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr){
   const uint32_t entry=image.entry;
   Decoder arm(false),thumbDecoder(true);
   std::set<uint32_t> pending{entry};std::map<uint32_t,std::string> cases;std::set<uint32_t> interiors;
   std::map<uint32_t,Nid> imports;
   std::map<uint32_t,std::pair<uint32_t,unsigned>> itMembers;
   std::set<uint32_t> coveredBytes;
+  std::map<uint32_t,unsigned> decodedWidths;
   size_t decoded=0,linked=0,pointerSeeds=0;
   for(const auto& n:symbols){
     if(n.variable){if(n.imported)throw std::runtime_error("variable imports unsupported");continue;}
@@ -182,7 +183,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     Ins ins;ins.count=cs_disasm(d.h,data,left,decodeStart,count,&ins.p);
     if(ins.count!=count||ins.p[count-1].address!=pc||uint64_t(pc)+ins.p[count-1].size>UINT32_MAX)throw std::runtime_error(fmt::format("CFG decode failed at {:08x}",key));
     auto* instruction=&ins.p[count-1];uint32_t addr=pc+instruction->size;
-    ++decoded;for(uint32_t x=pc;x<addr;++x)coveredBytes.insert(x);
+    ++decoded;decodedWidths.emplace(key,instruction->size);for(uint32_t x=pc;x<addr;++x)coveredBytes.insert(x);
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
@@ -441,6 +442,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     }else if(id!=ARM_INS_IT)op="if(s.itNext)return finish(-3);"+op;
     cases.emplace(key,std::move(op));
   }
+  if(decodedReport){*decodedReport="address\twidth\tmode\n";for(auto [pc,width]:decodedWidths)*decodedReport+=fmt::format("{:08x}\t{}\t{}\n",pc&~1u,width,pc&1?"Thumb":"ARM");}
   if(report){uint64_t total=0;for(const auto& r:image.regions)if(r.flags&1)total+=r.data.size();*report=fmt::format("Decoded guest instructions: {}\nLinked import addresses: {}\nConservative pointer/prologue seeds: {}\nUnique decoded executable bytes: {} / {} ({:.2f}%)\nByte coverage is not instruction coverage: executable regions may include data, stubs and padding.\n",decoded,linked,pointerSeeds,coveredBytes.size(),total,total?100.0*coveredBytes.size()/total:0.0);}
   std::string out=prefix;out+=fmt::format("uint32_t pc=start?start:{}u;while(budget--){{if(pc==0xffffffffu)return finish(0);s.r[15]=pc;switch(pc){{\n",entry);
   for(auto& [pc,code]:cases)out+=fmt::format("case {}u:{{{}}}\n",pc,code);
@@ -454,10 +456,11 @@ static void emit(const std::string& code,const std::filesystem::path& dir){
 }
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir){emit(lift(image,{}),dir);}
 void generate_module(VitaModule& module,const std::filesystem::path& dir){
-  std::string report;std::string code;
+  std::string report,decodedReport;std::string code;
   std::filesystem::create_directories(dir);
-  try{code=lift(module.image,module.symbols,&report);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
+  try{code=lift(module.image,module.symbols,&report,&decodedReport);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
   std::ofstream(dir/"coverage.txt")<<report;
+  std::ofstream(dir/"decoded.tsv")<<decodedReport;
   uint64_t low=UINT32_MAX,high=0;
   for(const auto& r:module.image.regions){low=std::min(low,uint64_t(r.base));high=std::max(high,uint64_t(r.base)+r.data.size());}
   high=(high+4095)&~4095ULL;
