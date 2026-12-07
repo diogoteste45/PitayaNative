@@ -6,7 +6,9 @@
 namespace pitaya::hle {
 // Prototype subset of user-mode NIDs, not a complete Vita kernel ABI.
 class Kernel {
-  struct Mutex {std::mutex guard;std::thread::id owner;bool locked=false;};
+  struct Mutex {std::mutex guard;std::condition_variable cv;std::thread::id owner;bool locked=false,deleted=false;};
+  struct MemBlock {uint32_t address,size,type;};
+  std::unordered_map<uint32_t,std::shared_ptr<MemBlock>> blocks;
   std::mutex guard;uint32_t next=1;
   std::unordered_map<uint32_t,std::shared_ptr<Semaphore>> semas;
   std::unordered_map<uint32_t,std::shared_ptr<Event>> events;

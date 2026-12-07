@@ -2,6 +2,12 @@
 #include <stdexcept>
 #include <algorithm>
 namespace pitaya::hle {
+namespace {
+constexpr int32_t invalid=int32_t(0x80020005u),waitTimeout=int32_t(0x80028005u),unknownUid=int32_t(0x80028001u);
+uint32_t getword(Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
+void putword(Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
+}
+
 std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
 Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes){
   imports.set_logger(logger);
@@ -16,11 +22,12 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x0D76458E,"_sceKernelCreateSema",5,[this](auto a){if(a[1]||a[4])return unsupported;return int32_t(insert(semas,std::make_shared<Semaphore>(a[2],a[3])));});
   bind(0xE6B761D1,"sceKernelSignalSema",2,[this](auto a){return get(semas,a[0])->signal(a[1])?0:unsupported;});
   bind(0x45389B6B,"_sceKernelWaitSema",3,[this](auto a){
-    // Prototype only: explicit guest timeout pointer, no unbounded guest blocking.
-    if(!a[2])return unsupported;
-    auto b=memory.view(a[2],4);uint32_t us=0;for(unsigned i=0;i<4;++i)us|=uint32_t(b[i])<<(8*i);
-    if(us>1000000)return unsupported;
-    return get(semas,a[0])->wait(a[1],std::chrono::milliseconds((us+999)/1000))?0:unsupported;
+    uint32_t us=a[2]?getword(memory,a[2]):5000000;
+    if(us>5000000||!a[1])return invalid;
+    auto now=std::chrono::steady_clock::now();
+    bool ok=get(semas,a[0])->wait(a[1],std::chrono::milliseconds((us+999)/1000));
+    if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
+    return ok?0:waitTimeout;
   });
   bind(0xDB32948A,"sceKernelDeleteSema",1,[this](auto a){return remove(semas,a[0]);});
   bind(0x38AA5E8E,"_sceKernelCreateEventFlag",4,[this](auto a){if(a[1]||a[3])return unsupported;auto e=std::make_shared<Event>();e->set(a[2]);return int32_t(insert(events,e));});
@@ -31,15 +38,21 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(a[1]||a[2]||a[3])return unsupported;return int32_t(insert(mutexes,std::make_shared<Mutex>()));
   });
   bind(0x7FA945AD,"_sceKernelLockMutex",3,[this](auto a){
-    if(a[1]!=1)return unsupported;auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);
-    if(m->locked)return unsupported;m->locked=true;m->owner=std::this_thread::get_id();return 0;
+    if(a[1]!=1)return invalid;auto m=get(mutexes,a[0]);std::unique_lock lk(m->guard);
+    if(m->locked&&m->owner==std::this_thread::get_id())return int32_t(0x80028142u);
+    uint32_t us=a[2]?getword(memory,a[2]):5000000;if(us>5000000)return invalid;
+    auto now=std::chrono::steady_clock::now();
+    bool ok=m->cv.wait_for(lk,std::chrono::microseconds(us),[&]{return !m->locked||m->deleted;});
+    if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
+    if(m->deleted)return int32_t(0x800281a2u);
+    if(!ok)return waitTimeout;m->locked=true;m->owner=std::this_thread::get_id();return 0;
   });
   bind(0x1A372EC8,"sceKernelUnlockMutex",2,[this](auto a){
     if(a[1]!=1)return unsupported;auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);
-    if(!m->locked||m->owner!=std::this_thread::get_id())return unsupported;m->locked=false;return 0;
+    if(!m->locked||m->owner!=std::this_thread::get_id())return int32_t(0x80028146u);m->locked=false;m->owner={};m->cv.notify_one();return 0;
   });
   bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a){
-    auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);if(m->locked)return unsupported;return remove(mutexes,a[0]);
+    auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);if(m->locked)return unsupported;m->deleted=true;m->cv.notify_all();return remove(mutexes,a[0]);
   });
   bind(0xF51523CB,"_sceDisplaySetFrameBuf",3,[this](auto a)->int32_t{
     if(a[1]!=1)return int32_t(0x80290006u); // next-frame mode only
@@ -75,8 +88,20 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0xEC5C26B5,"sceGxmDisplayQueueAddEntry");
   imports.name(0xC0FAF6A3,"sceKernelCreateThreadForUser");
   imports.name(0xC30B1745,"_sceKernelStartThread");
-  imports.name(0xB9D5EBDE,"sceKernelAllocMemBlock");
-  imports.name(0xA91E15EE,"sceKernelFreeMemBlock");
+  bind(0xB9D5EBDE,"sceKernelAllocMemBlock",4,[this](auto a)->int32_t{
+    uint32_t align=4096;if(a[1]==0x09408060)align=256*1024;else if(a[1]==0x0C80D060)align=1024*1024;else if(a[1]!=0x0C20D060&&a[1]!=0x0C208060)return int32_t(0x80024B01u);
+    if(!a[2]||a[2]%align||a[3])return int32_t(0x80024B05u);
+    uint32_t addr;try{addr=memory.allocate(a[2],align);}catch(const std::bad_alloc&){return int32_t(0x8002710Bu);}
+    try{return int32_t(insert(blocks,std::make_shared<MemBlock>(MemBlock{addr,a[2],a[1]})));}catch(...){memory.release(addr);throw;}
+  });
+  bind(0xB8EF5818,"sceKernelGetMemBlockBase",2,[this](auto a)->int32_t{
+    std::lock_guard g(guard);auto it=blocks.find(a[0]);if(it==blocks.end())return unknownUid;
+    if(!a[1])return invalid;putword(memory,a[1],it->second->address);return 0;
+  });
+  bind(0xA91E15EE,"sceKernelFreeMemBlock",1,[this](auto a)->int32_t{
+    std::lock_guard g(guard);auto it=blocks.find(a[0]);if(it==blocks.end())return unknownUid;
+    memory.release(it->second->address);blocks.erase(it);return 0;
+  });
   imports.name(0xFCE2F728,"_sceKernelWaitEventFlag");
   auto open=[this](auto a){
     if(!filesystem||a[1]!=1)return unsupported; // SCE_O_RDONLY only

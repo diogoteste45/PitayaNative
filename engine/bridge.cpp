@@ -65,7 +65,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     record("[HLE] call sceKernelDeleteThread");std::unique_lock g(t->lock);
     if(t->started&&!t->done)return notDormant;
     if(t->host.joinable())t->host.join();
-    std::lock_guard mapLock(threadLock);threads.erase(a[0]);return 0;
+    std::lock_guard mapLock(threadLock);if(threads.erase(a[0])){kernel.memory.release(t->stack);if(t->tls)kernel.memory.release(t->tls);}return 0;
   }
   if(nid==0xBD0139F2){record("[HLE] call sceKernelChangeThreadPriority");return invalid;} // no pretend OS priority mapping
   return invalid;

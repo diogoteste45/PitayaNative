@@ -16,16 +16,32 @@ int32_t Imports::invoke(uint32_t nid,std::span<const uint32_t> a) const {
 }
 void Memory::attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart,size_t reserve){
   std::lock_guard guard(lock);if(data.empty()||reserve>data.size()||heapStart>data.size()-reserve||uint64_t(guestBase)+data.size()>0x100000000ULL)throw std::runtime_error("guest memory attach");
-  external=data;base=guestBase;next=heapStart;limit=data.size()-reserve;
+  external=data;base=guestBase;next=heapStart;limit=data.size()-reserve;live.clear();freeRanges.clear();
 }
 uint32_t Memory::allocate(size_t n,size_t a){
   std::lock_guard guard(lock);
-  if(!n || !a || (a&(a-1)) || a>4096)throw std::runtime_error("invalid allocation");
-  if(next>std::numeric_limits<size_t>::max()-(a-1))throw std::bad_alloc();
-  size_t p=(next+a-1)&~(a-1);
+  if(!n||!a||(a&(a-1))||a>1024*1024)throw std::runtime_error("invalid allocation");
   auto len=external.empty()?bytes.size():limit;
-  if(p>len || n>len-p || uint64_t(base)+p+n>UINT32_MAX)throw std::bad_alloc();
-  next=p+n;return base+static_cast<uint32_t>(p);
+  auto aligned=[&](size_t p){return size_t(((uint64_t(base)+p+a-1)&~uint64_t(a-1))-base);};
+  auto claim=[&](size_t p){live.emplace(p,n);auto b=external.empty()?std::span<uint8_t>(bytes):external;std::fill_n(b.data()+p,n,0);return base+uint32_t(p);};
+  for(auto it=freeRanges.begin();it!=freeRanges.end();++it){
+    size_t begin=it->first,end=begin+it->second,p=aligned(begin);
+    if(p>end||n>end-p)continue;
+    freeRanges.erase(it);if(p>begin)freeRanges.emplace(begin,p-begin);if(p+n<end)freeRanges.emplace(p+n,end-p-n);return claim(p);
+  }
+  size_t p=aligned(next);
+  if(p>len||n>len-p||uint64_t(base)+p+n>UINT32_MAX)throw std::bad_alloc();
+  if(p>next)freeRanges.emplace(next,p-next);next=p+n;return claim(p);
+}
+void Memory::release(uint32_t a){
+  std::lock_guard guard(lock);if(a<base)throw std::out_of_range("invalid allocation");
+  size_t p=a-base;auto it=live.find(p);if(it==live.end())throw std::out_of_range("invalid allocation");
+  size_t n=it->second;live.erase(it);
+  auto b=external.empty()?std::span<uint8_t>(bytes):external;std::fill_n(b.data()+p,n,0);
+  auto after=freeRanges.lower_bound(p);
+  if(after!=freeRanges.begin()){auto before=std::prev(after);if(before->first+before->second==p){p=before->first;n+=before->second;freeRanges.erase(before);}}
+  after=freeRanges.lower_bound(p);if(after!=freeRanges.end()&&p+n==after->first){n+=after->second;freeRanges.erase(after);}
+  freeRanges.emplace(p,n);
 }
 std::span<uint8_t> Memory::view(uint32_t a,size_t n){
   auto data=external.empty()?std::span<uint8_t>(bytes):external;

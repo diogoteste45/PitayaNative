@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <map>
 #include <span>
 #include <thread>
 #include <unordered_map>
@@ -25,10 +26,12 @@ public:
 };
 class Memory {
   std::vector<uint8_t> bytes; std::span<uint8_t> external; uint32_t base=0; size_t next=0x1000,limit=0; std::mutex lock;
+  std::map<size_t,size_t> live,freeRanges;
 public:
   explicit Memory(size_t size):bytes(size){}
   void attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart,size_t reserve=0);
   uint32_t allocate(size_t size,size_t alignment);
+  void release(uint32_t address);
   std::span<uint8_t> view(uint32_t address,size_t size);
 };
 class Semaphore {
