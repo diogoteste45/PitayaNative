@@ -124,7 +124,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
        ++candidates;
        try{
          auto size=std::filesystem::file_size(p);if(size>64*1024*1024||total+size>64*1024*1024)throw std::runtime_error("guest file size limit");total+=size;
-         auto m=load_guest_file(p,0x85000000u,true);uint64_t mapped=0;for(auto& r:m.image.regions)mapped+=r.data.size();
+         auto m=load_guest_file(p,0x85000000u,true,true);uint64_t mapped=0;for(auto& r:m.image.regions)mapped+=r.data.size();
          if(mapped>64*1024*1024||mappedTotal+mapped>64*1024*1024)throw std::runtime_error("guest file size limit");mappedTotal+=mapped;
          libraries.push_back(std::move(m));
        }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
@@ -132,6 +132,8 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }
    auto report=compatibility_report(module)+module_inventory(module,libraries);
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
+   unsigned initCount=0,tlsCount=0;for(const auto& m:libraries){if(m.image.entry)++initCount;if(m.tls.memorySize||m.tlsImportCount||m.tlsExportCount)++tlsCount;}
+   report+="module_requires_initializer="+std::to_string(initCount)+"\nmodule_requires_tls="+std::to_string(tlsCount)+"\nmodule_inspection_only=1\n";
    for(auto& [reason,count]:reasons)report+="module_rejected_count="+std::to_string(count)+" reason="+reason+"\n";
    report+=std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n";
    return report;

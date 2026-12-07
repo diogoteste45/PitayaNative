@@ -150,7 +150,8 @@ void relocate(MappedElf& m,const std::vector<Segment>& segs,Span b){
 }
 
 }
-VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
+VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspectionOnly){
+ if(inspectionOnly&&!library)throw std::runtime_error("inspection is library-only");
  if(relocationBase&4095u)throw std::runtime_error("module base alignment");
  if(b.size()<52)throw std::runtime_error("truncated guest");
  bool self=u(b,0)==0x00454353;
@@ -167,7 +168,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
  if(!count||count>16||stride!=32)throw std::runtime_error("bad SCE program table");
  if(!self)ph=u(elf,28);
  slice(b,ph,count*stride);if(self)slice(b,info,count*32);
- std::vector<Segment> segs;VitaModule result;uint64_t total=0,next=relocationBase;
+ std::vector<Segment> segs;VitaModule result;result.inspectionOnly=inspectionOnly;uint64_t total=0,next=relocationBase;
  for(unsigned i=0;i<count;++i){
    auto p=slice(b,ph+i*stride,stride);
    Segment s{u(p,0),u(p,8),u(p,16),u(p,20),u(p,24),{}};
@@ -232,7 +233,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
  auto start=field(68);
  if(!start||start==UINT32_MAX){if(!library)throw std::runtime_error("no module start");}
  else{
-   if(library)throw std::runtime_error("additional module initializer unsupported");
+   if(library&&!inspectionOnly)throw std::runtime_error("additional module initializer unsupported");
    m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
    if(!exec)throw std::runtime_error("module start outside executable memory");
  }
@@ -248,13 +249,20 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
      auto r=[&](uint32_t p){return m.read32(add(at,p));};
      auto functions=r(4)>>16;
      if(imports){
-       auto vars=r(8)&0xffffu;if(r(8)>>16)throw std::runtime_error("TLS imports unsupported");
+       auto vars=r(8)&0xffffu;auto tls=r(8)>>16;
+       if(tls&&!inspectionOnly)throw std::runtime_error("TLS imports unsupported");
+       if(tls>65536-result.tlsImportCount)throw std::runtime_error("TLS import count limit");
+       result.tlsImportCount+=tls; // Only normal functions/variables inventoried; TLS links remain unsupported.
        auto lib=r(size==36?12:16),f=size==36?20u:28u;
        symbols(lib,r(f),r(f+4),functions,true,false);symbols(lib,r(f+8),r(f+12),vars,true,true);
      }else{
-       auto vars=r(8);if(r(12))throw std::runtime_error("TLS exports unsupported");
+       auto vars=r(8);auto tls=r(12);
+       if(tls&&!inspectionOnly)throw std::runtime_error("TLS exports unsupported");
+       if(vars>65536||tls>65536-result.tlsExportCount||uint64_t(functions)+vars+tls>65536)throw std::runtime_error("NID table limit");
+       result.tlsExportCount+=tls;
        auto lib=r(16),nids=r(24),entries=r(28);
        symbols(lib,nids,entries,functions,false,false);symbols(lib,add(nids,4*functions),add(entries,4*functions),vars,false,true);
+       if(tls){m.at(add(nids,4*(functions+vars)),4*tls);m.at(add(entries,4*(functions+vars)),4*tls);}
      }
      off+=size;
    }
@@ -262,13 +270,14 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
  tables(field(36),field(40),false);tables(field(44),field(48),true);
  return result;
 }
-VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBase,bool library){
+VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBase,bool library,bool inspectionOnly){
  std::ifstream f(p,std::ios::binary|std::ios::ate);if(!f)throw std::runtime_error("cannot open guest");
  auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
- std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library);
+ std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library,inspectionOnly);
 }
 VitaModule link_modules(std::vector<VitaModule> modules){
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
+ for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
  if(modules.size()==1)return std::move(modules.front());
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::pair<uint32_t,uint32_t>;std::map<Key,uint32_t> exports;

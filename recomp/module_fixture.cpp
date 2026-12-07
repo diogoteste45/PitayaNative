@@ -36,5 +36,19 @@ int main(int argc,char** argv){
  if(result.image.regions.size()!=2||result.symbols.size()!=2||result.symbols[0].target!=0x810010e0u)return 2;
  try{link_modules({a,load_vita(fixture(true),0x81000000u,true)});return 3;}catch(const std::runtime_error&){}
  try{link_modules({a,b,load_vita(fixture(true),0x81002000u,true)});return 4;}catch(const std::runtime_error&){}
+ // Inspection must expose normal function candidates without claiming executable TLS/init support.
+ auto withInit=fixture(true);
+ auto put=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;++i)withInit.at(p+i)=uint8_t(v>>(8*i));};
+ put(128+68,224);
+ try{load_vita(withInit,0x81001000u,true);return 6;}catch(const std::runtime_error&){}
+ auto inspected=load_vita(withInit,0x81001000u,true,true);
+ if(!inspected.inspectionOnly||inspected.image.entry!=0x810010e0u||inspected.symbols.size()!=1||inspected.symbols[0].nid!=0x2468)return 7;
+ try{link_modules({a,inspected});return 8;}catch(const std::runtime_error&){}
+ // Add one TLS export with tables in mapped space. Execution mode must still reject it.
+ put(128+68,0);put(128+108,1);
+ try{load_vita(withInit,0x81001000u,true);return 9;}catch(const std::runtime_error&){}
+ auto inspectedTls=load_vita(withInit,0x81001000u,true,true);
+ if(inspectedTls.tlsExportCount!=1||inspectedTls.symbols.size()!=1)return 10;
+ try{link_modules({a,inspectedTls});return 11;}catch(const std::runtime_error&){}
  generate_module(result,argv[1]);std::cout<<"Original SCE pair linked by library/NID\n";
 }
