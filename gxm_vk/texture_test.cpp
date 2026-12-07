@@ -11,6 +11,8 @@ int main(){
  d={1,1,0x05001000,Layout::Linear};p.assign(texture_bytes(d),0);p[1]=0xf8;c=decode_texture(d,p);if(c[0]!=1||c[2]!=0)return 4;
  d.format=0x0b000000;p.assign(texture_bytes(d),0);p[1]=0x40;c=decode_texture(d,p);if(c[0]!=2)return 5;
  d.format=0x12000000;p.assign(texture_bytes(d),0);p[3]=0xc0;c=decode_texture(d,p);if(c[0]!=-2)return 6;
+ auto words=texture_words({4,2,0x0c001000,Layout::Swizzled},0x1000);auto desc=texture_desc(words);
+ if(desc.width!=4||desc.height!=2||desc.format!=0x0c001000||desc.layout!=Layout::Swizzled||words[2]!=0x1000)return 9;
  try{decode_texture(d,{});return 7;}catch(const std::runtime_error&){}
  try{texture_bytes({3,2,0,Layout::Swizzled});return 8;}catch(const std::runtime_error&){}
 }

@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <stdexcept>
 #include <initializer_list>
+#include <sstream>
+#include <iomanip>
 namespace pitaya::gxm {
 namespace {
 struct Writer{
@@ -30,7 +32,7 @@ std::vector<uint32_t> shader(bool fragment,const std::array<float,4>& color){
  s.op(62,{out,value});s.op(253,{});s.op(56,{});return s.finish();
 }
 }
-std::vector<uint32_t> translate_spirv(const Program& p){
+static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;
  if(!p.secondary.empty())throw std::runtime_error("USSE secondary programs unsupported");
  if(frag){if(!p.parameters.empty())throw std::runtime_error("USSE fragment inputs/uniforms unsupported");}
@@ -57,5 +59,12 @@ std::vector<uint32_t> translate_spirv(const Program& p){
  }
  if(!phase||!moved||(!frag&&!emit))throw std::runtime_error("incomplete USSE shader");
  return shader(frag,color);
+}
+std::vector<uint32_t> translate_spirv(const Program& p){
+ try{return translate_impl(p);}catch(const std::exception& e){
+  std::ostringstream out;out<<e.what()<<"; USSE dump (max 64 words per stream)"<<std::hex<<std::setfill('0');
+  for(auto* stream:{&p.primary,&p.secondary}){out<<(stream==&p.primary?" primary:":" secondary:");for(size_t i=0;i<stream->size()&&i<64;++i)out<<' '<<std::setw(16)<<(*stream)[i];if(stream->size()>64)out<<" ...";}
+  throw std::runtime_error(out.str());
+ }
 }
 }

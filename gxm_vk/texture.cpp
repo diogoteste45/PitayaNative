@@ -18,6 +18,20 @@ size_t pixel(TextureDesc d,unsigned x,unsigned y){
 }
 float half(uint16_t h){unsigned e=(h>>10)&31,f=h&1023;float v=e==31?(f?NAN:INFINITY):e?std::ldexp(float(1024+f),int(e)-25):std::ldexp(float(f),-24);return h&0x8000?-v:v;}
 }
+std::array<uint32_t,4> texture_words(TextureDesc d,uint32_t data){
+ texture_bytes(d);if(!data||(data&3))throw std::runtime_error("texture address alignment");
+ uint32_t type=d.layout==Layout::Linear?0x60000000u:d.layout==Layout::Tiled?0x80000000u:0u;
+ uint32_t wh=d.layout==Layout::Swizzled?(std::countr_zero(d.width)<<16)|std::countr_zero(d.height):((d.width-1)<<12)|(d.height-1);
+ return {(2u<<3)|(2u<<6)|(31u<<21),type|(d.format&0x1f000000u)|wh,data,0x80000000u|((d.format&0x7000u)<<16)};
+}
+TextureDesc texture_desc(std::array<uint32_t,4> w){
+ auto type=w[1]&0xe0000000u;
+ if(type!=0&&type!=0x60000000u&&type!=0x80000000u)throw std::runtime_error("texture layout unsupported");
+ if((w[0]>>17&15)!=0)throw std::runtime_error("mip chain unsupported");
+ TextureDesc d{(w[1]>>12&4095)+1,(w[1]&4095)+1,(w[1]&0x1f000000u)|((w[3]>>16)&0x7000u),type==0?Layout::Swizzled:type==0x60000000u?Layout::Linear:Layout::Tiled};
+ if(type==0){d.width=1u<<(w[1]>>16&15);d.height=1u<<(w[1]&15);}
+ texture_bytes(d);return d;
+}
 size_t texture_bytes(TextureDesc d){
  if(!d.width||!d.height||d.width>4096||d.height>4096)throw std::runtime_error("texture size");
  if(d.layout==Layout::Swizzled&&(!std::has_single_bit(d.width)||!std::has_single_bit(d.height)))throw std::runtime_error("non-power-of-two swizzled texture");
