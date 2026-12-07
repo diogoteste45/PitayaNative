@@ -54,6 +54,20 @@ struct State {
   uint32_t sub(uint32_t a,uint32_t b,bool flags){
     uint32_t x=a-b;if(flags){nz(x);c=a>=b;v=(((a^b)&(a^x))>>31)!=0;}return x;
   }
+  uint32_t shift(uint32_t x,uint32_t count,unsigned kind,bool set,bool byReg){
+    if(byReg)count&=255u;
+    bool carry=c;uint32_t result=x;
+    if(kind==4){result=(uint32_t(c)<<31)|(x>>1);carry=x&1;}
+    else if(count){
+      switch(kind){
+        case 0:carry=count<=32?((x>>(32-count))&1):false;result=count<32?x<<count:0;break;
+        case 1:carry=count<=32?((x>>(count-1))&1):false;result=count<32?x>>count:0;break;
+        case 2:{bool sign=x>>31;carry=count>=32?sign:((x>>(count-1))&1);result=count>=32?(sign?UINT32_MAX:0):((x>>count)|(sign?(UINT32_MAX<<(32-count)):0));break;}
+        case 3:{unsigned n=count&31;result=n?((x>>n)|(x<<(32-n))):x;carry=result>>31;break;}
+      }
+    }
+    if(set){c=carry;nz(result);}return result;
+  }
   bool valid(uint32_t a){return mem&&a>=base&&uint64_t(a)-base<=size&&size-(a-base)>=4;}
   uint32_t load(uint32_t a){if(!valid(a)){fault=true;return 0;}auto p=mem+(a-base);return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);}
   void store(uint32_t a,uint32_t x){if(!valid(a)){fault=true;return;}auto p=mem+(a-base);for(unsigned i=0;i<4;++i)p[i]=uint8_t(x>>(8*i));}
@@ -79,6 +93,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols){
       for(const auto& r:image.regions)if((r.flags&1)&&(n.address&~1u)>=r.base&&uint64_t(n.address&~1u)-r.base<r.data.size())pending.insert(n.address);
     }
   }
+  for(const auto& [address,n]:imports)pending.insert(n.address);
   auto enqueue=[&](uint32_t a){if(!cases.contains(a))pending.insert(a);};
   while(!pending.empty()){
     uint32_t key=*pending.begin();pending.erase(pending.begin());
@@ -90,13 +105,13 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols){
       continue;
     }
     auto r=std::find_if(image.regions.begin(),image.regions.end(),[&](const Region& a){return (a.flags&1)&&pc>=a.base&&uint64_t(pc)-a.base<a.data.size();});
-    if(r==image.regions.end())throw std::runtime_error("CFG target outside executable segment");
+    if(r==image.regions.end())throw std::runtime_error(fmt::format("CFG target outside executable segment at {:08x}",key));
     const uint8_t* data=r->data.data()+(pc-r->base);size_t left=r->data.size()-(pc-r->base);uint64_t addr=pc;
-    Ins ins{cs_malloc(d.h)};if(!ins.p||!cs_disasm_iter(d.h,&data,&left,&addr,ins.p)||addr>UINT32_MAX)throw std::runtime_error("CFG decode failed");
+    Ins ins{cs_malloc(d.h)};if(!ins.p||!cs_disasm_iter(d.h,&data,&left,&addr,ins.p)||addr>UINT32_MAX)throw std::runtime_error(fmt::format("CFG decode failed at {:08x}",key));
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=ins.p->detail->arm;auto id=ins.p->id;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {}",pc,ins.p->mnemonic));};
-    if(id==ARM_INS_IT||(a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP))fail();
+    if(id==ARM_INS_IT||(a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM))fail();
     auto cond=condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
@@ -125,6 +140,32 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols){
       }
       op+="s.r[13]"+std::string(pop?"+=":"-=")+std::to_string(4*a.op_count)+"u;"+target+"}";
       if(!target.empty())falls=cond!="true";
+    }
+    else if((id==ARM_INS_LDM||id==ARM_INS_STM)&&a.op_count>=2){
+      if(a.operands[0].type!=ARM_OP_REG||a.operands[0].reg==ARM_REG_PC)fail();
+      auto base=reg(a.operands[0].reg);bool load=id==ARM_INS_LDM;op="{auto addr="+base+";";
+      for(unsigned i=1;i<a.op_count;++i){
+        const auto& item=a.operands[i];
+        if(item.type!=ARM_OP_REG||item.reg==ARM_REG_PC||(a.writeback&&item.reg==a.operands[0].reg))fail();
+        if(load)op+="{auto v=s.load(addr);if(s.fault)return finish(-2);"+reg(item.reg)+"=v;}";
+        else op+="s.store(addr,"+reg(item.reg)+");if(s.fault)return finish(-2);";
+        op+="addr+=4;";
+      }
+      if(a.writeback)op+=base+"=addr;";op+="}";
+    }
+    else if(id==ARM_INS_LSL||id==ARM_INS_LSR||id==ARM_INS_ASR||id==ARM_INS_ROR||id==ARM_INS_RRX){
+      auto dest=dst();unsigned kind=id==ARM_INS_LSL?0:id==ARM_INS_LSR?1:id==ARM_INS_ASR?2:id==ARM_INS_ROR?3:4;
+      std::string src,count;bool byReg=false;
+      if(kind==4&&a.op_count==2){src=val(1);count="1u";}
+      else if(a.op_count==3){src=val(1);count=val(2);byReg=a.operands[2].type==ARM_OP_REG;}
+      else if(a.op_count==2 && a.operands[1].type==ARM_OP_REG && a.operands[1].shift.type!=ARM_SFT_INVALID){
+        const auto& shift=a.operands[1].shift;
+        src=reg(a.operands[1].reg);
+        byReg=shift.type==ARM_SFT_LSL_REG||shift.type==ARM_SFT_LSR_REG||shift.type==ARM_SFT_ASR_REG||shift.type==ARM_SFT_ROR_REG;
+        count=byReg?reg(shift.value):std::to_string(shift.value)+"u";
+      }else if(a.op_count==2&&kind!=4){src=dest;count=val(1);byReg=a.operands[1].type==ARM_OP_REG;}
+      else fail();
+      op=fmt::format("{}=s.shift({},{},{}u,{},{});",dest,src,count,kind,a.update_flags?"true":"false",byReg?"true":"false");
     }
     else if(id==ARM_INS_MUL&&(a.op_count==2||a.op_count==3)){
       auto dest=dst();op=dest+"="+(a.op_count==2?dest:val(1))+"*"+val(a.op_count-1)+";";
