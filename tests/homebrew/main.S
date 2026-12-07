@@ -1,5 +1,6 @@
 .syntax unified
 .arm
+.fpu neon
 .text
 .align 2
 .global module_start
@@ -30,6 +31,9 @@ module_start:
   bl sceKernelDelayThread
   bl sceKernelGetSystemTimeWide
   bl integer_probe
+  cmp r0,#0
+  bne fail
+  bl fp_probe
   cmp r0,#0
   bne fail
   ldr r0,=framebuffer
@@ -133,6 +137,53 @@ int_fail:
 int_done:
   add sp,sp,#20
   pop {r4-r7,pc}
+ .align 2
+fp_probe:
+  sub sp,sp,#16
+  mov r0,#3
+  vmov s0,r0
+  vcvt.f32.s32 s0,s0
+  mov r0,#4
+  vmov s1,r0
+  vcvt.f32.s32 s1,s1
+  vmul.f32 s2,s0,s1
+  vadd.f32 s2,s2,s1
+  vsqrt.f32 s2,s2
+  vcmp.f32 s2,s1
+  vmrs APSR_nzcv,fpscr
+  bne fp_fail
+  vcvt.s32.f32 s3,s2
+  vmov r0,s3
+  cmp r0,#4
+  bne fp_fail
+  vstr s2,[sp]
+  vldr s4,[sp]
+  vcmp.f32 s4,s1
+  vmrs APSR_nzcv,fpscr
+  bne fp_fail
+  mov r0,#3
+  vdup.32 q0,r0
+  mov r0,#7
+  vdup.32 q1,r0
+  vadd.i32 q2,q0,q1
+  vmul.i32 q2,q2,q0
+  vst1.32 {d4,d5},[sp]
+  ldr r0,[sp,#12]
+  cmp r0,#30
+  bne fp_fail
+  vld1.32 {d0,d1},[sp]
+  vadd.i32 q1,q0,q0
+  vst1.32 {d2,d3},[sp]
+  ldr r0,[sp,#8]
+  cmp r0,#60
+  bne fp_fail
+  mov r0,#0
+  b fp_done
+fp_fail:
+  mov r0,#96
+fp_done:
+  add sp,sp,#16
+  bx lr
 .ltorg
 .data
 .align 2
