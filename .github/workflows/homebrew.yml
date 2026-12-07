@@ -24,7 +24,7 @@ jobs:
           path: generated/sdk/aot/coverage.txt
       - name: Build and execute generated code
         run: |
-          c++ -std=c++20 -pthread -Ihle -Iengine engine/sdk_test.cpp engine/bridge.cpp hle/runtime.cpp hle/kernel.cpp generated/sdk/aot/guest.cpp -o build/sdk-test
+          c++ -std=c++20 -pthread -Ihle -Iengine engine/sdk_test.cpp engine/bridge.cpp hle/runtime.cpp hle/kernel.cpp hle/gxm_runtime.cpp gxm_vk/gxp.cpp gxm_vk/usse.cpp generated/sdk/aot/guest.cpp -o build/sdk-test
           build/sdk-test
       - uses: actions/upload-artifact@v4
         with:

@@ -1,5 +1,6 @@
 #pragma once
 #include "runtime.hpp"
+#include "gxm_runtime.hpp"
 #include <memory>
 #include <stdexcept>
 #include <fstream>
@@ -32,6 +33,7 @@ class Kernel {
 public:
   Imports imports;
   Memory memory;
+  Gxm gxm;
   Controller controller;
   Display display;
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};

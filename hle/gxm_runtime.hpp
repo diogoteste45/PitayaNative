@@ -1,0 +1,27 @@
+#pragma once
+#include "runtime.hpp"
+#include "../gxm_vk/draw.hpp"
+#include "../gxm_vk/gxp.hpp"
+#include <map>
+#include <set>
+namespace pitaya::hle {
+// A deliberately restricted, single-context GXM command capture backend.
+// Guest render target memory is not updated; only host presentation is supported.
+class Gxm {
+ Memory& mem;
+ std::mutex mutex;
+ uint32_t next=0x10000,context=0,patcher=0,target=0,vs=0,fs=0,stream=0;
+ uint32_t width=0,height=0,surface=0,sceneSync=0;
+ bool initialized=false,scene=false,ended=false;
+ std::map<uint32_t,gxm::Program> programs;
+ std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
+ std::set<uint32_t> syncs;
+ uint32_t word(uint32_t p);
+ void put(uint32_t p,uint32_t x);
+ uint32_t handle();
+public:
+ gxm::Draw draw;
+ explicit Gxm(Memory& m):mem(m){}
+ int32_t invoke(uint32_t nid,std::span<const uint32_t> a);
+};
+}

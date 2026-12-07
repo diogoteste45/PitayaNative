@@ -34,7 +34,7 @@ int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  }catch(...){return io_error(EBADF);}
 }
 std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
-Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes){
+Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes),gxm(memory){
   imports.set_logger(logger);
   auto bind=[&](uint32_t nid,const char* name,size_t argc,auto fn){
     imports.name(nid,name);
@@ -106,12 +106,23 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0x7595D9AA,"sceKernelExitProcess");
   imports.name(0xC053DC6B,"_sceKernelExitProcessForUser");
   imports.name(0x0FB972F9,"sceKernelGetThreadId");
-  imports.name(0xB0F1E4EC,"sceGxmInitialize");
-  imports.name(0xE84CE5B4,"sceGxmCreateContext");
-  imports.name(0x8734FF4E,"sceGxmBeginScene");
-  imports.name(0xFE300E2F,"sceGxmEndScene");
-  imports.name(0xBC059AFC,"sceGxmDraw");
-  imports.name(0xEC5C26B5,"sceGxmDisplayQueueAddEntry");
+  bind(0xB0F1E4EC,"sceGxmInitialize",1,[this](auto a){return gxm.invoke(0xB0F1E4EC,a);});
+  bind(0xE84CE5B4,"sceGxmCreateContext",2,[this](auto a){return gxm.invoke(0xE84CE5B4,a);});
+  bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});
+  bind(0x5032658,"sceGxmShaderPatcherCreate",2,[this](auto a){return gxm.invoke(0x5032658,a);});
+  bind(0x2B528462,"sceGxmShaderPatcherRegisterProgram",3,[this](auto a){return gxm.invoke(0x2B528462,a);});
+  bind(0xB7BBA6D5,"sceGxmShaderPatcherCreateVertexProgram",7,[this](auto a){return gxm.invoke(0xB7BBA6D5,a);});
+  bind(0x4ED2E49D,"sceGxmShaderPatcherCreateFragmentProgram",7,[this](auto a){return gxm.invoke(0x4ED2E49D,a);});
+  bind(0xED0F6E25,"sceGxmColorSurfaceInit",9,[this](auto a){return gxm.invoke(0xED0F6E25,a);});
+  bind(0x6A6013E1,"sceGxmSyncObjectCreate",1,[this](auto a){return gxm.invoke(0x6A6013E1,a);});
+  bind(0x31FF8ABD,"sceGxmSetVertexProgram",2,[this](auto a){return gxm.invoke(0x31FF8ABD,a);});
+  bind(0xAD2F48D9,"sceGxmSetFragmentProgram",2,[this](auto a){return gxm.invoke(0xAD2F48D9,a);});
+  bind(0x895DF2E9,"sceGxmSetVertexStream",3,[this](auto a){return gxm.invoke(0x895DF2E9,a);});
+  bind(0x8734FF4E,"sceGxmBeginScene",8,[this](auto a){return gxm.invoke(0x8734FF4E,a);});
+  bind(0xDBA33160,"_sceGxmBeginScene",8,[this](auto a){return gxm.invoke(0xDBA33160,a);});
+  bind(0xBC059AFC,"sceGxmDraw",5,[this](auto a){return gxm.invoke(0xBC059AFC,a);});
+  bind(0xFE300E2F,"sceGxmEndScene",3,[this](auto a){return gxm.invoke(0xFE300E2F,a);});
+  bind(0xEC5C26B5,"sceGxmDisplayQueueAddEntry",3,[this](auto a){return gxm.invoke(0xEC5C26B5,a);});
   imports.name(0xC0FAF6A3,"sceKernelCreateThreadForUser");
   imports.name(0xC30B1745,"_sceKernelStartThread");
   bind(0xB9D5EBDE,"sceKernelAllocMemBlock",4,[this](auto a)->int32_t{
