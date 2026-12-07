@@ -1,0 +1,18 @@
+#include "bridge.hpp"
+#include <vector>
+#include <iostream>
+using namespace pitaya::engine;
+extern "C" uint32_t pitaya_guest_base();
+extern "C" size_t pitaya_guest_size(),pitaya_guest_heap();
+extern "C" bool pitaya_guest_init(uint8_t*,size_t);
+extern "C" int pitaya_guest_run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
+int main(){
+ std::string logs;Bridge bridge([&](auto s){logs+=s+"\n";});
+ std::vector<uint8_t> memory(pitaya_guest_size());
+ if(!pitaya_guest_init(memory.data(),memory.size()))return 1;
+ auto base=pitaya_guest_base();bridge.attach(memory.data(),base,memory.size(),pitaya_guest_heap());
+ uint32_t r[16]{},f=0;r[13]=base+uint32_t(memory.size())-16;r[14]=0xffffffff;
+ auto status=pitaya_guest_run(r,&f,memory.data(),base,memory.size(),1000,0,Bridge::call,&bridge);
+ std::cout<<logs<<"status="<<status<<" r0="<<r[0]<<"\n";
+ return status||r[0]!=0xffffffffu||logs.find("call _sceKernelCreateSema")==std::string::npos||logs.find("call _sceKernelWaitSema")==std::string::npos||logs.find("unimplemented NID 0xdeadbeef")==std::string::npos;
+}

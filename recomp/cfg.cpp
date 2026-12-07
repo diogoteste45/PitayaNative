@@ -96,7 +96,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols){
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=ins.p->detail->arm;auto id=ins.p->id;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {}",pc,ins.p->mnemonic));};
-    if(id==ARM_INS_IT||a.writeback)fail();
+    if(id==ARM_INS_IT||(a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP))fail();
     auto cond=condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
@@ -110,6 +110,26 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols){
     }
     else if(id==ARM_INS_B&&a.op_count==1&&a.operands[0].type==ARM_OP_IMM){auto target=(uint32_t(a.operands[0].imm)&~1u)|uint32_t(thumb);enqueue(target);op=go(target);falls=cond!="true";}
     else if(id==ARM_INS_NOP){}
+    else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
+      auto dest=dst();op=dest+"="+(id==ARM_INS_MOVT?"("+dest+"&65535u)|("+val(1)+"<<16)":val(1))+";";
+    }
+    else if((id==ARM_INS_PUSH||id==ARM_INS_POP)&&a.op_count){
+      bool pop=id==ARM_INS_POP;op="{uint32_t addr=s.r[13]"+std::string(pop?"":"-"+std::to_string(4*a.op_count)+"u")+";";
+      std::string target;
+      for(unsigned i=0;i<a.op_count;++i){
+        auto& item=a.operands[i];if(item.type!=ARM_OP_REG)fail();
+        if(item.reg==ARM_REG_PC){if(!pop||i+1!=a.op_count)fail();target="pc=target;break;";op+="auto target=s.load(addr);if(s.fault)return finish(-2);";}
+        else if(pop)op+="{auto v=s.load(addr);if(s.fault)return finish(-2);"+reg(item.reg)+"=v;}";
+        else op+="s.store(addr,"+reg(item.reg)+");if(s.fault)return finish(-2);";
+        op+="addr+=4;";
+      }
+      op+="s.r[13]"+std::string(pop?"+=":"-=")+std::to_string(4*a.op_count)+"u;"+target+"}";
+      if(!target.empty())falls=cond!="true";
+    }
+    else if(id==ARM_INS_MUL&&(a.op_count==2||a.op_count==3)){
+      auto dest=dst();op=dest+"="+(a.op_count==2?dest:val(1))+"*"+val(a.op_count-1)+";";
+      if(a.update_flags)op+="s.nz("+dest+");";
+    }
     else if(id==ARM_INS_MOV&&a.op_count==2){auto dest=dst();op=dest+"="+val(1)+";";if(a.update_flags)op+="s.nz("+dest+");";}
     else if((id==ARM_INS_ADD||id==ARM_INS_SUB)&&(a.op_count==2||a.op_count==3)){
       auto dest=dst();auto lhs=a.op_count==2?dest:val(1);auto rhs=val(a.op_count-1);
@@ -117,7 +137,9 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols){
     }else if(id==ARM_INS_CMP&&a.op_count==2){op="s.sub("+val(0)+","+val(1)+",true);";}
     else if((id==ARM_INS_LDR||id==ARM_INS_STR)&&a.op_count==2&&a.operands[1].type==ARM_OP_MEM){
       const auto& m=a.operands[1];if(m.mem.index!=ARM_REG_INVALID||m.shift.type!=ARM_SFT_INVALID)fail();
-      auto address=reg(m.mem.base)+"+"+std::to_string(uint32_t(m.mem.disp))+"u";
+      if(a.writeback)fail();
+      auto base=m.mem.base==ARM_REG_PC?std::to_string(thumb?((pc+4)&~3u):(pc+8))+"u":reg(m.mem.base);
+      auto address=base+"+"+std::to_string(uint32_t(m.mem.disp))+"u";
       if(id==ARM_INS_LDR)op="{auto value=s.load("+address+");if(s.fault)return finish(-2);"+dst()+"=value;}";
       else op="s.store("+address+","+dst()+");if(s.fault)return finish(-2);";
     }else fail();
@@ -135,5 +157,27 @@ static void emit(const std::string& code,const std::filesystem::path& dir){
   if(!(cpp<<code)||!(cm<<"cmake_minimum_required(VERSION 3.22)\nproject(guest LANGUAGES CXX)\nadd_library(guest SHARED guest.cpp)\n"))throw std::runtime_error("cannot emit");
 }
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir){emit(lift(image,{}),dir);}
-void generate_module(VitaModule& module,const std::filesystem::path& dir){emit(lift(module.image,module.symbols),dir);}
+void generate_module(VitaModule& module,const std::filesystem::path& dir){
+  auto code=lift(module.image,module.symbols);
+  uint64_t low=UINT32_MAX,high=0;
+  for(const auto& r:module.image.regions){low=std::min(low,uint64_t(r.base));high=std::max(high,uint64_t(r.base)+r.data.size());}
+  high=(high+4095)&~4095ULL;
+  constexpr uint64_t extra=2*1024*1024;
+  if(high<=low||high-low>32*1024*1024||high+extra>UINT32_MAX)throw std::runtime_error("guest layout exceeds prototype limit");
+  code+="#include <cstring>\n";
+  code+=fmt::format("extern \"C\" uint32_t pitaya_guest_base(){{return {}u;}}\nextern \"C\" size_t pitaya_guest_size(){{return {}u;}}\nextern \"C\" size_t pitaya_guest_heap(){{return {}u;}}\n",low,high-low+extra,high-low);
+  code+="extern \"C\" bool pitaya_guest_init(uint8_t* mem,size_t size){if(!mem||size!=pitaya_guest_size())return false;std::memset(mem,0,size);\n";
+  for(const auto& r:module.image.regions){
+    for(size_t i=0;i<r.data.size();){
+      if(!r.data[i]){++i;continue;}
+      size_t end=i+1;while(end<r.data.size()&&end-i<256&&r.data[end])++end;
+      code+="{static const uint8_t data[]={";
+      for(size_t k=i;k<end;++k)code+=std::to_string(r.data[k])+",";
+      code+=fmt::format("}};std::memcpy(mem+{}u,data,sizeof data);}}\n",uint64_t(r.base)-low+i);
+      i=end;
+      if(code.size()>64*1024*1024)throw std::runtime_error("generated image source limit");
+    }
+  }
+  code+="return true;}\n";emit(code,dir);
+}
 }
