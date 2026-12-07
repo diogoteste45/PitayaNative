@@ -289,13 +289,13 @@ bool Triangle::verify_solid(unsigned channel)const{
 void Triangle::set_matrix(const std::array<float,16>& matrix){if(!p->guestDraw.matrixEnabled)throw std::runtime_error("matrix shader not bound");p->guestDraw.matrix=matrix;}
 std::vector<uint8_t> Triangle::pixels()const{return p->readbackPixels;}
 std::string Triangle::device_info() const{return p->deviceInfo;}
-bool Triangle::verify_cube() const{
- if(!p->guestDraw.depthEnabled||p->guestDraw.indices.size()!=36||p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
+bool Triangle::verify_cube(unsigned channel) const{
+ if(channel>2||!p->guestDraw.depthEnabled||p->guestDraw.indices.size()!=36||p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
  // The nearest face is red and is submitted before the far blue face.
  // The centre must stay red only if depth ordering is effective.
  for(int dx:{-1,0,1})for(int dy:{-1,0,1}){
   size_t x=p->extent.width/2+dx*int(p->extent.width/20),y=p->extent.height/2+dy*int(p->extent.height/20),off=(y*p->extent.width+x)*4;
-  if(p->readbackPixels[off]<250||p->readbackPixels[off+1]>4||p->readbackPixels[off+2]>4)return false;
+  for(unsigned c=0;c<3;++c)if(std::abs(int(p->readbackPixels[off+c])-(c==channel?255:0))>4)return false;
  }
  return true;
 }

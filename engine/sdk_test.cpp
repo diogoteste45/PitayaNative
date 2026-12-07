@@ -48,7 +48,7 @@ static std::vector<uint32_t> cube_reference(const pitaya::gxm::Draw& d){
  return pixels;
 }
 int main(int argc,char** argv){
- unsigned mode=argc>=2?unsigned(std::stoi(argv[1])):0;if(mode>7)return 1;
+ unsigned mode=argc>=2?unsigned(std::stoi(argv[1])):0;if(mode>9)return 1;
  unsigned input=argc>=3?unsigned(std::stoi(argv[2])):0;
  std::string logs;Bridge bridge([&](auto s){logs+=s+"\n";});
  std::vector<uint8_t> memory(pitaya_guest_size());
@@ -88,6 +88,13 @@ int main(int argc,char** argv){
   }
   if(ok)std::cout<<"SDK 12 guest matrix updates captured with unchanged cube geometry\n";
   return status||r[0]||!ok||logs.find("call sceGxmSetUniformDataF")==std::string::npos||logs.find("call sceGxmSetVertexDefaultUniformBuffer")==std::string::npos;
+ }
+ if(mode==8||mode==9){
+  const auto& d=bridge.kernel.gxm.draw;unsigned w=mode==8?16:8,channel=mode==8?2:0;
+  bool ok=d.queued&&d.depthEnabled&&d.indices.size()==36&&d.texWidth==w&&d.texHeight==8&&d.texRgba.size()==w*8*4;
+  for(size_t i=0;ok&&i<d.texRgba.size();++i)if(d.texRgba[i]!=(i%4==channel||i%4==3?255:0))ok=false;
+  if(ok)std::cout<<"SDK PVRTC"<<(mode==8?2:4)<<"bpp GXM upload RGBA pixels verified\n";
+  return status||r[0]||!ok||logs.find("call sceGxmTextureInitSwizzled")==std::string::npos||logs.find("call sceGxmSetFragmentTexture")==std::string::npos;
  }
  if(mode==5){
   const auto& g=bridge.kernel.gxm.draw;

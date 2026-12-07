@@ -40,10 +40,11 @@ void command(android_app* app,int32_t cmd){
           pitaya::engine::log("SDK GXM matrix cube two GPU frames verified; changed pixels="+std::to_string(changed));
           s.frame=2;
         }
-        else if(s.sdk==2||s.sdk==4||s.sdk==5){
+        else if(s.sdk==2||s.sdk==4||s.sdk==5||s.sdk==8||s.sdk==9){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw));
           pitaya::engine::log(s.triangle->device_info());s.triangle->draw();if(s.sdk==4){if(!s.triangle->verify_quad())throw std::runtime_error("GXM textured quad pixel mismatch");pitaya::engine::log("SDK GXM textured quad GPU pixels verified (4 quadrants)");}
           else if(s.sdk==5){if(!s.triangle->verify_cube())throw std::runtime_error("GXM cube depth pixel mismatch");pitaya::engine::log("SDK GXM static cube depth pixels verified");}
+          else if(s.sdk==8||s.sdk==9){if(!s.triangle->verify_cube(s.sdk==8?2:0))throw std::runtime_error("PVRTC GXM GPU pixel mismatch");pitaya::engine::log("SDK PVRTC"+std::to_string(s.sdk==8?2:4)+"bpp GXM GPU pixels verified");}
           else pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
         }else{
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));

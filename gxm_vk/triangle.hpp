@@ -23,6 +23,6 @@ public:
   std::vector<uint8_t> pixels() const;
   std::string device_info() const;
   bool verify_quad() const;
-  bool verify_cube() const;
+  bool verify_cube(unsigned channel=0) const;
 };
 }

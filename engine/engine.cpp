@@ -79,6 +79,11 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
     if(mode==6)ok=ok&&bridge.kernel.gxm.capturedFrames.size()==12&&bridge.kernel.gxm.draw.matrixEnabled;
     if(mode==5)ok=ok&&bridge.kernel.gxm.draw.depthEnabled&&bridge.kernel.gxm.draw.depthWrite&&bridge.kernel.gxm.draw.indices.size()==36&&bridge.kernel.gxm.draw.texRgba.size()==16;
     if(mode==4)ok=ok&&bridge.kernel.gxm.draw.texRgba.size()==16&&trace.find("call sceGxmSetFragmentTexture")!=std::string::npos;
+    if(mode==8||mode==9){
+      const auto& d=bridge.kernel.gxm.draw;unsigned w=mode==8?16:8,channel=mode==8?2:0;
+      ok=ok&&d.depthEnabled&&d.texWidth==w&&d.texHeight==8&&d.texRgba.size()==w*8*4&&trace.find("call sceGxmTextureInitSwizzled")!=std::string::npos;
+      for(size_t i=0;ok&&i<d.texRgba.size();++i)if(d.texRgba[i]!=(i%4==channel||i%4==3?255:0))ok=false;
+    }
     if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;frameOut->draw=bridge.kernel.gxm.draw;frameOut->frames=std::move(bridge.kernel.gxm.capturedFrames);}
   }
   else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;

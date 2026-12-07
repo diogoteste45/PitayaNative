@@ -29,7 +29,8 @@ class VulkanActivity : GameActivity() {
     override fun onPause(){if(inputMode){pressed=false;touchBits=0;sendInput()};super.onPause()}
     override fun onCreate(savedInstanceState:Bundle?) {
         inputMode=intent.getBooleanExtra("sdkInput",false)
-        nativeSetSdkMode(if(inputMode) 7 else if(intent.getBooleanExtra("sdkRotation",false)) 6 else if(intent.getBooleanExtra("sdkCube",false)) 5 else if(intent.getBooleanExtra("sdkAudio",false)) 3 else if(intent.getBooleanExtra("sdkTextured",false)) 4 else if(intent.getBooleanExtra("sdkGxm",false)) 2 else if(intent.getBooleanExtra("sdkGuest",false)) 1 else 0)
+        val pvrtc=intent.getIntExtra("sdkPvrtc",0)
+        nativeSetSdkMode(if(pvrtc==2) 8 else if(pvrtc==4) 9 else if(inputMode) 7 else if(intent.getBooleanExtra("sdkRotation",false)) 6 else if(intent.getBooleanExtra("sdkCube",false)) 5 else if(intent.getBooleanExtra("sdkAudio",false)) 3 else if(intent.getBooleanExtra("sdkTextured",false)) 4 else if(intent.getBooleanExtra("sdkGxm",false)) 2 else if(intent.getBooleanExtra("sdkGuest",false)) 1 else 0)
         super.onCreate(savedInstanceState)
     }
     companion object { init { System.loadLibrary("pitaya_engine");System.loadLibrary("pitaya_android") } }

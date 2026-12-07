@@ -137,6 +137,30 @@ class SdkFrameTest {
             assertTrue(trace,trace.contains("SDK GXM matrix cube two GPU frames verified"))
         }
     }
+    @Test fun pvrtcGuestUploadGpuReadback(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val file=File(context.filesDir,"pitaya-engine.log")
+        for(bpp in listOf(2,4)){
+            val offset=file.length().toInt()
+            ActivityScenario.launch<VulkanActivity>(Intent(context,VulkanActivity::class.java).putExtra("sdkPvrtc",bpp)).use {
+                val end=SystemClock.elapsedRealtime()+20000L
+                var trace=""
+                val marker="SDK PVRTC${bpp}bpp GXM GPU pixels verified"
+                while(SystemClock.elapsedRealtime()<end){
+                    val bytes=file.readBytes()
+                    trace=if(bytes.size>=offset)String(bytes,offset,bytes.size-offset,Charsets.UTF_8) else String(bytes,Charsets.UTF_8)
+                    if(trace.contains(marker)||trace.contains("Vulkan error:"))break
+                    SystemClock.sleep(100)
+                }
+                assertTrue(trace,trace.contains("SDK homebrew executed status=0 r0=0"))
+                assertTrue(trace,trace.contains("call sceGxmTextureInitSwizzled"))
+                assertTrue(trace,trace.contains("call sceGxmSetFragmentTexture"))
+                assertTrue(trace,trace.contains(marker))
+            }
+        }
+    }
     @Test fun guestInputColorChanges(){
         assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
         val context=InstrumentationRegistry.getInstrumentation().targetContext

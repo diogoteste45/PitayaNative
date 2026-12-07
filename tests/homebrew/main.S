@@ -52,6 +52,10 @@ module_start:
   beq sdk_quad_only
   cmp r5,#6
   beq sdk_quad_only
+  cmp r5,#8
+  beq sdk_quad_only
+  cmp r5,#9
+  beq sdk_quad_only
   bl gxm_probe
   cmp r0,#0
   bne fail
@@ -617,6 +621,8 @@ quad_probe:
   ldrge r2,=cube_vertices
   ldrlt r2,=quad_vertices
   bl sceGxmSetVertexStream
+  cmp r5,#8
+  bge quad_pvrtc
   ldr r0,=quad_texture
   ldr r1,=quad_pixels
   ldr r2,=0x0c000000
@@ -626,6 +632,22 @@ quad_probe:
   mov r4,#1
   str r4,[sp,#4]
   bl sceGxmTextureInitLinear
+  b quad_texture_done
+quad_pvrtc:
+  ldr r0,=quad_texture
+  cmp r5,#8
+  ldreq r1,=pvrtc2_pixels
+  ldrne r1,=pvrtc4_pixels
+  ldreq r2,=0x80000000
+  ldrne r2,=0x81000000
+  moveq r3,#16
+  movne r3,#8
+  mov r4,#8
+  str r4,[sp,#0]
+  mov r4,#1
+  str r4,[sp,#4]
+  bl sceGxmTextureInitSwizzled
+quad_texture_done:
   cmp r0,#0
   bne quad_fail
   ldr r0,=gxm_context
@@ -1000,6 +1022,17 @@ quad_fragment:
 quad_texture: .space 16
 
 .data
+.balign 4
+# Original PVRTC1 words: A opaque red, B opaque blue. Select B in 2bpp
+# and A in 4bpp; the four words are identical, so the exact RGBA oracle is simple.
+pvrtc2_pixels:
+  .rept 4
+  .word 0xffffffff,0x801ffc00
+  .endr
+pvrtc4_pixels:
+  .rept 4
+  .word 0x00000000,0x801ffc00
+  .endr
 .balign 4
 cube_vertices:
   .float -0.7264672,-0.4600639,0.3322794,1.0000000,0.2500000,0.2500000
