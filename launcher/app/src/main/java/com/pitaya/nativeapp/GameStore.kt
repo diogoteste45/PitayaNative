@@ -30,6 +30,7 @@ class GameStore(private val context: Context) {
         if(game.tree!=null && context.contentResolver.persistedUriPermissions.none{it.uri==game.tree&&it.isReadPermission})return "ACESSO REVOGADO"
         return if(File(game.folder,".analysis-ok").isFile)"ANALISADO" else "IMPORTADO"
     }
+    fun saveRoot(game:Game)=File(context.filesDir,"savedata/"+game.folder.name).apply{check(isDirectory||mkdirs());File(this,"savedata").mkdirs()}
     fun references(tree:Uri)=list().any{it.tree==tree}
     fun <T> withAnalysisInput(game:Game,block:(File,File,Boolean)->T):T{
         val work=File(context.cacheDir,"analysis-"+UUID.randomUUID()).apply{check(mkdirs())}
