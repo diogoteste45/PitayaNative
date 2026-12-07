@@ -343,6 +343,53 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   };
   bind(0xB9336E16,"strchr",2,[=](auto a){return findChar(a,false);});
   bind(0xCEFDD143,"strrchr",2,[=](auto a){return findChar(a,true);});
+  // Original implementations of the bounded guest libc string/memory ABI.
+  // NIDs verified against VitaSDK vita-headers db/360/SceLibc.yml.
+  constexpr uint32_t maxString=1048576u;
+  auto readString=[this](uint32_t address,uint32_t limit,bool requireNul){
+    std::string result;
+    for(uint32_t i=0;i<limit;++i){
+      if(uint64_t(address)+i>UINT32_MAX)throw std::runtime_error("guest string overflow");
+      auto c=memory.view(address+i,1)[0];
+      if(!c)return result;
+      result.push_back(char(c));
+    }
+    if(requireNul)throw std::runtime_error("guest string limit");
+    return result;
+  };
+  bind(0x0D5200CB,"strstr",2,[=](auto a)->int32_t{
+    auto needle=readString(a[1],maxString,true);
+    if(needle.empty())return int32_t(a[0]);
+    auto hay=readString(a[0],maxString,true);
+    auto at=hay.find(needle);
+    return at==std::string::npos?0:int32_t(a[0]+uint32_t(at));
+  });
+  auto appendString=[=,this](auto a,bool bounded)->int32_t{
+    uint32_t limit=bounded?a[2]:maxString;
+    if(limit>maxString)return invalid;
+    auto dest=readString(a[0],maxString,true);
+    auto src=readString(a[1],limit,!bounded);
+    uint64_t bytes=uint64_t(dest.size())+src.size()+1;
+    if(bytes>maxString||uint64_t(a[0])+bytes>uint64_t(UINT32_MAX)+1)return invalid;
+    auto out=memory.view(a[0],size_t(bytes));
+    std::copy(src.begin(),src.end(),out.begin()+dest.size());
+    out[bytes-1]=0;
+    return int32_t(a[0]);
+  };
+  bind(0x1434FA46,"strcat",2,[=](auto a){return appendString(a,false);});
+  bind(0xFBA69BC2,"strncat",3,[=](auto a){return appendString(a,true);});
+  bind(0x2F3E5B16,"memchr",3,[this](auto a)->int32_t{
+    if(!a[2])return 0;
+    if(a[2]>16*1024*1024||uint64_t(a[0])+a[2]>uint64_t(UINT32_MAX)+1)return invalid;
+    auto bytes=memory.view(a[0],a[2]);
+    auto it=std::find(bytes.begin(),bytes.end(),uint8_t(a[1]));
+    return it==bytes.end()?0:int32_t(a[0]+uint32_t(it-bytes.begin()));
+  });
+  bind(0xB6DA8C56,"strnlen_s",2,[=](auto a)->int32_t{
+    if(!a[0]||!a[1])return 0;
+    if(a[1]>maxString)return invalid;
+    return int32_t(readString(a[0],a[1],false).size());
+  });
   auto parseLong=[this](uint32_t address,uint32_t endp,uint32_t radix,bool sign)->int32_t{
     if(endp)memory.view(endp,4);
     if(radix==1||radix>36){putword(memory,errno_slot(),22);if(endp)putword(memory,endp,address);return 0;}
