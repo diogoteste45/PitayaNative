@@ -301,6 +301,11 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       if(a.update_flags)op+="s.n=product>>63;s.z=product==0;";
       op+="}";
     }
+    else if(id==ARM_INS_MLS&&a.op_count==4){
+      // ARMv7 multiply-subtract is modulo 2^32 and leaves NZCV unchanged.
+      for(unsigned i=0;i<4;i++)if(a.operands[i].type!=ARM_OP_REG||a.operands[i].reg==ARM_REG_PC||a.operands[i].reg==ARM_REG_SP||a.operands[i].shift.type!=ARM_SFT_INVALID)fail();
+      op=dst()+"=uint32_t("+val(3)+")-uint32_t("+val(1)+")*uint32_t("+val(2)+");";
+    }
     else if(id==ARM_INS_MLA&&a.op_count==4){auto d=dst();op=d+"="+val(1)+"*"+val(2)+"+"+val(3)+";";if(a.update_flags)op+="s.nz("+d+");";}
     else if((id==ARM_INS_UDIV||id==ARM_INS_SDIV)&&a.op_count==3){op=dst()+"=s.divide("+val(1)+","+val(2)+","+(id==ARM_INS_SDIV?"true":"false")+");";}
     else if((id==ARM_INS_VADD||id==ARM_INS_VSUB||id==ARM_INS_VMUL||id==ARM_INS_VDIV||id==ARM_INS_VSQRT)&&a.op_count==(id==ARM_INS_VSQRT?2:3)){

@@ -83,3 +83,41 @@ jobs:
           name: synthetic-compatibility-report
           path: ${{ runner.temp }}/fixture-output/compatibility.txt
           if-no-files-found: error
+  coverage-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_public_inputs.py
+      - uses: actions/checkout@v4
+        with:
+          ref: a3f0944941c22738d7944dadff4b6c9030642cf2
+          path: baseline-original
+          persist-credentials: false
+      - name: Compare same original MLS fixture against pinned baseline
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+          git -C baseline-original submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+          python3 tools/guest-build/coverage_fixture.py "$RUNNER_TEMP/mls-original.elf"
+          mkdir -p "$RUNNER_TEMP/compare"
+          for version in before after; do
+            src=.
+            if [[ "$version" == before ]]; then src=baseline-original; fi
+            cmake -S "$src" -B "$RUNNER_TEMP/compare-$version" -G Ninja -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$RUNNER_TEMP/compare-$version" --target pitaya-compat --parallel 2
+            "$RUNNER_TEMP/compare-$version/engine/pitaya-compat" "$RUNNER_TEMP/mls-original.elf" "$RUNNER_TEMP/compare/$version.txt"
+          done
+          grep -Fx decoded_instructions=4 "$RUNNER_TEMP/compare/before.txt"
+          grep -Fx lifted_instructions=3 "$RUNNER_TEMP/compare/before.txt"
+          grep -Fx $'1\tmls' "$RUNNER_TEMP/compare/before.txt"
+          grep -Fx decoded_instructions=5 "$RUNNER_TEMP/compare/after.txt"
+          grep -Fx lifted_instructions=5 "$RUNNER_TEMP/compare/after.txt"
+          cat "$RUNNER_TEMP/compare/before.txt" "$RUNNER_TEMP/compare/after.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-mls-coverage-comparison
+          path: ${{ runner.temp }}/compare/*.txt
+          if-no-files-found: error

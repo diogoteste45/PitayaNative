@@ -48,3 +48,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - VitaSDK [GXM public header](https://github.com/vitasdk/vita-headers/blob/master/include/psp2/gxm.h): numeric formats U4U4U4U4 and U1U5U5U5, ABGR/ARGB swizzle definitions. Original packed pixel decoding and independently constructed channel fixtures across linear, swizzled and tiled layouts. No copied implementation.
 
 - VitaSDK public [SceLibKernel NIDs](https://github.com/vitasdk/vita-headers/blob/master/db/360/SceLibKernel.yml), [SceIofilemgr NIDs](https://github.com/vitasdk/vita-headers/blob/master/db/360/SceIofilemgr.yml) and public io/fcntl.h: bounded synchronous rename/rmdir ABI and required low-level option-block sizes. Independent HLE wrappers and mount/path rejection tests; no implementation copied.
+
+- Armv7-A A32/T32 MLS architectural semantics: multiply then subtract modulo 2^32, no NZCV updates. Original encodings tested in native emitted-code fixtures, plus a fixed original ELF compared against a3f0944 in CI. No claim of retail frequency.
