@@ -172,11 +172,29 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Enable real emulator audio with a headless PulseAudio sink
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=pitaya_ci
+          pactl set-default-sink pitaya_ci
+          pactl info
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          QEMU_AUDIO_DRV: pa
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
           script: |
-            trap 'adb logcat -d -s PitayaEngine PitayaVK || true' EXIT
-            gradle --no-daemon -p launcher -PpitayaAbi=x86_64 -PpitayaSdkGuest=true connectedDebugAndroidTest
+            gradle --no-daemon -p launcher -PpitayaAbi=x86_64 -PpitayaSdkGuest=true connectedDebugAndroidTest; result=$?; adb logcat -d -s PitayaEngine PitayaVK PitayaAudio > pitaya-emulator.log || true; exit $result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-android-test-results
+          path: |
+            pitaya-emulator.log
+            launcher/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn

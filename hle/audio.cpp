@@ -3,6 +3,7 @@
 #include <bit>
 #ifdef __ANDROID__
 #include <aaudio/AAudio.h>
+#include <android/log.h>
 #endif
 namespace pitaya::hle {
 namespace { constexpr int32_t err(unsigned n){return int32_t(0x80260000u|n);} }
@@ -15,7 +16,7 @@ struct Audio::Impl {
   bool drain(){
    auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
    while(AAudioStream_getFramesRead(stream)<AAudioStream_getFramesWritten(stream)){
-    if(AAudioStream_getState(stream)==AAUDIO_STREAM_STATE_DISCONNECTED||std::chrono::steady_clock::now()>=end)return false;
+    if(AAudioStream_getState(stream)==AAUDIO_STREAM_STATE_DISCONNECTED||std::chrono::steady_clock::now()>=end){__android_log_print(ANDROID_LOG_ERROR,"PitayaAudio","drain failed state=%d read=%lld written=%lld",int(AAudioStream_getState(stream)),(long long)AAudioStream_getFramesRead(stream),(long long)AAudioStream_getFramesWritten(stream));return false;}
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
    }return true;
   }
@@ -65,7 +66,7 @@ int32_t Audio::output(Memory& mem,uint32_t id,uint32_t address){
  while(written<port.frames){
   auto left=std::chrono::duration_cast<std::chrono::nanoseconds>(deadline-std::chrono::steady_clock::now()).count();if(left<=0)return err(2);
   auto n=AAudioStream_write(port.stream,pcm.data()+size_t(written)*port.channels,port.frames-written,left);
-  if(n<0)return err(2);written+=uint32_t(n);
+  if(n<0){__android_log_print(ANDROID_LOG_ERROR,"PitayaAudio","AAudio write failed: %s",AAudio_convertResultToText(n));return err(2);}written+=uint32_t(n);
  }
 #endif
  p->last=std::move(pcm);return 0;
