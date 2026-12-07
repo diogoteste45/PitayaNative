@@ -28,6 +28,8 @@ class SyntheticTreeProvider:ContentProvider(){
                     Docs.Document.COLUMN_DOCUMENT_ID->"$id/${file.name}"
                     Docs.Document.COLUMN_DISPLAY_NAME->file.name
                     Docs.Document.COLUMN_MIME_TYPE->if(file.isDirectory)Docs.Document.MIME_TYPE_DIR else "application/octet-stream"
+                    Docs.Document.COLUMN_SIZE->file.length()
+                    Docs.Document.COLUMN_LAST_MODIFIED->file.lastModified()
                     else->null
                 }}.toTypedArray())
             }

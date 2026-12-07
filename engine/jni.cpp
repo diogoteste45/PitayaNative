@@ -3,6 +3,7 @@
 #include <array>
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <jni.h>
 #include <exception>
 #include <signal.h>
@@ -44,13 +45,42 @@ extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_GuestProbeService_na
 extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeSafMountProbe(JNIEnv* e,jobject,jobject backend,jstring title,jstring savePath,jstring relative){
   Utf id(e,title),save(e,savePath),rel(e,relative);if(!id.p||!save.p||!rel.p||!backend)return JNI_FALSE;
   auto cls=e->GetObjectClass(backend);auto open=e->GetMethodID(cls,"openReadOnlyFd","(Ljava/lang/String;)I");
-  if(!open){if(e->ExceptionCheck())e->ExceptionClear();return JNI_FALSE;}
+  auto stat=e->GetMethodID(cls,"statReadOnly","(Ljava/lang/String;)[J");
+  auto list=e->GetMethodID(cls,"listReadOnly","(Ljava/lang/String;)[Ljava/lang/String;");
+  if(!open||!stat||!list){if(e->ExceptionCheck())e->ExceptionClear();return JNI_FALSE;}
   try{
-    pitaya::hle::Kernel k(65536);k.mount(save.p,save.p,id.p,[&](const std::string& path){
+    pitaya::hle::AppBackend source;
+    source.open=[&](const std::string& path){
       auto s=e->NewStringUTF(path.c_str());if(!s)return -ENOMEM;
       auto fd=e->CallIntMethod(backend,open,s);e->DeleteLocalRef(s);
       if(e->ExceptionCheck()){e->ExceptionClear();return -EIO;}return int(fd);
-    });
+    };
+    source.stat=[&](const std::string& path,pitaya::hle::AppEntry& entry){
+      auto s=e->NewStringUTF(path.c_str());if(!s)return -ENOMEM;
+      auto arr=static_cast<jlongArray>(e->CallObjectMethod(backend,stat,s));e->DeleteLocalRef(s);
+      if(e->ExceptionCheck()){e->ExceptionClear();return -EIO;}if(!arr)return -EIO;
+      jsize n=e->GetArrayLength(arr);jlong v[3]{};if(n==1||n==3)e->GetLongArrayRegion(arr,0,n,v);e->DeleteLocalRef(arr);
+      if(n==1&&v[0]<0&&v[0]>=-4095)return int(v[0]);
+      if(n!=3||v[0]<0||v[0]>1||v[1]<0||v[2]<0)return -EIO;
+      entry.directory=v[0]!=0;entry.size=uint64_t(v[1]);entry.modified=v[2];return 0;
+    };
+    source.list=[&](const std::string& path,std::vector<pitaya::hle::AppEntry>& out){
+      auto s=e->NewStringUTF(path.c_str());if(!s)return -ENOMEM;
+      auto arr=static_cast<jobjectArray>(e->CallObjectMethod(backend,list,s));e->DeleteLocalRef(s);
+      if(e->ExceptionCheck()){e->ExceptionClear();return -EIO;}if(!arr)return -EIO;
+      auto get=[&](jsize i){auto v=static_cast<jstring>(e->GetObjectArrayElement(arr,i));std::string result;{Utf u(e,v);if(u.p)result=u.p;}if(v)e->DeleteLocalRef(v);return result;};
+      auto parse=[](const std::string& s,int64_t& v){auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();};
+      jsize n=e->GetArrayLength(arr);
+      if(n==1){int64_t err=0;bool ok=parse(get(0),err);e->DeleteLocalRef(arr);return ok&&err<0&&err>=-4095?int(err):-EIO;}
+      if(n%4||n>4096*4){e->DeleteLocalRef(arr);return -EIO;}
+      for(jsize i=0;i<n;i+=4){
+        auto name=get(i),dir=get(i+1);int64_t size=0,modified=0;
+        if(name.empty()||name.size()>255||name.find('/')!=std::string::npos||(dir!="0"&&dir!="1")||!parse(get(i+2),size)||!parse(get(i+3),modified)||size<0||modified<0){e->DeleteLocalRef(arr);return -EIO;}
+        out.push_back({std::move(name),dir=="1",uint64_t(size),modified});
+      }
+      e->DeleteLocalRef(arr);return 0;
+    };
+    pitaya::hle::Kernel k(65536);k.mount(save.p,save.p,id.p,std::move(source));
     auto put=[&](const std::string& s){auto p=k.memory.allocate(s.size()+1,4);auto m=k.memory.view(p,s.size()+1);std::copy(s.begin(),s.end(),m.begin());return p;};
     auto call=[&](uint32_t nid,std::initializer_list<uint32_t> args){return k.imports.invoke(nid,{args.begin(),args.size()});};
     uint32_t buf=k.memory.allocate(4,4);
@@ -67,6 +97,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
     if(call(0x6C60AC61,{put("app0:/eboot.bin"),0x402,0})!=int32_t(0x8001000du))return JNI_FALSE;
     if(call(0x6C60AC61,{put("app0:/__pitaya_missing_fixture__"),1,0})!=int32_t(0x80010002u))return JNI_FALSE;
     if(call(0x6C60AC61,{put("app0:/../eboot.bin"),1,0})!=int32_t(0x8001000du))return JNI_FALSE;
+    auto root=put("app0:/"),meta=k.memory.allocate(0x58,8);
+    if(call(0xBCA5B623,{root,meta}))return JNI_FALSE;
+    auto dir=call(0xA9283DD0,{root});if(dir<1)return JNI_FALSE;
+    auto entry=k.memory.allocate(0x160,8);unsigned seen=0;
+    while(true){auto n=call(0x9C8B6624,{uint32_t(dir),entry});if(n<0)return JNI_FALSE;if(!n)break;if(++seen>4096)return JNI_FALSE;}
+    if(!seen||call(0x422A221A,{uint32_t(dir)}))return JNI_FALSE;
     return JNI_TRUE;
   }catch(...){return JNI_FALSE;}
 }

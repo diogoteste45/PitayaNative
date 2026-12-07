@@ -14,6 +14,13 @@ namespace {
 int32_t io_error(int e){return int32_t(0x80010000u|uint32_t(e));}
 void write_le(std::span<uint8_t> b,size_t at,uint64_t value,unsigned len){for(unsigned i=0;i<len;++i)b[at+i]=uint8_t(value>>(8*i));}
 void date(std::span<uint8_t> b,size_t at,std::time_t t){std::tm tm{};if(!gmtime_r(&t,&tm))return;unsigned v[]={unsigned(tm.tm_year+1900),unsigned(tm.tm_mon+1),unsigned(tm.tm_mday),unsigned(tm.tm_hour),unsigned(tm.tm_min),unsigned(tm.tm_sec)};for(unsigned i=0;i<6;++i)write_le(b,at+2*i,v[i],2);}
+void fill_remote_stat(std::span<uint8_t> out,const AppEntry& entry){
+ std::fill(out.begin(),out.end(),0);
+ write_le(out,0,entry.directory?0010555u:0020444u,4);
+ write_le(out,4,entry.directory?0x10u:0x20u,4);
+ write_le(out,8,entry.directory?0:entry.size,8);
+ if(entry.modified>0)date(out,48,std::time_t(entry.modified));
+}
 constexpr int32_t invalid=int32_t(0x80020005u),waitTimeout=int32_t(0x80028005u),unknownUid=int32_t(0x80028001u);
 uint32_t getword(Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
 void putword(Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
@@ -209,8 +216,13 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0xC70B8886,"sceIoClose",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
   bind(0xF5C6F098,"sceIoClose2",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
   auto dopen=[this](auto a)->int32_t{
-    if(!filesystem)return io_error(EINVAL);auto dir=std::make_shared<Directory>();
-    for(auto& entry:std::filesystem::directory_iterator(filesystem->resolve(guest_string(a[0])))){
+    if(!filesystem)return io_error(EINVAL);auto dir=std::make_shared<Directory>();auto guest=guest_string(a[0]);
+    if(filesystem->external_app()&&filesystem->is_app(guest)){
+      dir->external=true;int status=filesystem->list_app(guest,dir->remote);
+      if(status<0)return io_error(-status);if(dir->remote.size()>4096)return io_error(ENOMEM);
+      std::sort(dir->remote.begin(),dir->remote.end(),[](auto& a,auto& b){return a.name<b.name;});return int32_t(insert(directories,dir));
+    }
+    for(auto& entry:std::filesystem::directory_iterator(filesystem->resolve(guest))){
       if(dir->entries.size()>=4096)return io_error(ENOMEM);dir->entries.push_back(entry);
     }std::sort(dir->entries.begin(),dir->entries.end(),[](auto& a,auto& b){return a.path()<b.path();});return int32_t(insert(directories,dir));
   };
@@ -218,8 +230,12 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x422A221A,"sceIoDclose",1,[this](auto a){return remove(directories,a[0])?io_error(EBADF):0;});
   auto dread=[this](auto a)->int32_t{
     std::shared_ptr<Directory> d;try{d=get(directories,a[0]);}catch(...){return io_error(EBADF);}
-    std::lock_guard g(d->lock);if(d->pos==d->entries.size())return 0;
+    std::lock_guard g(d->lock);if(d->pos==(d->external?d->remote.size():d->entries.size()))return 0;
     auto out=memory.view(a[1],0x160);std::fill(out.begin(),out.end(),0);
+    if(d->external){
+      auto& entry=d->remote[d->pos];if(entry.name.size()>255)return io_error(ENAMETOOLONG);
+      fill_remote_stat(out.first(0x58),entry);std::copy(entry.name.begin(),entry.name.end(),out.begin()+0x58);++d->pos;return 1;
+    }
     auto path=d->entries[d->pos].path();auto name=path.filename().string();if(name.size()>255)return io_error(ENAMETOOLONG);
     fill_stat(out.first(0x58),path);std::copy(name.begin(),name.end(),out.begin()+0x58);++d->pos;return 1;
   };
@@ -227,10 +243,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   auto stat=[this](auto a)->int32_t{
     if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);auto out=memory.view(a[1],0x58);
     if(filesystem->external_app()&&filesystem->is_app(guest)){
-      int fd=filesystem->open_app(guest);if(fd<0)return io_error(-fd);
-      File owned(fd);struct stat st{};if(::fstat(fd,&st))return io_error(errno);
-      std::fill(out.begin(),out.end(),0);write_le(out,0,0020444u,4);write_le(out,4,0x20u,4);write_le(out,8,st.st_size,8);
-      date(out,16,st.st_ctime);date(out,32,st.st_atime);date(out,48,st.st_mtime);return 0;
+      AppEntry entry;int status=filesystem->stat_app(guest,entry);if(status<0)return io_error(-status);
+      fill_remote_stat(out,entry);return 0;
     }
     fill_stat(out,filesystem->resolve(guest));return 0;
   };

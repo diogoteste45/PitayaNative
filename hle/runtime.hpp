@@ -55,16 +55,24 @@ public:
   bool wait_all(uint32_t mask,std::chrono::milliseconds timeout);
 };
 struct Controller { std::atomic<uint32_t> mode{1};std::atomic<uint32_t> buttons{0}; std::atomic<uint8_t> lx{128},ly{128},rx{128},ry{128}; };
+struct AppEntry {std::string name;bool directory{};uint64_t size{};int64_t modified{};};
+struct AppBackend {
+ std::function<int(const std::string&)> open;
+ std::function<int(const std::string&,AppEntry&)> stat;
+ std::function<int(const std::string&,std::vector<AppEntry>&)> list;
+};
 class Filesystem {
   std::filesystem::path app,data,savedata;
   std::string title;
-  std::function<int(const std::string&)> readOnlyOpen;
+  AppBackend backend;
 public:
-  Filesystem(std::filesystem::path a,std::filesystem::path d,std::string titleId={},std::function<int(const std::string&)> opener={});
-  bool external_app()const{return bool(readOnlyOpen);}
+  Filesystem(std::filesystem::path a,std::filesystem::path d,std::string titleId={},AppBackend source={});
+  bool external_app()const{return bool(backend.open);}
   std::string app_relative(const std::string& guest)const;
   bool is_app(const std::string& guest)const;
   int open_app(const std::string& guest)const;
+  int stat_app(const std::string& guest,AppEntry& out)const;
+  int list_app(const std::string& guest,std::vector<AppEntry>& out)const;
   bool writable(const std::string& guest) const;
   std::filesystem::path resolve(const std::string& guest) const;
   std::filesystem::path mutation_path(const std::string& guest) const;

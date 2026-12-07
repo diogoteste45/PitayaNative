@@ -19,7 +19,7 @@ class Kernel {
   std::unordered_map<uint32_t,std::shared_ptr<Event>> events;
   std::unordered_map<uint32_t,std::shared_ptr<Mutex>> mutexes;
   struct File {std::mutex lock;int fd;explicit File(int f):fd(f){}~File();};
-  struct Directory {std::mutex lock;size_t pos=0;std::vector<std::filesystem::directory_entry> entries;};
+  struct Directory {std::mutex lock;size_t pos=0;std::vector<std::filesystem::directory_entry> entries;bool external=false;std::vector<AppEntry> remote;};
   std::unique_ptr<Filesystem> filesystem;
   std::unordered_map<uint32_t,std::shared_ptr<File>> files;
   std::unordered_map<uint32_t,std::shared_ptr<Directory>> directories;
@@ -49,7 +49,7 @@ public:
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};
   Frame frame;
   int64_t seek(uint32_t fd,int64_t offset,uint32_t whence);
-  void mount(std::filesystem::path app,std::filesystem::path data,std::string titleId={},std::function<int(const std::string&)> opener={}){filesystem=std::make_unique<Filesystem>(std::move(app),std::move(data),std::move(titleId),std::move(opener));}
+  void mount(std::filesystem::path app,std::filesystem::path data,std::string titleId={},AppBackend source={}){filesystem=std::make_unique<Filesystem>(std::move(app),std::move(data),std::move(titleId),std::move(source));}
   explicit Kernel(size_t bytes,std::function<void(const std::string&)> logger={});
 };
 }

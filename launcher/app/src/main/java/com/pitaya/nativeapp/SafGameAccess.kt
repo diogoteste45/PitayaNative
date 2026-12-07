@@ -11,19 +11,20 @@ import java.io.InputStream
 /** Read-only SAF backend: no guessed /storage path, no recursive copy. */
 class SafGameAccess(context:Context,private val tree:Uri,private val root:String){
     private val resolver=context.contentResolver
-    data class Node(val id:String,val name:String,val directory:Boolean)
+    data class Node(val id:String,val name:String,val directory:Boolean,val size:Long=0,val modified:Long=0)
     private fun children(parent:String):List<Node>{
         val uri=Docs.buildChildDocumentsUriUsingTree(tree,parent)
-        val cols=arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE)
+        val cols=arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE,Docs.Document.COLUMN_SIZE,Docs.Document.COLUMN_LAST_MODIFIED)
         return resolver.query(uri,cols,null,null,null)?.use{c->buildList{
             while(c.moveToNext()){
                 require(size<10000){"Limite de entradas"}
                 val name=c.getString(1)
-                if(name.isNotEmpty()&&name!="."&&name!=".."&&!name.contains('/')&&!name.contains('\\'))add(Node(c.getString(0),name,c.getString(2)==Docs.Document.MIME_TYPE_DIR))
+                if(name.isNotEmpty()&&name!="."&&name!=".."&&!name.contains('/')&&!name.contains('\\'))add(Node(c.getString(0),name,c.getString(2)==Docs.Document.MIME_TYPE_DIR,c.getLong(3).coerceAtLeast(0),c.getLong(4).coerceAtLeast(0)/1000))
             }
         }}?:throw FileNotFoundException("Pasta indisponível")
     }
     fun find(path:String):Node?{
+        if(path.isEmpty())return Node(root,"",true)
         require(path.length<=1024&&!path.startsWith("/")&&!path.contains('\\'))
         val parts=path.split('/')
         require(parts.size<=32&&parts.none{it.isEmpty()||it=="."||it==".."||it.contains('\u0000')})
@@ -55,6 +56,22 @@ class SafGameAccess(context:Context,private val tree:Uri,private val root:String
         return children(dir.id).filter{!it.directory&&it.name.endsWith(".suprx",true)}.sortedBy{it.name}.also{require(it.size<=7){"Limite de módulos: 7"}}
     }
     fun hasPfs()=find("sce_pfs")?.directory==true
+    // JNI metadata only; no file bytes. Error is one negative errno.
+    fun statReadOnly(path:String):LongArray=try{
+        val node=find(path)
+        if(node==null)longArrayOf(-OsConstants.ENOENT.toLong())
+        else longArrayOf(if(node.directory)1 else 0,node.size,node.modified)
+    }catch(_:SecurityException){longArrayOf(-OsConstants.EACCES.toLong())}catch(_:Exception){longArrayOf(-OsConstants.EINVAL.toLong())}
+    // Flat string quadruples: name, directory flag, size, modified time. Error: one numeric field.
+    fun listReadOnly(path:String):Array<String> = try{
+        val node=find(path)
+        if(node==null)arrayOf((-OsConstants.ENOENT).toString())
+        else if(!node.directory)arrayOf((-OsConstants.ENOTDIR).toString())
+        else{
+            val entries=children(node.id);require(entries.size<=4096)
+            entries.flatMap{listOf(it.name,if(it.directory)"1" else "0",it.size.toString(),it.modified.toString())}.toTypedArray()
+        }
+    }catch(_:SecurityException){arrayOf((-OsConstants.EACCES).toString())}catch(_:Exception){arrayOf((-OsConstants.EINVAL).toString())}
     fun openReadOnlyFd(path:String):Int=try{
         val node=find(path)
         if(node==null)-OsConstants.ENOENT

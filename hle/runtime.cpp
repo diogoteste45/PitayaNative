@@ -104,7 +104,7 @@ std::filesystem::path insensitive(const std::filesystem::path& root,const std::s
  return current;
 }
 }
-Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d,std::string titleId,std::function<int(const std::string&)> opener):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)),savedata(data/"savedata"),title(lower_ascii(std::move(titleId))),readOnlyOpen(std::move(opener)){
+Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d,std::string titleId,AppBackend source):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)),savedata(data/"savedata"),title(lower_ascii(std::move(titleId))),backend(std::move(source)){
  if(!title.empty()&&(title.size()!=9||title.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789")!=std::string::npos))fs_error(EINVAL);
  if(std::filesystem::is_symlink(std::filesystem::symlink_status(savedata)))fs_error(EACCES);
 }
@@ -127,12 +127,14 @@ std::string Filesystem::app_relative(const std::string& guest)const{
 }
 int Filesystem::open_app(const std::string& guest)const{
  auto rel=app_relative(guest);if(rel.empty())return -EISDIR;
- return readOnlyOpen?readOnlyOpen(rel):-ENOSYS;
+ return backend.open?backend.open(rel):-ENOSYS;
 }
+int Filesystem::stat_app(const std::string& guest,AppEntry& out)const{return backend.stat?backend.stat(app_relative(guest),out):-ENOSYS;}
+int Filesystem::list_app(const std::string& guest,std::vector<AppEntry>& out)const{return backend.list?backend.list(app_relative(guest),out):-ENOSYS;}
 bool Filesystem::writable(const std::string& guest)const{auto g=lower_ascii(guest);return g.starts_with("ux0:/data/")||g.starts_with("savedata0:/");}
 std::filesystem::path Filesystem::resolve(const std::string& guest) const {
   auto g=lower_ascii(guest);
-  if(is_app(guest)){if(readOnlyOpen)fs_error(ENOSYS);return insensitive(app,app_relative(guest));}
+  if(is_app(guest)){if(external_app())fs_error(ENOSYS);return insensitive(app,app_relative(guest));}
   if(g=="ux0:/data")return data;
   if(g.starts_with("ux0:/data/"))return insensitive(data,guest.substr(10));
   if(g=="savedata0:/"||g=="savedata0:")return savedata;
