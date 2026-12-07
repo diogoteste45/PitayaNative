@@ -147,6 +147,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   switch(nid){
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
+  if(self.strictImports&&!self.kernel.imports.bound(nid)){self.record("[HLE] missing import; guest boot stopped");return -6;}
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));return 0;
   }catch(...){return -4;}
