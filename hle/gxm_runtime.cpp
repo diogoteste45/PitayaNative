@@ -79,7 +79,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0x29C34DF5:{
    require(context&&a[0]==context&&a[1]==0,"only fragment texture unit 0 supported");mem.view(a[2],16);
    std::array<uint32_t,4> words{};for(unsigned i=0;i<4;++i)words[i]=word(a[2]+4*i);
-   auto d=gxm::texture_desc(words);require(d.format==0x0c000000||d.format==0x0c001000,"sampled upload supports RGBA8 only");
+   auto d=gxm::texture_desc(words);require(d.format==0x0c000000||d.format==0x0c001000||d.format==0x80000000u||d.format==0x81000000u||d.format==0x80004000u||d.format==0x81004000u,"sampled upload format unsupported");
    require(((words[0]>>10)&3)<=1&&((words[0]>>12)&3)<=1&&((words[0]>>3)&7)<=2&&((words[0]>>6)&7)<=2&&(words[3]>>31),"unsupported sampler state");
    mem.view(words[2]&~3u,gxm::texture_bytes(d));texture=words;textureBound=true;return 0;
  }

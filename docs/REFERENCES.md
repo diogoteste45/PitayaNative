@@ -26,3 +26,5 @@ The previous CI already builds open-shacccg externally from a pinned revision, a
 
 ## Change review
 Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree, submodule, imported shader source or generated third-party implementation. New implementation and fixtures were written for this project using public ABI facts. Existing third-party dependencies remain separately licensed. This review covers this change set, not a formal independent clean-room audit of all history or patent clearance.
+
+- [Khronos Data Format 1.4, sections 24.2–24.3](https://registry.khronos.org/DataFormat/specs/1.4/dataformat.1.4.inline.html#PVRTC): public format specification, equations and bit fields only; independent decoder, no SDK decompressor source copied. Vita texture format and control words from MIT VitaSDK headers. Specification copyright Khronos; no text or implementation imported.
