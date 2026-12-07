@@ -15,4 +15,21 @@ if [[ -n "$expected" && "$expected" != null ]]; then
   [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]] || failure 'invalid release integrity metadata' "${2:-}"
   [[ "$expected" == "sha256:$(cat "$1/input.sha256")" ]] || failure 'release integrity mismatch' "${2:-}"
 fi
-echo 'Private input validation passed'
+# GitHub release assets are flat: only standalone .suprx files, never an archive or data/.
+module_list=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/assets-v1" --jq '.assets[] | select(.name | test("^[A-Za-z0-9_.-]+\\\\.suprx$";"i")) | [.name,.size,(.digest // "")] | @tsv' 2>/dev/null) || failure 'module metadata unavailable' "${2:-}"
+mkdir -p "$1/sce_module"
+count=0;total=0
+while IFS=
+\t' read -r name size digest;do
+  [[ -n "$name" ]] || continue
+  [[ "$name" =~ ^[A-Za-z0-9_.-]+\.[sS][uU][pP][rR][xX]$ && "$name" != .* && "$size" =~ ^[0-9]{1,8}$ ]] || failure 'invalid module metadata' "${2:-}"
+  count=$((count+1));total=$((total+size))
+  ((count<=7 && total<=67108864)) || failure 'module count or size limit' "${2:-}"
+  bash tools/guest-build/guard.sh
+  gh release download assets-v1 --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$1/sce_module" >/dev/null 2>&1 || failure 'module download failed' "${2:-}"
+  [[ "$(stat -c %s "$1/sce_module/$name")" == "$size" ]] || failure 'module size mismatch' "${2:-}"
+  # Module format is reported by the native loader rather than hidden at ingress.
+  actual=$(sha256sum "$1/sce_module/$name" | cut -d' ' -f1)
+  if [[ -n "$digest" ]];then [[ "$digest" == "sha256:$actual" ]] || failure 'module integrity mismatch' "${2:-}";fi
+done <<<"$module_list"
+echo "Private input validation passed; optional module count=$count"

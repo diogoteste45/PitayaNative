@@ -27,7 +27,7 @@ std::string safe_relocation_fields(std::string_view e){
 }
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
- for(auto label:{"encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","bad module info","unsupported module table record","guest file size limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
+ for(auto label:{"encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","bad module info","unsupported module table record","guest file size limit","module count limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
    if(e.find(label)!=std::string_view::npos)return label;
  return "invalid or unsupported ELF/SELF layout";
 }

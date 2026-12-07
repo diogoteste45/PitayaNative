@@ -20,5 +20,14 @@ int main(){
    if(report.find(s)==std::string::npos)return 1;
  if(report.find("PRIVATE_SENTINEL")!=std::string::npos||report.find("e7f000f0")!=std::string::npos||report.find("1234567890abcdef")!=std::string::npos)return 2;
  if(report.find("embedded_gxp_failed=1")==std::string::npos||report.find("first_rejected_instruction_count\topcode_class\n1\t2\n")==std::string::npos)return 3;
+ pitaya::VitaModule provider;
+ provider.image.regions.push_back({0x4000,5,{0x1e,0xff,0x2f,0xe1}});
+ provider.symbols.push_back({1,0xdeadbeef,0x4000,false,false});
+ auto inventory=pitaya::engine::module_inventory(m,{provider});
+ if(inventory.find("2\t0x00000001\t0xdeadbeef\texternal_export_candidate")==std::string::npos||
+    inventory.find("0x7205bfdb\tinternal_hle")==std::string::npos||
+    inventory.find("0x9a004680\tinternal_stub")==std::string::npos)return 4;
+ auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
+ if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
  return 0;
 }

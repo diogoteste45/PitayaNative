@@ -15,10 +15,12 @@ python3 "$src/tools/guest-build/validate.py" "$input" "$work/input.sha256" || { 
 cmake -S "$src" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release >"$work/host.log" 2>&1 || { echo 'Host configuration failed'; exit 1; }
 cmake --build "$work/host" --target pitaya-recomp pitaya-compat --parallel 2 >>"$work/host.log" 2>&1 || { echo 'Host build failed'; exit 1; }
 # Static report is allowlisted metadata only; no guest execution.
-"$work/host/engine/pitaya-compat" "$input" "$out/compatibility.txt" >"$work/analysis.log" 2>&1 || { echo "Static loader rejected input"; exit 1; }
+"$work/host/engine/pitaya-compat" "$input" "$out/compatibility.txt" "$(dirname "$input")/sce_module" >"$work/analysis.log" 2>&1 || { echo "Static loader rejected input"; exit 1; }
 if [[ "$mode" == report ]]; then printf 'generation=not_requested\n' >>"$out/compatibility.txt"; exit 0; fi
 # Raw diagnostics may contain operands, bytes or module names; never upload.
-if ! "$work/host/recomp/pitaya-recomp" "$input" "$work/guest" >"$work/recomp.log" 2>&1; then
+shopt -s nullglob nocaseglob
+modules=("$(dirname "$input")"/sce_module/*.suprx)
+if ! "$work/host/recomp/pitaya-recomp" "$input" "$work/guest" "${modules[@]}" >"$work/recomp.log" 2>&1; then
   printf 'generation=failed\n' >>"$out/compatibility.txt"
   echo 'Guest generation failed (raw output suppressed)'
   exit 1
