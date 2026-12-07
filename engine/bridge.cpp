@@ -134,7 +134,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);
-  switch(nid){case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:extra=1;break;}
+  switch(nid){case 0x52315AD7:extra=2;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:extra=1;break;}
   try{for(unsigned i=0;i<extra;++i){if(uint64_t(r[13])+4*i>UINT32_MAX)return -2;auto b=self.kernel.memory.view(r[13]+4*i,4);for(unsigned j=0;j<4;++j)args[4+i]|=uint32_t(b[j])<<(8*j);}}
   catch(const std::exception&){return -2;}
   if(nid==0xA604764A||nid==0x99BA173E){self.record("[HLE] call sceIoLseek");auto result=uint64_t(self.kernel.seek(args[0],int64_t(uint64_t(args[2])|(uint64_t(args[3])<<32)),args[4]));r[0]=uint32_t(result);r[1]=uint32_t(result>>32);return 0;}
