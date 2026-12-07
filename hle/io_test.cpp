@@ -15,7 +15,14 @@ int main(){
  auto fd=call(0x6C60AC61,{path,1,0});if(fd<1)return 1;
  if(call(0xFDB32293,{uint32_t(fd),buf,16})!=6)return 2;
  auto b=k.memory.view(buf,6);if(std::string(b.begin(),b.end())!="pitaya")return 3;
+ // Position-independent reads must not modify the current file position.
+ auto fdStat=k.memory.allocate(0x58,8);
+ if(call(0x57F8CD25,{uint32_t(fd),fdStat})||k.memory.view(fdStat+8,1)[0]!=6)return 37;
+ if(call(0x52315AD7,{uint32_t(fd),buf,2,0,2,0})!=2||std::string(b.begin(),b.begin()+2)!="ta"||k.seek(fd,0,1)!=6)return 38;
+ if(call(0x52315AD7,{uint32_t(fd),buf,1,0,0,1})!=0||k.seek(fd,0,1)!=6)return 39;
+ if(call(0x52315AD7,{uint32_t(fd),buf,2,0,0xffffffffu,0xffffffffu})!=int32_t(0x80010016u))return 40;
  if(call(0xC70B8886,{uint32_t(fd)}))return 4;
+ if(call(0x57F8CD25,{uint32_t(fd),fdStat})!=int32_t(0x80010009u))return 41;
  if(call(0x6C60AC61,{put("ux0:/app/../hello.txt"),1,0})!=int32_t(0x8001000du))return 5;
  auto d=call(0xA9283DD0,{put("ux0:/app")});if(d<1||call(0x422A221A,{uint32_t(d)}))return 6;
  auto save=put("ux0:/data/save.bin");
@@ -67,6 +74,9 @@ int main(){
  k.mount(dir/"app",isolated,"TEST00001",std::move(backend));
  auto remote=put("app0:data/./TEST.TXT");
  auto rf=call(0x6C60AC61,{remote,1,0});if(rf<1||call(0xFDB32293,{uint32_t(rf),buf,7})!=7||k.seek(rf,0,0)!=0)return 27;
+ if(call(0x52315AD7,{uint32_t(rf),buf,2,0,1,0})!=2||k.memory.view(buf,2)[0]!='i'||k.seek(rf,0,1)!=0)return 42;
+ if(call(0x57F8CD25,{uint32_t(rf),fdStat})||k.memory.view(fdStat+8,1)[0]!=7)return 43;
+ if(call(0xFDB32293,{uint32_t(rf),buf,7})!=7)return 44;
  if(call(0x34EFD876,{uint32_t(rf),buf,7})!=int32_t(0x80010009u)||call(0xC70B8886,{uint32_t(rf)}))return 28;
  if(call(0xBCA5B623,{remote,st})||k.memory.view(st+8,1)[0]!=7)return 29;
  auto root=put("app0:/");if(call(0xBCA5B623,{root,st})||k.memory.view(st+4,1)[0]!=0x10)return 30;
