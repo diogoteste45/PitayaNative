@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tools/check_public_inputs.py
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2
@@ -26,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tools/check_public_inputs.py
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:
@@ -71,6 +73,7 @@ jobs:
     needs: android
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tools/check_public_inputs.py
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:

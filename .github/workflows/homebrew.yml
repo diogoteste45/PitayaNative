@@ -10,6 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tools/check_public_inputs.py
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - name: Compile original VitaSDK homebrew
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 sh tests/homebrew/build.sh
@@ -40,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tools/check_public_inputs.py
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:
@@ -90,6 +92,7 @@ jobs:
     needs: [sdk, android]
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tools/check_public_inputs.py
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:
