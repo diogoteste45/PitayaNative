@@ -12,3 +12,6 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nati
   Utf in(e,input),out(e,output);if(!in.p||!out.p)return e->NewStringUTF("ERROR: invalid path");
   return e->NewStringUTF(pitaya::engine::prepare(in.p,out.p).c_str());
 }
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeHasSdkGuest(JNIEnv*,jobject){return pitaya::engine::has_sdk_guest()?JNI_TRUE:JNI_FALSE;}
+extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetSdkMode(JNIEnv*,jobject,jboolean enabled){pitaya::engine::request_sdk(enabled==JNI_TRUE);}

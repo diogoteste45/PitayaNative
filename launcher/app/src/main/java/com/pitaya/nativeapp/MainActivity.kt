@@ -83,6 +83,7 @@ class MainActivity : Activity() {
     private val logs=StringBuilder()
     private external fun nativeCompile(input:String,output:String):String
     private external fun nativeEngineInit(logPath:String):String
+    private external fun nativeHasSdkGuest():Boolean
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")+logs.toString()
     companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
@@ -140,7 +141,7 @@ class MainActivity : Activity() {
             header.addView(column().apply {
                 setPadding(dp(10),0,0,0)
                 addView(text("Pitaya Native",23f,ink,true))
-                addView(text("pitaya-native-0.1.4",11f,pink,true))
+                addView(text("pitaya-native-0.1.5",11f,pink,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             header.addView(action("?",false,!busy){page=2;section=7;render()}.apply{contentDescription="Ajuda"},LinearLayout.LayoutParams(dp(44),dp(46)))
             header.addView(action("⚙",false,!busy){page=2;section=0;render()}.apply{contentDescription="Configurações"},LinearLayout.LayoutParams(dp(48),dp(46)).apply{marginStart=dp(6)})
@@ -206,7 +207,7 @@ class MainActivity : Activity() {
         overlay.addView(shade,FrameLayout.LayoutParams(-1,-1))
         val panel=column().apply{background=shape(surface,24,edge);setPadding(dp(12),dp(18),dp(12),dp(14));isClickable=true}
         val title=row();title.addView(logo(44))
-        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.4",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
+        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.5",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
         title.addView(action("×"){closeDrawer()},LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(title);gap(panel,16)
         val links=column()
         sections.forEachIndexed {i,name->
@@ -309,10 +310,11 @@ class MainActivity : Activity() {
             7->group("AJUDA"){option("Como adicionar jogos","Selecione um VPK ou pasta com eboot.bin e sce_sys."){page=2;section=0;render()};option("Por que não abre jogos?","O recompilador e o runtime ainda são experimentais.");option("Diagnóstico","Teste Vulkan e exportação de logs"){page=2;section=8;render()}}
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
+                if(nativeHasSdkGuest())option("Jogar homebrew de teste","Executar o homebrew original compilado no CI"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java).putExtra("sdkGuest",true))}
                 option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
                 option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(diagnosticLogs().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
-            9->group("PITAYA NATIVE"){option("Versão","0.1.4-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
+            9->group("PITAYA NATIVE"){option("Versão","0.1.5-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
         }
     }
     private fun chooseProfile(){

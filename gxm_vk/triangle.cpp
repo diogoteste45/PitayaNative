@@ -10,6 +10,8 @@
 #include <filesystem>
 #include "triangle_vert.hpp"
 #include "triangle_frag.hpp"
+#include "frame_vert.hpp"
+#include "frame_frag.hpp"
 namespace pitaya::vk {
 static void check(VkResult r,const char* where){if(r!=VK_SUCCESS && r!=VK_SUBOPTIMAL_KHR)throw std::runtime_error(std::string(where)+": "+std::to_string(r));}
 struct Triangle::Impl {
@@ -18,6 +20,8 @@ struct Triangle::Impl {
   VkShaderModule vs{},fs{};VkCommandPool pool{};VkCommandBuffer cmd{};VkSemaphore acquired{},finished{};
   VkImage texture{};VkDeviceMemory textureMemory{},stagingMemory{};VkBuffer staging{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
   std::filesystem::path cachePath;
+  uint32_t texWidth=2,texHeight=2;
+  std::vector<uint8_t> guestPixels;
   VkExtent2D extent{};std::vector<VkImageView> views;std::vector<VkFramebuffer> frames;
   ~Impl(){
     if(device){
@@ -60,14 +64,14 @@ struct Triangle::Impl {
     throw std::runtime_error("texture memory type unavailable");
   }
   void initTexture(){
-    VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=16;bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;bc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+    VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=VkDeviceSize(texWidth)*texHeight*4;bc.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;bc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
     check(vkCreateBuffer(device,&bc,nullptr,&staging),"texture staging buffer");
     VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,staging,&req);
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};alloc.allocationSize=req.size;alloc.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     check(vkAllocateMemory(device,&alloc,nullptr,&stagingMemory),"staging memory");check(vkBindBufferMemory(device,staging,stagingMemory,0),"bind staging");
     const unsigned char pixels[16]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};
-    void* data=nullptr;check(vkMapMemory(device,stagingMemory,0,16,0,&data),"map texture");std::memcpy(data,pixels,16);vkUnmapMemory(device,stagingMemory);
-    VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};im.imageType=VK_IMAGE_TYPE_2D;im.format=VK_FORMAT_R8G8B8A8_UNORM;im.extent={2,2,1};im.mipLevels=1;im.arrayLayers=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.tiling=VK_IMAGE_TILING_OPTIMAL;im.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;im.sharingMode=VK_SHARING_MODE_EXCLUSIVE;im.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+    void* data=nullptr;check(vkMapMemory(device,stagingMemory,0,bc.size,0,&data),"map texture");std::memcpy(data,guestPixels.empty()?pixels:guestPixels.data(),size_t(bc.size));vkUnmapMemory(device,stagingMemory);
+    VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};im.imageType=VK_IMAGE_TYPE_2D;im.format=VK_FORMAT_R8G8B8A8_UNORM;im.extent={texWidth,texHeight,1};im.mipLevels=1;im.arrayLayers=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.tiling=VK_IMAGE_TILING_OPTIMAL;im.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;im.sharingMode=VK_SHARING_MODE_EXCLUSIVE;im.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
     check(vkCreateImage(device,&im,nullptr,&texture),"texture image");vkGetImageMemoryRequirements(device,texture,&req);
     alloc.allocationSize=req.size;alloc.memoryTypeIndex=memoryType(req.memoryTypeBits,0);
     check(vkAllocateMemory(device,&alloc,nullptr,&textureMemory),"texture memory");check(vkBindImageMemory(device,texture,textureMemory,0),"bind texture");
@@ -89,7 +93,7 @@ struct Triangle::Impl {
   void uploadTexture(){
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=texture;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
-    VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={2,2,1};
+    VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={texWidth,texHeight,1};
     vkCmdCopyBufferToImage(cmd,staging,texture,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
     b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
@@ -136,7 +140,7 @@ struct Triangle::Impl {
       VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=images[i];vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format.format;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};check(vkCreateImageView(device,&vi,nullptr,&views[i]),"image view");
       VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fb.renderPass=pass;fb.attachmentCount=1;fb.pAttachments=&views[i];fb.width=extent.width;fb.height=extent.height;fb.layers=1;check(vkCreateFramebuffer(device,&fb,nullptr,&frames[i]),"framebuffer");
     }
-    vs=shader(triangle_vert,sizeof(triangle_vert));fs=shader(triangle_frag,sizeof(triangle_frag));
+    if(guestPixels.empty()){vs=shader(triangle_vert,sizeof(triangle_vert));fs=shader(triangle_frag,sizeof(triangle_frag));}else{vs=shader(frame_vert,sizeof(frame_vert));fs=shader(frame_frag,sizeof(frame_frag));}
     VkPipelineShaderStageCreateInfo stages[2]={{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[0].pName="main";stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fs;stages[1].pName="main";
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -180,6 +184,7 @@ struct Triangle::Impl {
   }
 };
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache):p(std::make_unique<Impl>()){p->cachePath=cache;p->init(w);}
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels):p(std::make_unique<Impl>()){if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");p->cachePath=cache;p->texWidth=width;p->texHeight=height;p->guestPixels=std::move(pixels);p->init(w);}
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
 }

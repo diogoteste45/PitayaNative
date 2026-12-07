@@ -7,18 +7,26 @@
 #include <fstream>
 #include <stdexcept>
 namespace {
-struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;};
+struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;bool sdk=false;};
 void command(android_app* app,int32_t cmd){
   auto& s=*static_cast<Session*>(app->userData);
   if(cmd==APP_CMD_INIT_WINDOW && app->window){
-    try{s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (system Vulkan)");}
+    try{
+      if(s.sdk){
+        auto frame=pitaya::engine::run_sdk_frame();
+        s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba));
+        s.triangle->draw();pitaya::engine::log("SDK guest framebuffer submitted and presented via Vulkan (SceDisplay, not GXM)");
+      }else{
+        s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (system Vulkan)");
+      }
+    }
     catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"PitayaVK","%s",e.what());pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}
   } else if(cmd==APP_CMD_TERM_WINDOW)s.triangle.reset();
 }
 
 }
 void android_main(android_app* app){
-  Session s;app->userData=&s;app->onAppCmd=command;
+  Session s;s.sdk=pitaya::engine::take_sdk_request();app->userData=&s;app->onAppCmd=command;
   while(!app->destroyRequested){
     int events=0;void* data=nullptr;
     int result=ALooper_pollOnce(-1,nullptr,&events,&data);
