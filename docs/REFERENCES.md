@@ -1,0 +1,25 @@
+# Research provenance — 2026-12-07
+
+Reference-only policy: no external implementation, opcode table, shader source or game-specific patch is to be pasted into Pitaya. Public ABI facts (NIDs, sizes, enum values) may be used with attribution. Existing dependencies retain their own licenses; the Pitaya project license remains undecided.
+
+| Reference | License observed | Scope |
+|---|---|---|
+| [Vita3K](https://github.com/Vita3K/Vita3K) | GPL-2.0 (repository metadata and README; not GPL-3.0) | Emulator architecture and GPU/HLE subsystem inventory |
+| [vita-headers](https://github.com/vitasdk/vita-headers) | MIT | ABI declarations and firmware NID database |
+| [vita-toolchain](https://github.com/vitasdk/vita-toolchain) | MIT | SCE ELF, module metadata and relocation documentation |
+| [VitaSDK samples](https://github.com/vitasdk/samples) | No repository-level SPDX detected; individual sample terms need checking | Test scenarios, not copied examples |
+| [HENkaku wiki](https://wiki.henkaku.xyz/vita/) | Not verified | Direct requests to SELF, SceGxm and SceKernelThreadMgr were denied by Anubis; do not claim inspected content |
+| [Project Nativ](https://github.com/TheLostPantheon/nativ) | GPL-2.0 | ARMv7 AOT, module/runtime division, per-version manifests |
+| [nativ-SP](https://github.com/Luufen/nativ-SP) | GPL-2.0 | Android export, launcher and versioned game packs |
+| [vitarecomp](https://github.com/sp00nznet/vitarecomp) | MIT | Plaintext loader, function analysis, reusable ARM runtime |
+| [ss-delta](https://github.com/vita-recomps/ss-delta) | MIT except specified Vita3K-derived GPL-2.0-or-later components | AOT modules with emulator-derived runtime, Android packaging |
+| [Peanuts Native](https://github.com/igawa6/peanuts-native) | Root MIT; distributed app README declares GPL-3.0-or-later | Switch ARM64 rewrite, device build and cache lifecycle |
+| [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) | MIT | Explicit CPU context, indirect lookup, switch-table metadata |
+| [N64Recomp](https://github.com/N64Recomp/N64Recomp) | MIT | Symbol-driven functions, overlay dispatch, runtime split |
+| [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk/blob/main/LICENSE) | BSD-3-Clause, Xenia attribution | Integrated runtime and code generation |
+| [vitaGL](https://github.com/Rinnegatamante/vitaGL) | LGPL-3.0 | GL-to-GXM abstraction (opposite direction to Pitaya) |
+| [enbornx_vita](https://github.com/Rinnegatamante/enbornx_vita) | MIT | Android .so loader on Vita, softfp ABI bridge |
+| [vita2hos](https://github.com/xerpi/vita2hos) | Not confirmed from repository metadata | Vita-to-Switch API translation; no reuse |
+| [open-shacccg](https://github.com/frangarcj/open-shacccg) | MIT | Existing CI-only pinned dependency for original GXP test generation; not linked into APK |
+
+The previous CI already builds open-shacccg externally from a pinned revision, and embeds resulting shaders generated for original test inputs in its test-only guest artifact. This is distinct from importing upstream shader sources. Existing third-party submodules are not claimed to be original Pitaya code. This is a provenance record, not a legal clearance or an independent two-team clean-room audit.
