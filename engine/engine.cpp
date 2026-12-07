@@ -3,6 +3,8 @@
 #include "cfg.hpp"
 #include "vita.hpp"
 #include "kernel.hpp"
+#include "bridge.hpp"
+#include <vector>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
@@ -27,6 +29,29 @@ void log(const std::string& message){
 #endif
 }
 #ifdef __ANDROID__
+static bool run_linked(const char* library,bool sdk){
+  void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);
+  if(!handle){log(std::string("guest load failed: ")+library);return false;}
+  struct Close{void* h;~Close(){dlclose(h);}}close{handle};
+  using Base=uint32_t(*)();using Size=size_t(*)();using Init=bool(*)(uint8_t*,size_t);
+  using Entry=int(*)(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
+  auto baseFn=reinterpret_cast<Base>(dlsym(handle,"pitaya_guest_base"));
+  auto sizeFn=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_size"));
+  auto heapFn=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_heap"));
+  auto init=reinterpret_cast<Init>(dlsym(handle,"pitaya_guest_init"));
+  auto entry=reinterpret_cast<Entry>(dlsym(handle,"pitaya_guest_run"));
+  if(!baseFn||!sizeFn||!heapFn||!init||!entry){log("guest exports missing");return false;}
+  auto base=baseFn();auto size=sizeFn();if(size<4096||size>34*1024*1024||uint64_t(base)+size>UINT32_MAX){log("guest layout invalid");return false;}
+  std::vector<uint8_t> memory(size);if(!init(memory.data(),size))return false;
+  std::string trace;Bridge bridge([&](auto s){log(s);trace+=s+"\n";});
+  bridge.attach(memory.data(),base,size,heapFn());
+  uint32_t r[16]{},f=0;r[13]=base+uint32_t(size)-16;r[14]=0xffffffff;
+  auto status=entry(r,&f,memory.data(),base,size,10000,0,Bridge::call,&bridge);
+  bool ok=status==0&&r[0]==(sdk?0u:0xffffffffu)&&trace.find("call _sceKernelCreateSema")!=std::string::npos&&trace.find("call _sceKernelWaitSema")!=std::string::npos;
+  if(sdk)ok=ok&&trace.find("call sceKernelDeleteSema")!=std::string::npos&&trace.find("call sceKernelGetSystemTimeWide")!=std::string::npos;
+  else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;
+  std::ostringstream out;out<<(sdk?"SDK homebrew":"SCE import fixture")<<(ok?" executed":" FAILED")<<" status="<<status<<" r0="<<r[0]<<" pc=0x"<<std::hex<<r[15];log(out.str());return ok;
+}
 static void run_fixture(){
   void* handle=dlopen("libpitaya_guest_fixture.so",RTLD_NOW|RTLD_LOCAL);
   if(!handle){const char* err=dlerror();log(std::string("AOT fixture load failed: ")+(err?err:"unknown"));return;}
@@ -45,6 +70,10 @@ std::string initialize(const std::filesystem::path& path){
   log("engine loaded");
 #ifdef __ANDROID__
   run_fixture();
+  run_linked("libpitaya_guest_import.so",false);
+#ifdef PITAYA_HAS_SDK_GUEST
+  run_linked("libpitaya_guest_sdk.so",true);
+#endif
 #endif
   return "engine loaded";
 }

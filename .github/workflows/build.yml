@@ -43,8 +43,9 @@ jobs:
       - name: Recompile synthetic ARM ELF on host
         run: |
           cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-host --target cfg-fixture --parallel 2
+          cmake --build build-host --target cfg-fixture import-fixture --parallel 2
           build-host/recomp/cfg-fixture generated/fixture
+          build-host/recomp/import-fixture generated/import
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -53,6 +54,7 @@ jobs:
         run: |
           unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_engine.so'
           unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_guest_fixture.so'
+          unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_guest_import.so'
       - uses: actions/upload-artifact@v4
         with:
           name: PitayaNative-debug
@@ -86,8 +88,9 @@ jobs:
       - name: Recompile synthetic ARM ELF on host
         run: |
           cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-host --target cfg-fixture --parallel 2
+          cmake --build build-host --target cfg-fixture import-fixture --parallel 2
           build-host/recomp/cfg-fixture generated/fixture
+          build-host/recomp/import-fixture generated/import
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
