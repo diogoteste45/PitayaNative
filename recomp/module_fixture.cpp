@@ -40,7 +40,7 @@ int main(int argc,char** argv){
  auto withInit=fixture(true);
  auto put=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;++i)withInit.at(p+i)=uint8_t(v>>(8*i));};
  put(128+68,224);
- try{load_vita(withInit,0x81001000u,true);return 6;}catch(const std::runtime_error&){}
+ auto loadedInit=load_vita(withInit,0x81001000u,true);if(loadedInit.image.entry!=0x810010e0u)return 6;
  auto inspected=load_vita(withInit,0x81001000u,true,true);
  if(!inspected.inspectionOnly||inspected.image.entry!=0x810010e0u||inspected.symbols.size()!=1||inspected.symbols[0].nid!=0x2468)return 7;
  try{link_modules({a,inspected});return 8;}catch(const std::runtime_error&){}
@@ -50,5 +50,12 @@ int main(int argc,char** argv){
  auto inspectedTls=load_vita(withInit,0x81001000u,true,true);
  if(inspectedTls.tlsExportCount!=1||inspectedTls.symbols.size()!=1)return 10;
  try{link_modules({a,inspectedTls});return 11;}catch(const std::runtime_error&){}
- generate_module(result,argv[1]);std::cout<<"Original SCE pair linked by library/NID\n";
+ // Original runtime fixture: library start changes its own local TLS from 7 to 42.
+ withInit=fixture(true);
+ put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);
+ put(128+204,0xee1d1f70u);put(128+208,0xe3a0202au);put(128+212,0xe5812000u);put(128+216,0xe3a00000u);put(128+220,0xe12fff1eu);
+ put(128+224,0xee1d0f70u);put(128+228,0xe5900000u);put(128+232,0xe12fff1eu);
+ result=link_modules({a,load_vita(withInit,0x81001000u,true)});
+ if(result.initializers!=std::vector<uint32_t>{0x810010ccu}||result.tls.memorySize!=16||result.tls.initial[0]!=7)return 12;
+ generate_module(result,argv[1]);std::cout<<"Original SCE pair linked by library/NID with initializer and local TLS\n";
 }

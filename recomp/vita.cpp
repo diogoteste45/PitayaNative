@@ -233,7 +233,6 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  auto start=field(68);
  if(!start||start==UINT32_MAX){if(!library)throw std::runtime_error("no module start");}
  else{
-   if(library&&!inspectionOnly)throw std::runtime_error("additional module initializer unsupported");
    m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
    if(!exec)throw std::runtime_error("module start outside executable memory");
  }
@@ -280,25 +279,52 @@ VitaModule link_modules(std::vector<VitaModule> modules){
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
  if(modules.size()==1)return std::move(modules.front());
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
- using Key=std::pair<uint32_t,uint32_t>;std::map<Key,uint32_t> exports;
+ using Key=std::pair<uint32_t,uint32_t>;
+ struct Export {uint32_t address;size_t owner;};
+ std::map<Key,Export> exports;
+ std::vector<std::vector<size_t>> dependencies(modules.size());
+ std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
    auto& m=modules[i];
-   if(m.tls.memorySize||(i&&m.image.entry))throw std::runtime_error("multi-module TLS/initializer unsupported");
+   if(m.tlsImportCount||m.tlsExportCount)throw std::runtime_error("multi-module TLS symbols unsupported");
+   uint32_t tlsOffset=(result.tls.memorySize+15u)&~15u;
+   if(m.tls.initial.size()>m.tls.memorySize||uint64_t(tlsOffset)+m.tls.memorySize>1024*1024)throw std::runtime_error("multi-module TLS allocation limit");
+   if(m.tls.memorySize){
+     result.tls.memorySize=tlsOffset+m.tls.memorySize;
+     result.tls.initial.resize(result.tls.memorySize);
+     std::copy(m.tls.initial.begin(),m.tls.initial.end(),result.tls.initial.begin()+tlsOffset);
+   }
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
    for(auto& n:m.symbols){
      if(n.variable&&n.imported)throw std::runtime_error("multi-module variable imports unsupported");
-     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");if(!exports.emplace(Key{n.library,n.nid},n.address).second)throw std::runtime_error("duplicate library/NID export");}
+     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");if(!exports.emplace(Key{n.library,n.nid},Export{n.address,i}).second)throw std::runtime_error("duplicate library/NID export");}
      if(n.imported&&!executable(n.address))throw std::runtime_error("import stub outside module code");
-     result.symbols.push_back(n);
+     result.symbols.push_back(n);owners.push_back(i);
    }
    if(result.symbols.size()>65536)throw std::runtime_error("linked NID limit");
    for(auto& region:m.image.regions){
      uint64_t end=uint64_t(region.base)+region.data.size();
      for(auto& old:result.image.regions)if(uint64_t(region.base)<uint64_t(old.base)+old.data.size()&&uint64_t(old.base)<end)throw std::runtime_error("module regions overlap");
+     if(region.flags&1)result.tlsRanges.push_back({region.base,uint32_t(region.data.size()),tlsOffset,m.tls.memorySize!=0});
      result.image.regions.push_back(std::move(region));
    }
  }
- for(auto& n:result.symbols)if(n.imported&&!n.variable){auto it=exports.find({n.library,n.nid});if(it!=exports.end())n.target=it->second;}
+ for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported&&!n.variable){
+   auto it=exports.find({n.library,n.nid});
+   if(it!=exports.end()){n.target=it->second.address;if(owners[i]!=it->second.owner&&it->second.owner!=0)dependencies[owners[i]].push_back(it->second.owner);}
+ }}
+ // Start dependencies before consumers; the main module entry runs last.
+ // Cycles have no proven initialization order and are rejected explicitly.
+ std::vector<unsigned> visit(modules.size());
+ auto order=[&](auto&& self,size_t i)->void{
+   if(visit[i]==2)return;
+   if(visit[i]==1)throw std::runtime_error("cyclic module initialization dependencies");
+   visit[i]=1;
+   for(auto dep:dependencies[i])self(self,dep);
+   visit[i]=2;
+   if(i&&modules[i].image.entry)result.initializers.push_back(modules[i].image.entry);
+ };
+ for(size_t i=1;i<modules.size();++i)order(order,i);
  return result;
 }
 }

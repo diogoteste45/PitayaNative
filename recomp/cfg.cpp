@@ -134,10 +134,10 @@ extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint3
   auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28)|(uint32_t(s.q)<<27);return result;};
 )CPP";
 }
-static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr){
+static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr,const VitaModule* module=nullptr){
   const uint32_t entry=image.entry;
   Decoder arm(false),thumbDecoder(true);
-  std::set<uint32_t> pending{entry};std::map<uint32_t,std::string> cases;std::set<uint32_t> interiors;
+  std::set<uint32_t> pending{entry};if(module)for(auto init:module->initializers)pending.insert(init);std::map<uint32_t,std::string> cases;std::set<uint32_t> interiors;
   std::map<uint32_t,Nid> imports;
   std::map<uint32_t,std::pair<uint32_t,unsigned>> itMembers;
   std::set<uint32_t> coveredBytes;
@@ -272,7 +272,13 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       if(thumb)raw=(raw<<16)|(raw>>16); // T32 is stored as two little-endian halfwords.
       // MRC p15,0,Rt,c13,c0,3 reads the user read-only thread pointer.
       if((raw&0x0fff0fffu)!=0x0e1d0f70u||((raw>>12)&15)==15)fail();
-      op=fmt::format("if(!guest_tls_pointer)return finish(-2);s.r[{}]=guest_tls_pointer;",(raw>>12)&15);
+      uint32_t offset=0;
+      if(module&&!module->tlsRanges.empty()){
+        auto range=std::find_if(module->tlsRanges.begin(),module->tlsRanges.end(),[&](const auto& r){return pc>=r.base&&uint64_t(pc)-r.base<r.size;});
+        if(range==module->tlsRanges.end()||!range->hasTemplate)fail();
+        offset=range->offset;
+      }
+      op=fmt::format("if(!guest_tls_pointer)return finish(-2);s.r[{}]=guest_tls_pointer+{}u;",(raw>>12)&15,offset);
     }
     else if(id==ARM_INS_NOP){}
     else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
@@ -610,7 +616,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   for(auto& [pc,code]:cases)out+=fmt::format("case {}u:{{{}}}\n",pc,code);
   return out+"default:std::fprintf(stderr,\"[AOT] undiscovered guest PC 0x%08x\\n\",unsigned(pc));return finish(-3);}}s.r[15]=pc;return finish(pc==0xffffffffu?0:-1);}\nextern \"C\" int pitaya_guest_entry(uint32_t* r,uint32_t* f,uint8_t* m,uint32_t b,size_t n,uint32_t budget){if(!r)return -3;r[14]=0xffffffffu;return pitaya_guest_run(r,f,m,b,n,budget,0,nullptr,nullptr);}\n";
 }
-CfgAnalysis analyze_cfg(VitaModule& module){CfgAnalysis result;lift(module.image,module.symbols,nullptr,nullptr,&result);return result;}
+CfgAnalysis analyze_cfg(VitaModule& module){CfgAnalysis result;lift(module.image,module.symbols,nullptr,nullptr,&result,&module);return result;}
 std::string lift_cfg(MappedElf& image){return lift(image,{});}
 static void emit(const std::string& code,const std::filesystem::path& dir){
   std::filesystem::create_directories(dir);
@@ -622,7 +628,7 @@ void generate_module(VitaModule& module,const std::filesystem::path& dir){
   if(module.tls.memorySize>1024*1024||module.tls.initial.size()>module.tls.memorySize)throw std::runtime_error("TLS template runtime size limit");
   std::string report,decodedReport;std::string code;
   std::filesystem::create_directories(dir);
-  try{code=lift(module.image,module.symbols,&report,&decodedReport);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
+  try{code=lift(module.image,module.symbols,&report,&decodedReport,nullptr,&module);}catch(const std::exception& e){std::ofstream(dir/"coverage.txt")<<"Generation failed: "<<e.what()<<"\n";throw;}
   std::ofstream(dir/"coverage.txt")<<report;
   std::ofstream(dir/"decoded.tsv")<<decodedReport;
   uint64_t low=UINT32_MAX,high=0;
@@ -652,6 +658,10 @@ void generate_module(VitaModule& module,const std::filesystem::path& dir){
     for(auto value:module.tls.initial)code+=std::to_string(value)+",";
     code+="};std::memcpy(mem,initial,sizeof initial);}";
   }
-  code+="return true;}\n";emit(code,dir);
+  code+="return true;}\n";
+  code+=fmt::format("extern \"C\" size_t pitaya_guest_module_init_count(){{return {}u;}}\n",module.initializers.size());
+  code+="extern \"C\" uint32_t pitaya_guest_module_init_address(size_t index){switch(index){";
+  for(size_t i=0;i<module.initializers.size();++i)code+=fmt::format("case {}u:return {}u;",i,module.initializers[i]);
+  code+="default:return 0;}}\n";emit(code,dir);
 }
 }

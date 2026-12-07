@@ -86,6 +86,15 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
   bridge.fault=[](const std::string& text){diagnostics.fault(text);};
   auto cp=cache_path();if(!cp.empty())bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
+  auto initCount=reinterpret_cast<Size>(dlsym(handle,"pitaya_guest_module_init_count"));
+  auto initAddress=reinterpret_cast<uint32_t(*)(size_t)>(dlsym(handle,"pitaya_guest_module_init_address"));
+  if(bool(initCount)!=bool(initAddress)||(initCount&&initCount()>7)){log("module initializer metadata invalid");return false;}
+  if(initCount)for(size_t i=0;i<initCount();++i){
+    auto start=initAddress(i);if(!start){log("module initializer address missing");return false;}
+    uint32_t regs[16]{},flags=0;regs[13]=base+uint32_t(size)-16;regs[14]=0xffffffffu;
+    auto status=bridge.execute(regs,&flags,1000000u,start);
+    if(status||regs[0]){log("module initializer failed");bridge.finish_threads();return false;}
+  }
   auto input=sdk_input();
   if(mode==7){bridge.kernel.controller.buttons=(input&1)?0x4000:0;if(input&2){hle::Kernel::TouchPoint p{0,128,uint16_t((input>>2)&2047),uint16_t((input>>13)&2047)};bridge.kernel.set_touch(0,{&p,1});}}
   uint32_t r[16]{},f=0;r[13]=base+uint32_t(size)-16;r[14]=0xffffffff;
