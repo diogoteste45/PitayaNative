@@ -238,12 +238,14 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op="{auto original="+base+";auto addr=original+"+std::to_string(uint32_t(off))+"u;";
       for(unsigned i=1;i<a.op_count;++i){
         const auto& item=a.operands[i];
-        if(item.type!=ARM_OP_REG||item.reg==ARM_REG_PC||(a.writeback&&item.reg==a.operands[0].reg))fail();
-        if(load)op+="{auto v=s.load(addr);if(s.fault)return finish(-2);"+reg(item.reg)+"=v;}";
+        if(item.type!=ARM_OP_REG||(a.writeback&&item.reg==a.operands[0].reg))fail();
+        if(item.reg==ARM_REG_PC){if(!load||i+1!=a.op_count)fail();op+="auto target=s.load(addr);if(s.fault)return finish(-2);";}
+        else if(load)op+="{auto v=s.load(addr);if(s.fault)return finish(-2);"+reg(item.reg)+"=v;}";
         else op+="s.store(addr,"+reg(item.reg)+");if(s.fault)return finish(-2);";
         op+="addr+=4;";
       }
-      if(a.writeback)op+=base+"=original+"+std::to_string(uint32_t(dec?-4*int(words):4*int(words)))+"u;";op+="}";
+      if(a.writeback)op+=base+"=original+"+std::to_string(uint32_t(dec?-4*int(words):4*int(words)))+"u;";
+      if(a.operands[a.op_count-1].reg==ARM_REG_PC){op+="pc=target;break;";falls=cond!="true";}op+="}";
     }
     else if(id==ARM_INS_LSL||id==ARM_INS_LSR||id==ARM_INS_ASR||id==ARM_INS_ROR||id==ARM_INS_RRX){
       auto dest=dst();unsigned kind=id==ARM_INS_LSL?0:id==ARM_INS_LSR?1:id==ARM_INS_ASR?2:id==ARM_INS_ROR?3:4;
