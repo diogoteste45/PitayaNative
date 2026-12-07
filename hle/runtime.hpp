@@ -15,7 +15,11 @@ namespace pitaya::hle {
 constexpr int32_t unsupported=-1;
 class Imports {
   std::unordered_map<uint32_t,std::function<int32_t(std::span<const uint32_t>)>> handlers;
+  std::unordered_map<uint32_t,std::string> names;
+  std::function<void(const std::string&)> sink;
 public:
+  void set_logger(std::function<void(const std::string&)> logger){sink=std::move(logger);}
+  void name(uint32_t nid,std::string label){names[nid]=std::move(label);}
   void bind(uint32_t nid,std::function<int32_t(std::span<const uint32_t>)> fn);
   int32_t invoke(uint32_t nid,std::span<const uint32_t> args) const;
 };
@@ -37,6 +41,8 @@ class Event {
   std::mutex m; std::condition_variable cv; uint32_t bits=0;
 public:
   void set(uint32_t mask);
+  void clear(uint32_t keep);
+  uint32_t snapshot();
   bool wait_all(uint32_t mask,std::chrono::milliseconds timeout);
 };
 struct Controller { std::atomic<uint32_t> buttons{0}; std::atomic<uint8_t> lx{128},ly{128},rx{128},ry{128}; };

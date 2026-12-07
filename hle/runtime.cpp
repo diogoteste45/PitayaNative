@@ -8,7 +8,11 @@ namespace pitaya::hle {
 void Imports::bind(uint32_t nid,std::function<int32_t(std::span<const uint32_t>)> fn){handlers[nid]=std::move(fn);}
 int32_t Imports::invoke(uint32_t nid,std::span<const uint32_t> a) const {
   auto it=handlers.find(nid);if(it!=handlers.end())return it->second(a);
-  std::fprintf(stderr,"[HLE] unimplemented NID %08x\n",unsigned(nid));return unsupported;
+  char code[16];std::snprintf(code,sizeof code,"%08x",unsigned(nid));
+  auto n=names.find(nid);std::string message="[HLE] unimplemented NID 0x";message+=code;
+  if(n!=names.end())message+=" "+n->second;
+  if(sink)sink(message);else std::fprintf(stderr,"%s\n",message.c_str());
+  return unsupported;
 }
 uint32_t Memory::allocate(size_t n,size_t a){
   std::lock_guard guard(lock);
@@ -31,6 +35,8 @@ bool Semaphore::signal(unsigned n){
   std::lock_guard lk(m);if(!n || n>maximum-count)return false;count+=n;cv.notify_all();return true;
 }
 void Event::set(uint32_t mask){std::lock_guard lk(m);bits|=mask;cv.notify_all();}
+void Event::clear(uint32_t keep){std::lock_guard lk(m);bits&=keep;}
+uint32_t Event::snapshot(){std::lock_guard lk(m);return bits;}
 bool Event::wait_all(uint32_t mask,std::chrono::milliseconds t){
   if(!mask)return false;std::unique_lock lk(m);return cv.wait_for(lk,t,[&]{return (bits&mask)==mask;});
 }

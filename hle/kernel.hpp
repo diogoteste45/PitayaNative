@@ -1,0 +1,29 @@
+#pragma once
+#include "runtime.hpp"
+#include <memory>
+#include <stdexcept>
+namespace pitaya::hle {
+// Prototype subset of user-mode NIDs, not a complete Vita kernel ABI.
+class Kernel {
+  struct Mutex {std::mutex guard;std::thread::id owner;bool locked=false;};
+  std::mutex guard;uint32_t next=1;
+  std::unordered_map<uint32_t,std::shared_ptr<Semaphore>> semas;
+  std::unordered_map<uint32_t,std::shared_ptr<Event>> events;
+  std::unordered_map<uint32_t,std::shared_ptr<Mutex>> mutexes;
+  template<class T> uint32_t insert(std::unordered_map<uint32_t,std::shared_ptr<T>>& map,std::shared_ptr<T> value){
+    std::lock_guard lk(guard);if(next>=0x7fffffffu||map.size()>=4096)throw std::runtime_error("handle limit");auto id=next++;map.emplace(id,std::move(value));return id;
+  }
+  template<class T> std::shared_ptr<T> get(std::unordered_map<uint32_t,std::shared_ptr<T>>& map,uint32_t id){
+    std::lock_guard lk(guard);auto it=map.find(id);if(it==map.end())throw std::runtime_error("invalid handle");return it->second;
+  }
+  template<class T> int32_t remove(std::unordered_map<uint32_t,std::shared_ptr<T>>& map,uint32_t id){
+    std::lock_guard lk(guard);return map.erase(id)?0:unsupported;
+  }
+public:
+  Imports imports;
+  Memory memory;
+  Controller controller;
+  Display display;
+  explicit Kernel(size_t bytes,std::function<void(const std::string&)> logger={});
+};
+}

@@ -1,6 +1,7 @@
 #include "engine.hpp"
 #include "recomp.hpp"
 #include "cfg.hpp"
+#include "kernel.hpp"
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
@@ -22,6 +23,7 @@ void log(const std::string& message){
 }
 std::string initialize(const std::filesystem::path& path){
   {std::lock_guard guard(lock);std::ofstream f(path,std::ios::app);if(!f)throw std::runtime_error("cannot open engine log");logFile=path;}
+  static hle::Kernel kernel(16*1024*1024,[](const std::string& s){log(s);});
   log("engine loaded");return "engine loaded";
 }
 std::string prepare(const std::filesystem::path& in,const std::filesystem::path& out){

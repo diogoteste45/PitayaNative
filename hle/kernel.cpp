@@ -1,0 +1,54 @@
+#include "kernel.hpp"
+#include <stdexcept>
+namespace pitaya::hle {
+Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes){
+  imports.set_logger(logger);
+  auto bind=[&](uint32_t nid,const char* name,size_t argc,auto fn){
+    imports.name(nid,name);
+    imports.bind(nid,[=](std::span<const uint32_t> a)->int32_t{
+      try{if(a.size()<argc)throw std::runtime_error("missing arguments");return fn(a);}
+      catch(const std::exception& e){if(logger)logger(std::string("[HLE] ")+name+": "+e.what());return unsupported;}
+    });
+  };
+  // Only default options/attributes are supported. Nondefault modes fail explicitly.
+  bind(0x0D76458E,"_sceKernelCreateSema",5,[this](auto a){if(a[1]||a[4])return unsupported;return int32_t(insert(semas,std::make_shared<Semaphore>(a[2],a[3])));});
+  bind(0xE6B761D1,"sceKernelSignalSema",2,[this](auto a){return get(semas,a[0])->signal(a[1])?0:unsupported;});
+  bind(0x45389B6B,"_sceKernelWaitSema",3,[this](auto a){
+    // Prototype only: explicit guest timeout pointer, no unbounded guest blocking.
+    if(!a[2])return unsupported;
+    auto b=memory.view(a[2],4);uint32_t us=0;for(unsigned i=0;i<4;++i)us|=uint32_t(b[i])<<(8*i);
+    if(us>1000000)return unsupported;
+    return get(semas,a[0])->wait(a[1],std::chrono::milliseconds((us+999)/1000))?0:unsupported;
+  });
+  bind(0xDB32948A,"sceKernelDeleteSema",1,[this](auto a){return remove(semas,a[0]);});
+  bind(0x38AA5E8E,"_sceKernelCreateEventFlag",4,[this](auto a){if(a[1]||a[3])return unsupported;auto e=std::make_shared<Event>();e->set(a[2]);return int32_t(insert(events,e));});
+  bind(0xEC94DFF7,"sceKernelSetEventFlag",2,[this](auto a){get(events,a[0])->set(a[1]);return 0;});
+  bind(0x4CB87CA7,"sceKernelClearEventFlag",2,[this](auto a){get(events,a[0])->clear(a[1]);return 0;});
+  bind(0x5840162C,"sceKernelDeleteEventFlag",1,[this](auto a){return remove(events,a[0]);});
+  bind(0x92667AE5,"_sceKernelCreateMutex",4,[this](auto a){
+    if(a[1]||a[2]||a[3])return unsupported;return int32_t(insert(mutexes,std::make_shared<Mutex>()));
+  });
+  bind(0x7FA945AD,"_sceKernelLockMutex",3,[this](auto a){
+    if(a[1]!=1)return unsupported;auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);
+    if(m->locked)return unsupported;m->locked=true;m->owner=std::this_thread::get_id();return 0;
+  });
+  bind(0x1A372EC8,"sceKernelUnlockMutex",2,[this](auto a){
+    if(a[1]!=1)return unsupported;auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);
+    if(!m->locked||m->owner!=std::this_thread::get_id())return unsupported;m->locked=false;return 0;
+  });
+  bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a){
+    auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);if(m->locked)return unsupported;return remove(mutexes,a[0]);
+  });
+  bind(0xB6FDE0BA,"sceDisplayGetVcount",0,[this](auto){return int32_t(display.frames.load());});
+  imports.name(0xC0FAF6A3,"sceKernelCreateThreadForUser");
+  imports.name(0xC30B1745,"_sceKernelStartThread");
+  imports.name(0xB9D5EBDE,"sceKernelAllocMemBlock");
+  imports.name(0xA91E15EE,"sceKernelFreeMemBlock");
+  imports.name(0xFCE2F728,"_sceKernelWaitEventFlag");
+  imports.name(0xCC67B6FD,"_sceIoOpen");
+  imports.name(0xFDB32293,"sceIoRead");
+  imports.name(0xC70B8886,"sceIoClose");
+  imports.name(0xA9C3CED6,"sceCtrlPeekBufferPositive");
+  imports.name(0xFF082DF0,"sceTouchPeek");
+}
+}
