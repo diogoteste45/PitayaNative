@@ -11,7 +11,7 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 - Real VitaSDK assembly test compiled with official SDK stub libraries, transformed into plaintext SELF, loaded and statically recompiled into C++. Desktop CI asserts real HLE calls, successful exit and guest-produced 480x272 RGBA pixels.
 - Native engine library, AAPCS NID bridge, bounded ARM/Thumb dispatcher, mapped guest image and stack.
 - Read-only HLE file descriptors, semaphore primitives, delay/system time and SceDisplay capture.
-- SDK-specific workflow cross-compiles the same generated guest into an Android library and includes a play diagnostic under Developer. It presents guest pixels via Vulkan, not GXM/USSE shader translation.
+- SDK-specific workflow cross-compiles the same generated guest into an Android library and includes a play diagnostic under Developer. The Android x86_64 instrumentation test passed, presenting guest pixels via Vulkan, not GXM/USSE shader translation. [Verified run](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156).
 - GXM rendering ABI, full ISA/HLE, arbitrary game build/launch, FSR, FG and custom Turnip remain incomplete.
 
 ## Downloads

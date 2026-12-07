@@ -1,6 +1,6 @@
 # Engine blockers — v0.1.5-dev
 
-- **Goal not fully met:** original VitaSDK homebrew executes HLE calls and produces a verified framebuffer on desktop. It uses SceDisplay, not GXM. No GXP/USSE→SPIR-V translator or GXM draw ABI exists. Android presentation is a separate CI assertion, not inferred from desktop success.
+- **Goal not fully met:** original VitaSDK homebrew executes HLE calls and produces a verified framebuffer on desktop and presents it through Vulkan in the Android x86_64 emulator. It uses SceDisplay, not GXM. No GXP/USSE→SPIR-V translator or GXM draw ABI exists. Android presentation independently passed in SDK run 47789611156. ARM64 APK packaging passed, but physical-device execution has not been verified.
 - **Loader:** plaintext only; no decryption or DRM bypass. SCE relocation formats 3–9 and additional relocation codes, TLS and multi-module linking remain missing. Empty segments emitted by the SDK are now accepted while retaining indices.
 - **Import bridge:** passes library+NID but lookup uses NID only. Full ABI signatures, all stack arguments, variable/TLS imports and library collision handling remain missing. Unknown NIDs return an explicit negative stub value and log.
 - **CPU:** bounded dispatcher, not complete per-function CFG. IT, VFP/NEON, most instruction/addressing modes, arbitrary indirect targets and tables, full flags and memory protections are unfinished. Unhandled addresses fail explicitly.
@@ -8,5 +8,5 @@
 - **Graphics:** original test uses system Vulkan; new SDK framebuffer path samples guest RGBA pixels. Real GXM contexts, render targets, draw, shader translation, synchronization and display queue are still missing. No hardcoded shader substitution is claimed as GXP translation.
 - **Play/private:** bundled SDK diagnostic only; arbitrary game build/run and continuous loop unsupported. Private workflow templates exist but repo not accessible and cannot be created by connector. No private data uploaded. See PRIVATE_BUILD.md.
 - **FSR/FG/custom Turnip:** untouched as explicitly requested.
-- **CI fixes:** bridge namespace closing brace, SDK archive name SceKernelThreadMgr_stub, vita-elf-create requires three comma-separated entrypoints, zero-size PT_LOAD acceptance. All addressed in code; exact current run must be checked. SDK desktop success is verified at 47789419173.
+- **CI fixes:** bridge namespace closing brace, SDK archive name SceKernelThreadMgr_stub, vita-elf-create requires three comma-separated entrypoints, zero-size PT_LOAD acceptance. All addressed in code; exact current run must be checked. SDK desktop success is verified at 47789419173; complete SDK Android workflow passed at 47789611156.
 - **License:** no Vita3K/Nativ engine copied; dependencies retain licenses. VitaSDK format facts and public NID database referenced. Project-wide license remains undecided.

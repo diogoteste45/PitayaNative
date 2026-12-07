@@ -10,8 +10,8 @@ The launcher design and animations are preserved. Only SDK diagnostic integratio
 | Recompiler | Partial | One bounded address dispatcher seeded by module start, executable exports, BL/BLX and imports. ARM/Thumb mode-aware branch/call targets, BX/BLX register dispatch to discovered targets, LR sentinel, PUSH/POP, MOVW/MOVT, PC-relative LDR, basic arithmetic, MUL, explicit shifts and LDM/STM increment-after. Tests run generated C++ (including sdk assembly). Not full per-function CFG, no general switch discovery. |
 | Guest ABI | Partial | Guest image copied to bounded contiguous memory, 32-bit base/offset, stack and AAPCS argument words; exit process bridge produces a distinct status. No full TLS, scheduler, process startup or guest ELF ABI. |
 | HLE | Partial | Semaphore create/wait/delete, default mutex/event subset, delay, 64-bit system time, read-only file/dir handle APIs tested, and SceDisplay framebuffer capture. Host memory and logs shared with generated guest. No guest threading or controller binding yet. |
-| VitaSDK sample | Desktop verified | Run 47789419173 sdk job: real SDK assembly, real stub archives, vita-elf-create, vita-make-fself, loader/AOT/HLE, six logged imports, r0=0, two-color 480x272 guest framebuffer asserted. |
-| Vulkan | Partial | v0.1.4 texture diagnostic; new guest framebuffer upload, fullscreen sampling pipeline and presentation success logging. SDK frame test requires SDK-specific build; Android presentation result must be verified on Actions. This is SceDisplay, **not GXM**. |
+| VitaSDK sample | Desktop and Android x86_64 verified | Run 47789419173 sdk job: real SDK assembly, real stub archives, vita-elf-create, vita-make-fself, loader/AOT/HLE, six logged imports, r0=0, two-color 480x272 guest framebuffer asserted. Run 47789611156 completed all SDK, ARM64 packaging and x86_64 emulator jobs, with nine instrumentation tests including the guest frame presentation. |
+| Vulkan | Partial | v0.1.4 texture diagnostic; new guest framebuffer upload, fullscreen sampling pipeline and presentation success logging. SDK frame presentation asserted on Android x86_64 in run 47789611156. Physical ARM64 execution remains unverified. This is SceDisplay, **not GXM**. |
 | GXM/USSE | Not implemented | GXP header/instruction/parameter parser exists; no functional sceGxm rendering ABI, shader translation, context/draw/display queue. Named calls deliberately remain unsupported. |
 | Play | Partial | SDK-specific build includes a Developer-menu `Jogar homebrew de teste` action for bundled homebrew; ordinary game preparation still emits C++ only. No arbitrary game loading or continuous loop. |
 | Private workflow | Template only | Private repo not accessible and connector has no create-repo action. Templates in tools/private-build, [instructions](PRIVATE_BUILD.md). Never executed with private data. |
@@ -21,6 +21,9 @@ The launcher design and animations are preserved. Only SDK diagnostic integratio
 
 - [Public main build](https://github.com/diogoteste45/PitayaNative/actions/runs/47788634899): desktop, ARM64 APK and Android x86_64 instrumentation green for SCE import bridge and IO.
 - [SDK CPU/framebuffer test](https://github.com/diogoteste45/PitayaNative/actions/runs/47789419173): sdk job green, `SDK homebrew status=0 r0=0`, `SDK guest framebuffer verified: 480x272, two colors`. This proves guest memory contents, not physical GPU rendering.
+
+- [SDK end-to-end Android CI](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156): all three jobs green; nine instrumentation tests completed, including SdkFrameTest checking the guest import and Vulkan presentation success. [ARM64 APK artifact](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611156/artifacts/16044829164).
+- [Native engine CTest and standard APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47789611121): 12/12 desktop CTests passed; Android build and emulator green. SDK-specific test skipped only in the standard build by design.
 
 ## Missing NIDs / APIs (not exhaustive)
 
