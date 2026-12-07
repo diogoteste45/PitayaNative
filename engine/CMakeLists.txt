@@ -1,4 +1,4 @@
-add_library(pitaya_engine SHARED engine.cpp)
+add_library(pitaya_engine SHARED engine.cpp bridge.cpp)
 target_include_directories(pitaya_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(pitaya_engine PRIVATE pitaya_recomp pitaya_hle pitaya_gxp)
 if(ANDROID)

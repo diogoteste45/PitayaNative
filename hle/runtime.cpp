@@ -7,24 +7,30 @@
 namespace pitaya::hle {
 void Imports::bind(uint32_t nid,std::function<int32_t(std::span<const uint32_t>)> fn){handlers[nid]=std::move(fn);}
 int32_t Imports::invoke(uint32_t nid,std::span<const uint32_t> a) const {
-  auto it=handlers.find(nid);if(it!=handlers.end())return it->second(a);
+  auto it=handlers.find(nid);if(it!=handlers.end()){if(sink){auto n=names.find(nid);if(n!=names.end())sink("[HLE] call "+n->second);}return it->second(a);}
   char code[16];std::snprintf(code,sizeof code,"%08x",unsigned(nid));
   auto n=names.find(nid);std::string message="[HLE] unimplemented NID 0x";message+=code;
   if(n!=names.end())message+=" "+n->second;
   if(sink)sink(message);else std::fprintf(stderr,"%s\n",message.c_str());
   return unsupported;
 }
+void Memory::attach(std::span<uint8_t> data,uint32_t guestBase,size_t heapStart){
+  std::lock_guard guard(lock);if(data.empty()||heapStart>data.size()||uint64_t(guestBase)+data.size()>0x100000000ULL)throw std::runtime_error("guest memory attach");
+  external=data;base=guestBase;next=heapStart;
+}
 uint32_t Memory::allocate(size_t n,size_t a){
   std::lock_guard guard(lock);
   if(!n || !a || (a&(a-1)) || a>4096)throw std::runtime_error("invalid allocation");
   if(next>std::numeric_limits<size_t>::max()-(a-1))throw std::bad_alloc();
   size_t p=(next+a-1)&~(a-1);
-  if(p>bytes.size() || n>bytes.size()-p || uint64_t(p)+n>UINT32_MAX)throw std::bad_alloc();
-  next=p+n;return static_cast<uint32_t>(p);
+  auto len=external.empty()?bytes.size():external.size();
+  if(p>len || n>len-p || uint64_t(base)+p+n>UINT32_MAX)throw std::bad_alloc();
+  next=p+n;return base+static_cast<uint32_t>(p);
 }
 std::span<uint8_t> Memory::view(uint32_t a,size_t n){
-  if(a>bytes.size() || n>bytes.size()-a)throw std::out_of_range("guest memory");
-  return {bytes.data()+a,n};
+  auto data=external.empty()?std::span<uint8_t>(bytes):external;
+  if(a<base||uint64_t(a)-base>data.size()||n>data.size()-(a-base))throw std::out_of_range("guest memory");
+  return data.subspan(a-base,n);
 }
 Semaphore::Semaphore(unsigned i,unsigned m):count(i),maximum(m){if(!m || i>m)throw std::invalid_argument("semaphore");}
 bool Semaphore::wait(unsigned n,std::chrono::milliseconds t){
