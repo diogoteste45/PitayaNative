@@ -35,13 +35,18 @@ void Kernel::clear_thread_errno(){
  std::lock_guard lk(guard);auto it=errnoSlots.find(std::this_thread::get_id());if(it!=errnoSlots.end()){memory.release(it->second);errnoSlots.erase(it);}
 }
 Kernel::File::~File(){if(fd>=0)::close(fd);}
-void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path){
- struct stat st{};if(::lstat(path.c_str(),&st)<0)throw std::system_error(errno,std::generic_category());
+namespace {
+void fill_host_stat(std::span<uint8_t> out,const struct stat& st){
  std::fill(out.begin(),out.end(),0);
  uint32_t mode=S_ISDIR(st.st_mode)?0010000u:S_ISREG(st.st_mode)?0020000u:0040000u;
  uint32_t attr=S_ISDIR(st.st_mode)?0x10u:S_ISREG(st.st_mode)?0x20u:8u;
  write_le(out,0,mode|(st.st_mode&0707u),4);write_le(out,4,attr,4);write_le(out,8,st.st_size,8);
  date(out,16,st.st_ctime);date(out,32,st.st_atime);date(out,48,st.st_mtime);
+}
+}
+void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path){
+ struct stat st{};if(::lstat(path.c_str(),&st)<0)throw std::system_error(errno,std::generic_category());
+ fill_host_stat(out,st);
 }
 int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  if(whence>2)return io_error(EINVAL);
@@ -207,6 +212,23 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::read(f->fd,dest.data(),dest.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0xFDB32293,"sceIoRead",3,read);bind(0x713523E1,"sceIoRead2",3,read);
+  // SceOff is signed 64-bit; AAPCS aligns it to stack words 4 and 5.
+  bind(0x52315AD7,"sceIoPread",6,[this](auto a)->int32_t{
+    uint64_t offset=uint64_t(a[4])|(uint64_t(a[5])<<32);
+    if(a[2]>16*1024*1024||offset>uint64_t(INT64_MAX))return io_error(EINVAL);
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    if(!a[2])return 0;
+    auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);
+    auto n=::pread64(f->fd,dest.data(),dest.size(),int64_t(offset));
+    return n<0?io_error(errno):int32_t(n);
+  });
+  bind(0x57F8CD25,"sceIoGetstatByFd",2,[this](auto a)->int32_t{
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    auto out=memory.view(a[1],0x58);std::lock_guard lk(f->lock);
+    struct stat st{};if(::fstat(f->fd,&st)<0)return io_error(errno);
+    if(!S_ISREG(st.st_mode))return io_error(EINVAL);
+    fill_host_stat(out,st);return 0;
+  });
   auto write=[this](auto a)->int32_t{
     if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
     auto src=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::write(f->fd,src.data(),src.size());return n<0?io_error(errno):int32_t(n);
