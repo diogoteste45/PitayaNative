@@ -303,7 +303,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       else if(a.operands[1].type!=ARM_OP_FP||a.operands[1].fp!=0)fail();
       op=fmt::format("s.fcmp({}{}),{});",get,d.offset,rhs);
     }
-    else if(id==ARM_INS_VMRS){
+    else if(id==ARM_INS_VMRS||id==ARM_INS_FMSTAT){
       // Capstone versions differ in the pseudo-register for APSR_nzcv.
       // VMRS FPSCR encoding is fixed; do not accept other VFP system registers.
       uint32_t w=0;
