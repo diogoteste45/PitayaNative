@@ -18,7 +18,7 @@ jobs:
       - name: Download and validate private release input
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input"
+        run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/guest-output"
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - name: Analyze without executing
         run: bash tools/guest-build/build.sh . "$RUNNER_TEMP/guest-input/eboot.bin" "$RUNNER_TEMP/guest-output" report

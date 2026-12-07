@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -59,6 +60,8 @@ jobs:
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
           "$MANAGER" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018"
+      - name: Test full ingestion with local synthetic release adapter
+        run: bash tools/guest-build/ingest_test.sh
       - name: Generate original fixture
         run: python3 tools/guest-build/fixture.py "$RUNNER_TEMP/original.elf"
       - name: Exercise ingest validation, report and build with fixed original fixture
@@ -67,10 +70,12 @@ jobs:
           bash tools/guest-build/build.sh . "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/report-only" report
           test ! -e "$RUNNER_TEMP/report-only/libguest.so"
           grep -Fx loader=ok "$RUNNER_TEMP/report-only/compatibility.txt"
+          grep -Fx generation=not_requested "$RUNNER_TEMP/report-only/compatibility.txt"
           bash tools/guest-build/build.sh . "$RUNNER_TEMP/original.elf" "$RUNNER_TEMP/fixture-output"
           readelf -h "$RUNNER_TEMP/fixture-output/libguest.so" | grep AArch64
           (cd "$RUNNER_TEMP/fixture-output" && sha256sum -c SHA256SUMS)
           grep -Fx generation=success "$RUNNER_TEMP/fixture-output/compatibility.txt"
+          grep -Fx build=success "$RUNNER_TEMP/fixture-output/compatibility.txt"
           grep -Fx decoded_instructions=2 "$RUNNER_TEMP/fixture-output/compatibility.txt"
           grep -Fx lifted_instructions=2 "$RUNNER_TEMP/fixture-output/compatibility.txt"
       - uses: actions/upload-artifact@v4
