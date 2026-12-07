@@ -11,8 +11,24 @@ No commercial game or dump used. Native Linux ARM64 CTest, Android ARM64 packagi
 | Driver | efee571: trusted app-private ELF64 .so, instance/device function table, initialization exception fallback, actual GPU/API/driver/vendor/device logging. [Standard emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47816956077/job/146622630182) succeeded including invalid-driver fallback. No valid Turnip binary/Adreno validation; native process crashes in untrusted drivers cannot be caught by C++ exception fallback. |
 | Loader | ea549fd: compact 3–9, corrected format 0 secondary fields, checked cursor and segment-relative resolution, malformed fixtures; [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47817250662/job/146622448758) and [SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47817250670/job/146622449115) green. Multimodule lifecycle, TLS and other relocation semantics remain limited. |
 | Stress sample | 28c0bfa initially failed pre-indexed STR; bd66eab adds A32 immediate pre/post-indexed word/byte transfers and native regression. [ea0ecf7 SDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/job/146627030737) 14/14 SDK + 1/1 import green, worker result 0, PCM 128 samples, original C files use input/touch, thread and texture APIs. Not commercial game execution. |
-| Diagnostics and perf | 2329a8a adds counters/timings, dc81b34 adds native 200-entry ring, module history and ZIP metadata, ea0ecf7 fixes JNI naming and short AAudio drain. [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607289/job/146627030767) and [desktop](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607114/job/146627030197) green; latest Android emulator results must be checked separately. |
-| Final APK | Latest complete green SDK snapshot remains 8c1910e3 until newer all-job completion is confirmed. [Verified APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47813706896/artifacts/16057451082). |
+| Diagnostics and perf | 2329a8a adds counters/timings, dc81b34 adds native 200-entry ring, module history and ZIP metadata, ea0ecf7 fixes JNI naming and short AAudio drain. [ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607289/job/146627030767) and [desktop](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607114/job/146627030197) green; both Android emulators subsequently green; see exact jobs below. |
+| Final APK | ea0ecf7: all three workflows green, including 20/20 SDK emulator tests, no failures or skips. [Verified ARM64 SDK APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058183481). Later GXM FSR + oracle/fallback tests need their own exact-SHA confirmation. |
+
+### Complete green code revision ea0ecf7 — exact jobs
+
+| Job | Result |
+|---|---|
+| [Linux ARM64](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607289/job/146627030767) | Success |
+| [Desktop CTest + SPIR-V](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607114/job/146627030197) | Success |
+| [Standard Android ARM64 package](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607114/job/146627029843) | Success |
+| [Standard Android x86_64 emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607114/job/146628547780) | Success |
+| [VitaSDK host](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/job/146627030737) | Success, 14 SDK + 1 import |
+| [SDK Android ARM64 package](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/job/146627795192) | Success |
+| [SDK Android x86_64 emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/job/146629116714) | Success, 20/20, no failures/skips |
+
+[APK](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058183481) · [Instrumentation XML and logs](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058423339). Test names include guestSineAudioDrain, fsrFinalFramebufferReference, invalidCustomDriverFallsBackToSystem, nativeSnapshotRecordsActualFixture and exportHasReports. GPU = SwiftShader Device (Subzero), Vulkan API 1.3.0, driverVersion 0x1400000. No physical Adreno test.
+
+Later commits e921e8c add an original GXM color attachment → EASU → RCAS → present route and batch identical storage-image layout transitions; 04a7f07 adds a reproducible scalar horizontal-edge CPU oracle plus an ELF-without-Vulkan-exports fallback case. These are implemented but require completed new CI before calling them verified.
 
 ### Observed instruction/NID frequency, sorted (ea0ecf7)
 

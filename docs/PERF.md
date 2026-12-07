@@ -19,6 +19,20 @@ EASU and RCAS are actual independent scalar compute passes for the final SceDisp
 
 ## Measured instrumentation
 
-2329a8a records [PERF] rows for real Vulkan submissions: draw calls, uploads and byte count, explicit barrier calls, compute dispatches, init/upload CPU time, acquire/command recording, submit/present/queue wait and readback CPU time (microseconds). No GPU timestamp or hardware FPS inference. System-driver path avoids an extra captured-frame copy; resources and staging slots are retained. Standard emulator [47817725251](https://github.com/diogoteste45/PitayaNative/actions/runs/47817725251) passed count assertion for one triangle draw, one 16-byte upload, two explicit barriers and zero compute dispatches. More measured rows are exported by the new SDK emulator job; timings still need retrieval before any numerical speedup claim. Do not reduce required transfer/readback synchronization or queue lifetime waits blindly.
+2329a8a records [PERF] rows for real Vulkan submissions: draw calls, uploads and byte count, explicit barrier calls, compute dispatches, init/upload CPU time, acquire/command recording, submit/present/queue wait and readback CPU time (microseconds). No GPU timestamp or hardware FPS inference. System-driver path avoids an extra captured-frame copy; resources and staging slots are retained. Standard emulator [47817725251](https://github.com/diogoteste45/PitayaNative/actions/runs/47817725251) passed count assertion for one triangle draw, one 16-byte upload, two explicit barriers and zero compute dispatches. Exact measured rows from [ea0ecf7 SDK emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/job/146629116714) and [retained log/XML](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058423339) are below. Do not reduce required transfer/readback synchronization or queue lifetime waits blindly.
 
 The original 2/4bpp SDK texture-upload fixtures also passed their host-side HLE-to-RGBA pixel assertions in run 47814599173. That is not yet a physical GPU result; Android instrumentation status is separately recorded in STATUS.
+
+## Measured CI snapshot: ea0ecf7, x86_64 Android / SwiftShader
+
+| Frame / mode | Draws | Uploads | Bytes | Barrier calls | Dispatches | Init CPU µs | Cumulative upload CPU µs | Acquire/record CPU µs | Submit/present/wait CPU µs | Readback CPU µs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Standard textured triangle | 1 | 1 | 16 | 2 | 0 | 53498 | 6469 | 136 | 17247 | 0 |
+| SceDisplay, no readback | 1 | 1 | 522240 | 2 | 0 | 37687 | 1828 | 550 | 12542 | 0 |
+| Input, initial | 1 | 1 | 522240 | 5 | 0 | 97599 | 10823 | 106 | 22299 | 37570 |
+| Input, frame 5 | 1 | 1 | 522240 | 5 | 0 | 97599 | 21373 | 300 | 2860 | 50 |
+| Rotating cube, frame 1 | 1 | 1 | 16 | 5 | 0 | 43552 | 480 | 108 | 15868 | 18410 |
+| Rotating cube, frame 2 | 1 | 0 | 0 | 3 | 0 | 43552 | 480 | 171 | 4449 | 119 |
+| FSR SceDisplay, reference | 1 | 1 | 522240 | 11 | 2 | 192863 | 2896 | 118 | 231456 | 21338 |
+
+Source: log timestamps 12:26:25–12:26:47 UTC. Times are wall-clock CPU intervals, cumulative upload time as named, include emulator/presentation overhead; not GPU timestamps, benchmark medians, or Adreno FPS. Reused cube frame uploads zero bytes and makes only three explicit readback barriers. Input staging reuse has no new buffer allocation after the three slots fill. Measured FSR has 11 explicit barrier calls; e921e8c batches two independent initial image transitions into one vkCmdPipelineBarrier call (expected 10 on identical SceDisplay diagnostic, with unchanged synchronization). New CI will establish observed count. No speedup inferred from the call count alone. No physical device performance claims.
