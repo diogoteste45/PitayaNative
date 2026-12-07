@@ -25,4 +25,109 @@ jobs:
         with:
           name: original-sdk-fixture
           path: generated/sdk/eboot.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-sdk-aot
+          path: generated/sdk/aot/guest.cpp
           if-no-files-found: error
+  android:
+    needs: sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Accept SDK licenses on hosted runner
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          if [ -z "$MANAGER" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/pitaya-sdk.zip
+            unzip -q /tmp/pitaya-sdk.zip -d /tmp/pitaya-sdk
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            mv /tmp/pitaya-sdk/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Recompile synthetic ARM ELF on host
+        run: |
+          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host --target cfg-fixture import-fixture --parallel 2
+          build-host/recomp/cfg-fixture generated/fixture
+          build-host/recomp/import-fixture generated/import
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-sdk-aot
+          path: generated/sdk/aot
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon -p launcher -PpitayaSdkGuest=true assembleDebug
+      - name: Verify ARM64 engine is packaged
+        run: |
+          unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_engine.so'
+          unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_guest_fixture.so'
+          unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_guest_import.so'
+          unzip -l launcher/app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libpitaya_guest_sdk.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PitayaNative-SDK-homebrew-debug
+          path: launcher/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  emulator:
+    runs-on: ubuntu-latest
+    needs: [sdk, android]
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Locate Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          if [ -z "$MANAGER" ]; then
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/pitaya-sdk.zip
+            unzip -q /tmp/pitaya-sdk.zip -d /tmp/pitaya-sdk
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            mv /tmp/pitaya-sdk/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Recompile synthetic ARM ELF on host
+        run: |
+          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host --target cfg-fixture import-fixture --parallel 2
+          build-host/recomp/cfg-fixture generated/fixture
+          build-host/recomp/import-fixture generated/import
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-sdk-aot
+          path: generated/sdk/aot
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: |
+            trap 'adb logcat -d -s PitayaEngine PitayaVK || true' EXIT
+            gradle --no-daemon -p launcher -PpitayaAbi=x86_64 -PpitayaSdkGuest=true connectedDebugAndroidTest

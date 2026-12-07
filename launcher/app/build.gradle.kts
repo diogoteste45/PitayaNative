@@ -14,7 +14,8 @@ android {
         versionName = "0.1.5-dev"
         ndk { abiFilters += (providers.gradleProperty("pitayaAbi").orElse("arm64-v8a").get()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared"; targets += listOf("pitaya_android","pitaya_engine","pitaya_guest_fixture","pitaya_guest_import") } }
+        if (providers.gradleProperty("pitayaSdkGuest").orNull == "true") testInstrumentationRunnerArguments["pitayaSdkGuest"] = "true"
+        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared"; targets += listOf("pitaya_android","pitaya_engine","pitaya_guest_fixture","pitaya_guest_import"); if (providers.gradleProperty("pitayaSdkGuest").orNull == "true") targets += "pitaya_guest_sdk" } }
     }
     buildFeatures { prefab = true }
     externalNativeBuild { cmake { path = file("../../CMakeLists.txt"); version = "3.22.1" } }
