@@ -389,8 +389,9 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op=fmt::format("{}=s.sat({},{},{});",dst(),val(2),bits,sign?"true":"false");
     }
     else if(id==ARM_INS_VEXT&&a.op_count==4&&a.operands[3].type==ARM_OP_IMM){
-      auto d=fregister(a.operands[0].reg),x=fregister(a.operands[1].reg),y=fregister(a.operands[2].reg);unsigned off=a.operands[3].imm;
-      if((d.size!=8&&d.size!=16)||x.size!=d.size||y.size!=d.size||off>=d.size||!std::string(instruction->mnemonic).ends_with(".8"))fail();
+      auto d=fregister(a.operands[0].reg),x=fregister(a.operands[1].reg),y=fregister(a.operands[2].reg);unsigned off=a.operands[3].imm;auto m=std::string(instruction->mnemonic);
+      unsigned lane=m.ends_with(".8")?1:m.ends_with(".16")?2:m.ends_with(".32")?4:m.ends_with(".64")?8:0;
+      if(!lane||(d.size!=8&&d.size!=16)||x.size!=d.size||y.size!=d.size||off>=d.size/lane)fail();off*=lane;
       op=fmt::format("s.vext({},{},{},{},{});",d.offset,x.offset,y.offset,d.size,off);
     }
     else if(id==ARM_INS_VZIP&&a.op_count==2){
