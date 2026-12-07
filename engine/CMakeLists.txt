@@ -1,6 +1,6 @@
 add_library(pitaya_engine SHARED engine.cpp)
 target_include_directories(pitaya_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(pitaya_engine PRIVATE pitaya_recomp pitaya_hle)
+target_link_libraries(pitaya_engine PRIVATE pitaya_recomp pitaya_hle pitaya_gxp)
 if(ANDROID)
   target_sources(pitaya_engine PRIVATE jni.cpp)
   target_link_libraries(pitaya_engine PRIVATE log dl)
