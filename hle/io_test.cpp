@@ -24,5 +24,10 @@ int main(){
  auto st=k.memory.allocate(0x160,8);if(call(0xBCA5B623,{save,st})||k.memory.view(st+8,1)[0]!=6)return 11;
  if(call(0xE20ED0F3,{save})||std::filesystem::exists(dir/"save.bin"))return 12;
  if(call(0x6C60AC61,{path,0x402,0})>=0)return 13;
+ auto sd=put("savedata0:/slot.bin");
+ auto sf=call(0x6C60AC61,{sd,0x603,0600});if(sf<=0)return 14;
+ if(call(0x34EFD876,{uint32_t(sf),buf,6})!=6||call(0xC70B8886,{uint32_t(sf)}))return 15;
+ if(call(0x6C60AC61,{put("savedata0:/../escape.bin"),0x603,0600})>=0)return 16;
+ if(call(0xE20ED0F3,{sd}))return 17;
  std::filesystem::remove_all(dir);std::cout<<"guest read-only IO, directory handles and path confinement verified\n";
 }
