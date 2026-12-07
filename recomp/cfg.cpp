@@ -189,7 +189,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
-    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS))fail();
+    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB))fail();
     auto cond=id==ARM_INS_IT?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
@@ -425,6 +425,23 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       auto dest=dst(),lhs=a.op_count==2?dest:val(1),rhs=val(a.op_count-1);
       op=dest+"=s.sub("+rhs+","+lhs+","+(a.update_flags?"true":"false")+");";
     }else if((id==ARM_INS_CMP||id==ARM_INS_CMN)&&a.op_count==2){op=std::string(id==ARM_INS_CMP?"s.sub(":"s.add(")+val(0)+","+val(1)+",true);";}
+    else if(a.writeback&&(id==ARM_INS_LDR||id==ARM_INS_STR||id==ARM_INS_LDRB||id==ARM_INS_STRB)){
+      // A32 single data transfer, immediate offset; P selects pre/post index.
+      // Do not silently emulate unpredictable PC/base aliasing or unprivileged forms.
+      if(thumb||instruction->size!=4||a.op_count<2||a.operands[0].type!=ARM_OP_REG||a.operands[1].type!=ARM_OP_MEM)fail();
+      const auto& m=a.operands[1];const auto rd=a.operands[0].reg;
+      if(m.mem.base==ARM_REG_PC||rd==ARM_REG_PC||rd==m.mem.base||m.mem.index!=ARM_REG_INVALID)fail();
+      const uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
+      bool pre=raw&(1u<<24),up=raw&(1u<<23),wb=raw&(1u<<21);
+      if((raw&0x0e000000u)!=0x04000000u||(pre?!wb:wb))fail();
+      if(pre?a.op_count!=2:(a.op_count!=3||a.operands[2].type!=ARM_OP_IMM))fail();
+      auto base=reg(m.mem.base),dest=reg(rd);std::string width=(id==ARM_INS_LDRB||id==ARM_INS_STRB)?"1":"4";
+      bool store=id==ARM_INS_STR||id==ARM_INS_STRB;
+      op="{uint32_t old="+base+";uint32_t updated=old"+(up?"+":"-")+std::to_string(raw&0xfffu)+"u;uint32_t address="+(pre?"updated":"old")+";";
+      if(store)op+="s.write(address,"+dest+","+width+");if(s.fault)return finish(-2);";
+      else op+="auto value=s.read(address,"+std::string(width)+");if(s.fault)return finish(-2);"+dest+"=uint32_t(value);";
+      op+=base+"=updated;}";
+    }
     else if((id==ARM_INS_LDR||id==ARM_INS_STR||id==ARM_INS_LDRB||id==ARM_INS_STRB||id==ARM_INS_LDRH||id==ARM_INS_STRH||id==ARM_INS_LDRSB||id==ARM_INS_LDRSH||id==ARM_INS_LDRD||id==ARM_INS_STRD)&&a.op_count==((id==ARM_INS_LDRD||id==ARM_INS_STRD)?3:2)&&a.operands[a.op_count-1].type==ARM_OP_MEM){
       const auto& m=a.operands[a.op_count-1];
       if(m.mem.index==ARM_REG_INVALID&&m.shift.type!=ARM_SFT_INVALID)fail();
