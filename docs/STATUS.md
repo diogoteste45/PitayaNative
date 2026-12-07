@@ -1,18 +1,50 @@
-# Motor Pitaya — v0.1.4-dev
+# Pitaya Native engine — v0.1.5-dev
 
-Status reflects implemented code and the tests it contains; a feature is verified only on a successful Actions run. See [current CI](https://github.com/diogoteste45/PitayaNative/actions/workflows/build.yml).
+The launcher design and animations are preserved. Only SDK diagnostic integration/version changes were made.
 
-| Step | Status | Scope / evidence |
+| Area | Status | Evidence / scope |
 |---|---|---|
-| 1 Engine JNI | Working integration | Separate engine shared library; APK packaging check; JNI startup records `engine loaded` to the exportable log. Full CI passed on commit 59e0663. |
-| 2 Loader | Partial | Standard ELF, BSS, standard REL subset; Vita SCE ELF and plaintext SELF v3, zlib, SCE reloc formats 0–2 subset, import/export NID tables. Synthetic fixtures, no commercial-game validation. |
-| 3 Recompiler | Partial | Capstone ARM/Thumb decoder; bounded direct CFG for one entry function, NZCV, conditional ops, basic integer arithmetic, LDR/STR, branches/return. Generated C++ compiled and executed by desktop CTest; CI passed for commit 4b9583e. No complete ISA, IT, VFP/NEON, calls or guest OS integration. |
-| 4 HLE | Partial | Prototype NID dispatch, semaphores, events, nonblocking mutex subset, memory allocator, read-only mounts, controller/display state. Named stub logger; actual guest dispatch/import linking absent. |
-| 5 Graphics | Partial | System-Vulkan Android swapchain; original triangle reported working by user. Added sampled texture, barriers, persistent pipeline cache and bounded GXP metadata parser. Native APK build succeeded for 5060c2f. New texture execution needs test results. GXP to SPIR-V translator and real GXM ABI absent. |
-| 6 Game build | Partial | CI cross-builds trusted synthetic guest ELF→C++→ARM64 shared lib, packages it, Android invokes via dlopen/dlsym. User game button still generates C++ only, no Play button or full game loop. No dumps uploaded. |
-| 7 FSR/FG | Not implemented | No real guest frame stream to integrate compute passes or motion interpolation. UI preference storage is not an optimization. |
-| 8 Documentation | Updated | README, STATUS, BLOCKERS and module notes describe the limits. |
+| Engine JNI / native packaging | Working | v0.1.4 full CI run 47786205663, subsequent import fixture builds. |
+| Loader | Partial | SCE ELF and plaintext SELF, standard REL and SCE formats 0–2 subset, empty PT_LOAD handling. Original real VitaSDK SELF recompiled in run 47789419173 (9 NID entries). No encrypted content or retail verification. |
+| Import linking | Working for tested subset | Generated call targets from actual loader NID table invoke the AAPCS bridge. Synthetic SCE test calls create/wait semaphore and unknown 0xDEADBEEF; desktop and Android emulator passed run 47788634899. Known names logged; unknown NID logged. Library NID carried but dispatch is currently NID-only. |
+| Recompiler | Partial | One bounded address dispatcher seeded by module start, executable exports, BL/BLX and imports. ARM/Thumb mode-aware branch/call targets, BX/BLX register dispatch to discovered targets, LR sentinel, PUSH/POP, MOVW/MOVT, PC-relative LDR, basic arithmetic, MUL, explicit shifts and LDM/STM increment-after. Tests run generated C++ (including sdk assembly). Not full per-function CFG, no general switch discovery. |
+| Guest ABI | Partial | Guest image copied to bounded contiguous memory, 32-bit base/offset, stack and AAPCS argument words; exit process bridge produces a distinct status. No full TLS, scheduler, process startup or guest ELF ABI. |
+| HLE | Partial | Semaphore create/wait/delete, default mutex/event subset, delay, 64-bit system time, read-only file/dir handle APIs tested, and SceDisplay framebuffer capture. Host memory and logs shared with generated guest. No guest threading or controller binding yet. |
+| VitaSDK sample | Desktop verified | Run 47789419173 sdk job: real SDK assembly, real stub archives, vita-elf-create, vita-make-fself, loader/AOT/HLE, six logged imports, r0=0, two-color 480x272 guest framebuffer asserted. |
+| Vulkan | Partial | v0.1.4 texture diagnostic; new guest framebuffer upload, fullscreen sampling pipeline and presentation success logging. SDK frame test requires SDK-specific build; Android presentation result must be verified on Actions. This is SceDisplay, **not GXM**. |
+| GXM/USSE | Not implemented | GXP header/instruction/parameter parser exists; no functional sceGxm rendering ABI, shader translation, context/draw/display queue. Named calls deliberately remain unsupported. |
+| Play | Partial | SDK-specific build includes a Developer-menu `Jogar homebrew de teste` action for bundled homebrew; ordinary game preparation still emits C++ only. No arbitrary game loading or continuous loop. |
+| Private workflow | Template only | Private repo not accessible and connector has no create-repo action. Templates in tools/private-build, [instructions](PRIVATE_BUILD.md). Never executed with private data. |
+| FSR/FG/custom Turnip | Not changed | Explicitly deferred this round. |
 
-The Android emulator tests run x86_64, not a physical Adreno 610. The ARM64 APK packaging check does not establish ARM64 execution. Do not infer commercial-title compatibility from synthetic tests.
+## Verified logs
 
-References for SCE format and NIDs: [VitaSDK toolchain](https://github.com/vitasdk/vita-toolchain), [Vita headers 3.60 database](https://github.com/vitasdk/vita-headers/tree/master/db/360), [Vita3K](https://github.com/Vita3K/Vita3K) for format research only. No Vita3K engine linked.
+- [Public main build](https://github.com/diogoteste45/PitayaNative/actions/runs/47788634899): desktop, ARM64 APK and Android x86_64 instrumentation green for SCE import bridge and IO.
+- [SDK CPU/framebuffer test](https://github.com/diogoteste45/PitayaNative/actions/runs/47789419173): sdk job green, `SDK homebrew status=0 r0=0`, `SDK guest framebuffer verified: 480x272, two colors`. This proves guest memory contents, not physical GPU rendering.
+
+## Missing NIDs / APIs (not exhaustive)
+
+The first actual SDK sample's six required imports were resolved. The synthetic unknown NID 0xDEADBEEF is intentionally unresolved; named stub errors are exported in the engine log. Remaining planned imports include:
+
+| Function | NID |
+|---|---|
+| sceKernelCreateThread / sceKernelCreateThreadForUser | 0xC5C11EE7 / 0xC0FAF6A3 |
+| sceKernelStartThread / _sceKernelStartThread | 0xF08DE149 / 0xC30B1745 |
+| sceKernelWaitThreadEnd / _sceKernelWaitThreadEnd | 0xDDB395A9 / 0xEA5C52F5 |
+| sceKernelGetThreadId | 0x0FB972F9 |
+| sceKernelAllocMemBlock / sceKernelFreeMemBlock | 0xB9D5EBDE / 0xA91E15EE |
+| _sceKernelWaitEventFlag | 0xFCE2F728 |
+| sceCtrlPeekBufferPositive | 0xA9C3CED6 |
+| sceTouchPeek | 0xFF082DF0 |
+| sceGxmInitialize | 0xB0F1E4EC |
+| sceGxmCreateContext | 0xE84CE5B4 |
+| sceGxmBeginScene / _sceGxmBeginScene | 0x8734FF4E / 0xDBA33160 |
+| sceGxmEndScene | 0xFE300E2F |
+| sceGxmDraw | 0xBC059AFC |
+| sceGxmDisplayQueueAddEntry | 0xEC5C26B5 |
+
+## Unsupported instructions / semantics
+
+IT blocks, VFP/NEON, arbitrary shifted operands, ADC/SBC and most logical operations, LDM/STM other addressing modes and PC/base-list variants, load/store byte/halfword and indexed/writeback variants, atomics/exclusive ops, system/TLS registers, jump table discovery, arbitrary indirect destinations, comprehensive exception handling. Unsupported reachable instructions fail during generation, typically with PC and mnemonic; runtime unknown PC returns -3 and is logged by the engine. The tested ARM fixture does not establish full Thumb2 correctness.
+
+The emulator is x86_64; packaging ARM64 does not prove execution on physical Adreno 610. No commercial game is playable.
