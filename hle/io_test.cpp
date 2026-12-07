@@ -41,7 +41,7 @@ int main(){
  std::filesystem::create_directories(dir/"app"/"Data");
  {std::ofstream f(dir/"app"/"Data"/"Test.TXT");f<<"fixture";}
  k.mount(dir/"app",dir,"TEST00001");
- for(auto p:{"app0:/data/test.txt","UX0:/APP/test00001/DATA/TEST.TXT"}){
+ for(auto p:{"app0:/data/test.txt","app0:data/test.txt","app0:/./Data//Test.TXT","UX0:/APP/test00001/DATA/TEST.TXT"}){
    auto h=call(0x6C60AC61,{put(p),1,0});if(h<1||call(0xFDB32293,{uint32_t(h),buf,7})!=7||call(0xC70B8886,{uint32_t(h)}))return 23;
  }
  if(call(0x6C60AC61,{put("ux0:/app/TEST00002/data/test.txt"),1,0})!=int32_t(0x80010002u))return 24;
@@ -65,7 +65,7 @@ int main(){
    out={{"Data",true,0,0},{"eboot.bin",false,128,0}};return 0;
  };
  k.mount(dir/"app",isolated,"TEST00001",std::move(backend));
- auto remote=put("ux0:/app/TEST00001/data/TEST.TXT");
+ auto remote=put("app0:data/./TEST.TXT");
  auto rf=call(0x6C60AC61,{remote,1,0});if(rf<1||call(0xFDB32293,{uint32_t(rf),buf,7})!=7||k.seek(rf,0,0)!=0)return 27;
  if(call(0x34EFD876,{uint32_t(rf),buf,7})!=int32_t(0x80010009u)||call(0xC70B8886,{uint32_t(rf)}))return 28;
  if(call(0xBCA5B623,{remote,st})||k.memory.view(st+8,1)[0]!=7)return 29;

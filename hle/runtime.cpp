@@ -109,12 +109,12 @@ Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d,std::stri
  if(std::filesystem::is_symlink(std::filesystem::symlink_status(savedata)))fs_error(EACCES);
 }
 bool Filesystem::is_app(const std::string& guest)const{
- auto g=lower_ascii(guest);return g=="app0:"||g.starts_with("app0:/")||g=="ux0:/app"||g.starts_with("ux0:/app/");
+ auto g=lower_ascii(guest);return g.starts_with("app0:")||g=="ux0:/app"||g.starts_with("ux0:/app/");
 }
 std::string Filesystem::app_relative(const std::string& guest)const{
  auto g=lower_ascii(guest);std::string rel;
  if(g=="app0:"||g=="app0:/")return {};
- if(g.starts_with("app0:/"))rel=guest.substr(6);
+ if(g.starts_with("app0:"))rel=guest.substr(g.starts_with("app0:/")?6:5);
  else if(g=="ux0:/app"||g=="ux0:/app/"){if(!title.empty())fs_error(ENOENT);return {};}
  else if(g.starts_with("ux0:/app/")){
    rel=guest.substr(9);
@@ -123,7 +123,10 @@ std::string Filesystem::app_relative(const std::string& guest)const{
       rel=slash==std::string::npos?std::string{}:rel.substr(slash+1);
    }
  }else fs_error(ENOENT);
- checked_relative(rel);return rel;
+ // Normalize benign dot segments and trailing separators consistently for local and SAF backends.
+ auto checked=checked_relative(rel);std::string normalized;
+ for(const auto& part:checked){if(part.empty()||part==".")continue;if(!normalized.empty())normalized+='/';normalized+=part.string();}
+ return normalized;
 }
 int Filesystem::open_app(const std::string& guest)const{
  auto rel=app_relative(guest);if(rel.empty())return -EISDIR;
@@ -131,14 +134,14 @@ int Filesystem::open_app(const std::string& guest)const{
 }
 int Filesystem::stat_app(const std::string& guest,AppEntry& out)const{return backend.stat?backend.stat(app_relative(guest),out):-ENOSYS;}
 int Filesystem::list_app(const std::string& guest,std::vector<AppEntry>& out)const{return backend.list?backend.list(app_relative(guest),out):-ENOSYS;}
-bool Filesystem::writable(const std::string& guest)const{auto g=lower_ascii(guest);return g.starts_with("ux0:/data/")||g.starts_with("savedata0:/");}
+bool Filesystem::writable(const std::string& guest)const{auto g=lower_ascii(guest);return g.starts_with("ux0:/data/")||g.starts_with("savedata0:");}
 std::filesystem::path Filesystem::resolve(const std::string& guest) const {
   auto g=lower_ascii(guest);
   if(is_app(guest)){if(external_app())fs_error(ENOSYS);return insensitive(app,app_relative(guest));}
   if(g=="ux0:/data")return data;
   if(g.starts_with("ux0:/data/"))return insensitive(data,guest.substr(10));
   if(g=="savedata0:/"||g=="savedata0:")return savedata;
-  if(g.starts_with("savedata0:/"))return insensitive(savedata,guest.substr(11));
+  if(g.starts_with("savedata0:"))return insensitive(savedata,guest.substr(g.starts_with("savedata0:/")?11:10));
   fs_error(ENOENT);
 }
 std::filesystem::path Filesystem::mutation_path(const std::string& guest)const{

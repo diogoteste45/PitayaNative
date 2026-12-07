@@ -69,3 +69,5 @@ The rotating cube closes the earlier static-cube Android uncertainty. See STATUS
 - No commercial input, dumps, frame generation or physical Adreno measurements. Do not label newer APK as fully verified until all exact-SHA required jobs are green.
 
 - Diagnostic JNI test failed in [dc81b34 emulator](https://github.com/diogoteste45/PitayaNative/actions/runs/47817957739/job/146626131397) because Kotlin internal nativeDiagnostics was name-mangled. ea0ecf7 exposes the intended JNI name; both standard and SDK Android instrumentation passed the native snapshot and ZIP tests. Latest fully green APK as of this evidence: [ea0ecf7](https://github.com/diogoteste45/PitayaNative/actions/runs/47818607316/artifacts/16058183481). Later GXM/offscreen and non-driver ELF tests are separate CI candidates.
+
+- Unknown executable magic is diagnosed separately from malformed known ELF/SELF; encryption remains undetermined. No CFG/NID report can be generated from an unknown-format executable. No retail bytes used in CI.

@@ -7,6 +7,8 @@ def validate(src, receipt):
         raise ValueError("size")
     with path.open("rb") as f:
         h=f.read(128)
+        if h[:4] not in (b"SCE\0",b"\x7fELF"):
+            raise ValueError("unknown_header")
         if h[:4]==b"SCE\0":
             if len(h)<128 or int.from_bytes(h[4:8],"little")!=3 or int.from_bytes(h[10:12],"little")!=1:
                 raise ValueError("SELF")
@@ -24,6 +26,10 @@ def validate(src, receipt):
     pathlib.Path(receipt).write_text(value+"\n",encoding="ascii")
 if __name__=="__main__":
     try: validate(sys.argv[1],sys.argv[2])
-    except (OSError,ValueError,IndexError):
+    except ValueError as error:
+        if str(error)=="unknown_header":
+            print("Unrecognized executable header: plaintext ELF/SELF required; encryption undetermined",file=sys.stderr);sys.exit(1)
+        print("Input format/size rejected",file=sys.stderr);sys.exit(1)
+    except (OSError,IndexError):
         print("Input format/size rejected",file=sys.stderr);sys.exit(1)
     print("Input header and local SHA-256 verified")

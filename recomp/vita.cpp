@@ -154,6 +154,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library){
  if(relocationBase&4095u)throw std::runtime_error("module base alignment");
  if(b.size()<52)throw std::runtime_error("truncated guest");
  bool self=u(b,0)==0x00454353;
+ if(!self&&u(b,0)!=0x464c457f)throw std::runtime_error("unrecognized executable header");
  Span elf=b;uint64_t ph=0,info=0;
  if(self){
    if(b.size()<128||u(b,4)!=3||number(b,10,2)!=1)throw std::runtime_error("unsupported SELF header");

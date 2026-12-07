@@ -29,5 +29,7 @@ int main(){
     inventory.find("0x9a004680\tinternal_stub")==std::string::npos)return 4;
  auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
+ std::vector<uint8_t> unknown(128,0x5a);
+ try{pitaya::load_vita(unknown);return 6;}catch(const std::exception& e){if(std::string(e.what())!="unrecognized executable header")return 7;}
  return 0;
 }

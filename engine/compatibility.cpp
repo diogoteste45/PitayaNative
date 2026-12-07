@@ -27,7 +27,7 @@ std::string safe_relocation_fields(std::string_view e){
 }
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
- for(auto label:{"encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","bad module info","unsupported module table record","guest file size limit","module count limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
+ for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","bad module info","unsupported module table record","guest file size limit","module count limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
    if(e.find(label)!=std::string_view::npos)return label;
  return "invalid or unsupported ELF/SELF layout";
 }
@@ -136,6 +136,6 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    report+=std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n";
    return report;
  }
- catch(const std::exception& e){return "pitaya-compat-v1\nloader=failed\nreason="+loader_error(e.what())+"\n"+safe_relocation_fields(e.what());}
+ catch(const std::exception& e){auto reason=loader_error(e.what());return "pitaya-compat-v1\nloader=failed\nreason="+reason+"\n"+safe_relocation_fields(e.what())+(reason=="unrecognized executable header"?"executable_format=unknown\nplaintext_elf_or_self_required=1\nencryption_status=undetermined\n":"")+(std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n");}
 }
 }
