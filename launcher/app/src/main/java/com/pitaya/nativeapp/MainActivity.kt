@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private var message="Pronto"
     private val logs=StringBuilder()
     external fun nativeCompile(input:String,output:String):String
+    external fun nativeLocalBoot(access:SafGameAccess?,input:String,modules:String,appPath:String,savePath:String,titleId:String):String
     private external fun nativeGuestBoot(access:SafGameAccess?,appPath:String,savePath:String,titleId:String):String
     external fun nativeGuestBootProbe(access:SafGameAccess?,savePath:String,titleId:String):String
     private val guestFingerprint by lazy { runCatching {
@@ -402,7 +403,7 @@ class MainActivity : Activity() {
                 addView(text(games.state(game),10f,if(generated)mint else pink,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             c.addView(r);gap(c,12)
-            pair(c,action(if(guestFingerprint!=null)"Iniciar guest" else "Preparar",true,!busy){if(guestFingerprint!=null)boot(game) else compile(game)},action("Detalhes",false,!busy){details(game,meta)})
+            pair(c,action("Iniciar",true,!busy){boot(game)},action("Detalhes",false,!busy){details(game,meta)})
             list.addView(c);gap(list,10)
             if(!showSearch && index<6)motion.enter(c,0f,dp(10).toFloat(),200,delay=index*25L)
         }
@@ -413,7 +414,7 @@ class MainActivity : Activity() {
             addView(text(meta["TITLE_ID"]?:"Dump local",14f,mint,true));gap(this,8)
             addView(text("Versão: "+(meta["APP_VER"]?:"Não informada"),14f))
             addView(text("Estado: "+games.state(game)+" • Compilado: não • Jogável: não",14f,muted));gap(this,5)
-            addView(text(if(guestFingerprint!=null)"APK com biblioteca AOT: inicialização experimental, não é jogabilidade validada." else "APK do motor sem biblioteca AOT do jogo. Análise estática somente.",14f,muted));gap(this)
+            addView(text(if(guestFingerprint!=null)"APK com biblioteca AOT: inicialização experimental, não é jogabilidade validada." else "Runtime local ARM/Thumb experimental; ainda sem jogabilidade confirmada.",14f,muted));gap(this)
             addView(action("Perfil e controles"){GameProfiles.edit(this@MainActivity,game)});gap(this,8)
             if(game.tree!=null&&meta["TITLE_ID"]?.matches(Regex("[A-Za-z0-9]{9}"))==true){
                 addView(action("Testar leitura SAF"){task("Testando leitura somente leitura…"){
@@ -431,8 +432,12 @@ class MainActivity : Activity() {
     }
     private fun boot(game:Game){
         task("Inicializando guest ARM64…"){
-            val expected=guestFingerprint ?: error("APK sem biblioteca de jogo")
+            val expected=guestFingerprint
             val title=games.metadata(game)["TITLE_ID"]?.takeIf{it.matches(Regex("[A-Za-z0-9]{9}"))} ?: error("TITLE_ID inválido")
+            val save=games.saveRoot(game)
+            val access=game.tree?.let{SafGameAccess(this,it,game.documentId!!)}
+            val app=if(access==null)game.folder.absolutePath else save.absolutePath
+            if(expected==null)return@task games.withAnalysisInput(game){input,modules,_->nativeLocalBoot(access,input.absolutePath,modules.absolutePath,app,save.absolutePath,title)}
             val actual=games.withAnalysisInput(game){input,modules,_->
                 fun hash(file:File):String{
                     val digest=java.security.MessageDigest.getInstance("SHA-256")
@@ -445,9 +450,7 @@ class MainActivity : Activity() {
                 listOf(hash(input))+modules.listFiles().orEmpty().filter{it.isFile}.map{hash(it)}.sorted()
             }
             require(actual==expected){"Este APK foi compilado para outro executável ou conjunto de módulos"}
-            val save=games.saveRoot(game)
-            val access=game.tree?.let{SafGameAccess(this,it,game.documentId!!)}
-            nativeGuestBoot(access,if(access==null)game.folder.absolutePath else save.absolutePath,save.absolutePath,title)
+            nativeGuestBoot(access,app,save.absolutePath,title)
         }
     }
     private fun compile(game:Game){
