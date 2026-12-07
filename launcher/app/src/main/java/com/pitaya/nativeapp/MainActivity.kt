@@ -82,7 +82,10 @@ class MainActivity : Activity() {
     private var message="Pronto"
     private val logs=StringBuilder()
     private external fun nativeCompile(input:String,output:String):String
-    companion object { init { System.loadLibrary("pitaya_android") } }
+    private external fun nativeEngineInit(logPath:String):String
+    private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
+    private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")+logs.toString()
+    companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+0.5f).toInt()
     private fun shape(color:Int,r:Int=16,stroke:Int?=null)=GradientDrawable().apply {
         setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=null)setStroke(dp(1),stroke)
@@ -108,6 +111,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         games=GameStore(this)
+        logs.append(nativeEngineInit(engineLog.absolutePath)).append('\n')
         page=savedInstanceState?.getInt("page")?:0
         shell=FrameLayout(this).apply {background=pattern()}
         val root=column().apply {setPadding(dp(18),dp(12),dp(18),dp(8))}
@@ -136,7 +140,7 @@ class MainActivity : Activity() {
             header.addView(column().apply {
                 setPadding(dp(10),0,0,0)
                 addView(text("Pitaya Native",23f,ink,true))
-                addView(text("pitaya-native-0.1.3",11f,pink,true))
+                addView(text("pitaya-native-0.1.4",11f,pink,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             header.addView(action("?",false,!busy){page=2;section=7;render()}.apply{contentDescription="Ajuda"},LinearLayout.LayoutParams(dp(44),dp(46)))
             header.addView(action("⚙",false,!busy){page=2;section=0;render()}.apply{contentDescription="Configurações"},LinearLayout.LayoutParams(dp(48),dp(46)).apply{marginStart=dp(6)})
@@ -202,7 +206,7 @@ class MainActivity : Activity() {
         overlay.addView(shade,FrameLayout.LayoutParams(-1,-1))
         val panel=column().apply{background=shape(surface,24,edge);setPadding(dp(12),dp(18),dp(12),dp(14));isClickable=true}
         val title=row();title.addView(logo(44))
-        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.3",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
+        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.4",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
         title.addView(action("×"){closeDrawer()},LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(title);gap(panel,16)
         val links=column()
         sections.forEachIndexed {i,name->
@@ -306,9 +310,9 @@ class MainActivity : Activity() {
             8->group("DESENVOLVEDOR"){
                 option("Teste Vulkan","Abrir diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
                 option("Exportar logs","Salvar registros do launcher"){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";putExtra(Intent.EXTRA_TITLE,"pitaya-log.txt")},3)}
-                option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(logs.toString().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
+                option("Ver logs","Registros da sessão"){AlertDialog.Builder(this@MainActivity).setTitle("Logs").setMessage(diagnosticLogs().ifBlank{"Nenhum registro"}).setPositiveButton("Fechar",null).show()}
             }
-            9->group("PITAYA NATIVE"){option("Versão","0.1.3-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
+            9->group("PITAYA NATIVE"){option("Versão","0.1.4-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
         }
     }
     private fun chooseProfile(){
@@ -433,7 +437,7 @@ class MainActivity : Activity() {
             }
             2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}
             4->try{sources.add(uri);scanSources()}catch(e:Exception){message=e.message?:"Falha ao adicionar pasta";status.text=message;status.visibility=View.VISIBLE;if(setupView!=null)showSetup()}
-            3->try{contentResolver.openOutputStream(uri)?.use{it.write(logs.toString().toByteArray())}?:error("Não foi possível escrever");status.text="Logs exportados"}catch(e:Exception){status.text=e.message}
+            3->try{contentResolver.openOutputStream(uri)?.use{it.write(diagnosticLogs().toByteArray())}?:error("Não foi possível escrever");status.text="Logs exportados"}catch(e:Exception){status.text=e.message}
         }
     }
     override fun onDestroy(){drawerPanel?.animate()?.cancel();drawerShade?.animate()?.cancel();worker.shutdown();super.onDestroy()}

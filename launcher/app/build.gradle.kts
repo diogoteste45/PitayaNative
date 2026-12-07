@@ -10,11 +10,11 @@ android {
         applicationId = "com.pitaya.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.1.3-dev"
+        versionCode = 5
+        versionName = "0.1.4-dev"
         ndk { abiFilters += (providers.gradleProperty("pitayaAbi").orElse("arm64-v8a").get()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared"; targets += "pitaya_android" } }
+        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_shared"; targets += listOf("pitaya_android","pitaya_engine") } }
     }
     buildFeatures { prefab = true }
     externalNativeBuild { cmake { path = file("../../CMakeLists.txt"); version = "3.22.1" } }
