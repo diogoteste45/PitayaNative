@@ -27,13 +27,12 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target sdk-test import-test --parallel 2
-          set -o pipefail
-          ctest --test-dir build -V -R '^(sdk-(combined|display|gxm)-test|import-test)$' | tee generated/sdk/ctest.log
-      - name: Rank observed missing NIDs and opcodes
-        if: always()
-        run: mkdir -p generated/sdk && python3 tools/report_missing.py generated/sdk/ctest.log generated/sdk/aot/coverage.txt > generated/sdk/missing.txt
+          ctest --test-dir build -V -R sdk- > generated/sdk/ctest.log
+          ctest --test-dir build -V -R import-test >> generated/sdk/ctest.log
+          cat generated/sdk/ctest.log
+          python3 tools/report_missing.py generated/sdk/ctest.log generated/sdk/aot/coverage.txt > generated/sdk/missing.txt
+          cat generated/sdk/missing.txt
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: sdk-missing-report
           path: generated/sdk/missing.txt
