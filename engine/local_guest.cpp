@@ -52,6 +52,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  for(auto& n:module.symbols)if(n.imported&&!n.variable){imports[n.address]=n;imports[n.address^1u]=n;}
  uint32_t pc=start?start:module.image.entry;
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+ unsigned itstate=0;
  bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
  auto finish=[&](int code){r[15]=pc;*flags=(*flags&0x0fffffffu)|(uint32_t(n)<<31)|(uint32_t(z)<<30)|(uint32_t(c)<<29)|(uint32_t(v)<<28);return code;};
  auto nz=[&](uint32_t x){n=x>>31;z=x==0;};
@@ -79,9 +80,20 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(-7);
   auto& ins=*decoder.ins;auto& a=ins.detail->arm;auto id=ins.id;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
-  // IT blocks need their complete architectural ITSTATE, never guess predicates.
-  if(id==ARM_INS_IT)return finish(-7);
-  if(!cond(a.cc)){pc=next;continue;}
+  if(id==ARM_INS_IT){
+   if(!thumb||itstate||ins.size!=2)throw Unsupported{};
+   unsigned mask=ins.bytes[0]&15,cc=ins.bytes[0]>>4;
+   if(!mask||cc>=14)throw Unsupported{};
+   itstate=(cc<<4)|mask;pc=next;continue;
+  }
+  bool insideIt=itstate!=0;
+  if(insideIt&&!thumb)throw Unsupported{};
+  auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
+  if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
+  if(!cond(cc)){pc=next;continue;}
+  // Narrow Thumb arithmetic uses implicit S only outside IT; comparison still sets flags.
+  bool update=a.update_flags;
+  if(insideIt&&ins.size==2&&id!=ARM_INS_CMP&&id!=ARM_INS_CMN&&id!=ARM_INS_TST&&id!=ARM_INS_TEQ)update=false;
   auto rr=[&](unsigned index){return index==15?(thumb?addr+4:addr+8):r[index];};
   auto shift=[&](uint32_t x,const cs_arm_op& o){unsigned amt=o.shift.value;switch(o.shift.type){
    case ARM_SFT_INVALID:return x;
@@ -95,7 +107,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
    default:throw Unsupported{};}};
   auto value=[&](unsigned i){if(i>=a.op_count)throw Unsupported{};auto& o=a.operands[i];if(o.type==ARM_OP_IMM)return uint32_t(o.imm);if(o.type==ARM_OP_REG)return shift(rr(reg(o.reg)),o);throw Unsupported{};};
   auto dest=[&](unsigned i){if(i>=a.op_count||a.operands[i].type!=ARM_OP_REG)throw Unsupported{};return reg(a.operands[i].reg);};
-  auto target=[&](uint32_t x){next=x;};
+  auto target=[&](uint32_t x){if(itstate)throw Unsupported{};next=x;};
   auto set=[&](unsigned d,uint32_t x){if(d==15)target(x);else r[d]=x;};
   switch(id){
    case ARM_INS_MRC:{
@@ -117,13 +129,13 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
    case ARM_INS_CBZ:case ARM_INS_CBNZ:if((value(0)==0)==(id==ARM_INS_CBZ))target(value(1)|1u);break;
    case ARM_INS_MOVW:case ARM_INS_MOVT:case ARM_INS_MOV:case ARM_INS_MVN:{
     auto d=dest(0),x=value(1);if(id==ARM_INS_MOVT)x=(r[d]&65535u)|(x<<16);if(id==ARM_INS_MVN)x=~x;
-    if(a.update_flags&&a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
-    if(a.update_flags){if(d==15)throw Unsupported{};nz(x);}if(d==15)x=(x&~1u)|uint32_t(thumb);set(d,x);break;}
+    if(update&&a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    if(update){if(d==15)throw Unsupported{};nz(x);}if(d==15)x=(x&~1u)|uint32_t(thumb);set(d,x);break;}
    case ARM_INS_ADD:case ARM_INS_SUB:case ARM_INS_RSB:case ARM_INS_AND:case ARM_INS_ORR:case ARM_INS_EOR:case ARM_INS_BIC:case ARM_INS_MUL:{
     if(a.op_count!=2&&a.op_count!=3)throw Unsupported{};auto d=dest(0),x=value(a.op_count==2?0:1),y=value(a.op_count-1);uint32_t out=0;
-    if(d==15||a.update_flags&&(id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC)&&a.operands[a.op_count-1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
-    switch(id){case ARM_INS_ADD:out=add(x,y,a.update_flags);break;case ARM_INS_SUB:out=sub(x,y,a.update_flags);break;case ARM_INS_RSB:out=sub(y,x,a.update_flags);break;case ARM_INS_AND:out=x&y;break;case ARM_INS_ORR:out=x|y;break;case ARM_INS_EOR:out=x^y;break;case ARM_INS_BIC:out=x&~y;break;case ARM_INS_MUL:out=x*y;break;default:break;}
-    if(a.update_flags)nz(out);set(d,out);break;}
+    if(d==15||update&&(id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC)&&a.operands[a.op_count-1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    switch(id){case ARM_INS_ADD:out=add(x,y,update);break;case ARM_INS_SUB:out=sub(x,y,update);break;case ARM_INS_RSB:out=sub(y,x,update);break;case ARM_INS_AND:out=x&y;break;case ARM_INS_ORR:out=x|y;break;case ARM_INS_EOR:out=x^y;break;case ARM_INS_BIC:out=x&~y;break;case ARM_INS_MUL:out=x*y;break;default:break;}
+    if(update)nz(out);set(d,out);break;}
    case ARM_INS_CMP:case ARM_INS_CMN:case ARM_INS_TST:case ARM_INS_TEQ:{
     auto x=value(0),y=value(1);if(id==ARM_INS_CMP)sub(x,y,true);else if(id==ARM_INS_CMN)add(x,y,true);else{if(a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};nz(id==ARM_INS_TST?x&y:x^y);}break;}
    case ARM_INS_PUSH:case ARM_INS_POP:{
