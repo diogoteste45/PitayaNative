@@ -23,6 +23,7 @@ public:
   void set_matrix(const std::array<float,16>& matrix);
   std::vector<uint8_t> pixels() const;
   std::string device_info() const;
+  std::string performance_info() const;
   bool verify_quad() const;
   bool verify_cube(unsigned channel=0) const;
 };

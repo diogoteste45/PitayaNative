@@ -18,7 +18,7 @@ void command(android_app* app,int32_t cmd){
         auto frame=pitaya::engine::run_sdk_frame(s.sdk==10?1:s.sdk);
         if(s.sdk==10){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),true,true,s.driver);
-          s.triangle->draw();pitaya::engine::log(s.triangle->device_info());auto error=s.triangle->fsr_reference_error();
+          s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());pitaya::engine::log(s.triangle->device_info());auto error=s.triangle->fsr_reference_error();
           pitaya::engine::log("FSR EASU + RCAS compute 2x; reference max error="+std::to_string(error)+" RGBA8 levels (limit 2)");
           if(error>2)throw std::runtime_error("FSR reference mismatch");
           pitaya::engine::log("FSR final SceDisplay framebuffer verified and presented");
@@ -26,7 +26,7 @@ void command(android_app* app,int32_t cmd){
         else if(s.sdk==7){
           s.input=pitaya::engine::sdk_input();
           unsigned channel=frame.rgba[2]==255?2:frame.rgba[1]==255?1:0;
-          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),true,false,s.driver);s.triangle->draw();pitaya::engine::log(s.triangle->device_info());
+          s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),true,false,s.driver);s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());pitaya::engine::log(s.triangle->device_info());
           if(!s.triangle->verify_solid(channel))throw std::runtime_error("input framebuffer GPU readback mismatch");
           pitaya::engine::log("SDK input frame GPU verified channel="+std::to_string(channel));
         }
@@ -37,9 +37,9 @@ void command(android_app* app,int32_t cmd){
             s.matrices.push_back(f.matrix);
           }
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.frames[0]),s.driver);
-          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());
           if(!s.triangle->verify_cube())throw std::runtime_error("matrix identity depth pixels mismatch");
-          auto first=s.triangle->pixels();s.triangle->set_matrix(s.matrices[1]);s.triangle->draw();auto second=s.triangle->pixels();
+          auto first=s.triangle->pixels();s.triangle->set_matrix(s.matrices[1]);s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());auto second=s.triangle->pixels();
           if(first.size()!=second.size()||first.empty())throw std::runtime_error("matrix readback extent mismatch");
           size_t changed=0;for(size_t i=0;i<first.size();i+=4)if(first[i]!=second[i]||first[i+1]!=second[i+1]||first[i+2]!=second[i+2])++changed;
           if(changed<first.size()/400)throw std::runtime_error("matrix rotation produced no substantial pixel change");
@@ -48,16 +48,16 @@ void command(android_app* app,int32_t cmd){
         }
         else if(s.sdk==2||s.sdk==4||s.sdk==5||s.sdk==8||s.sdk==9){
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),std::move(frame.draw),s.driver);
-          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();if(s.sdk==4){if(!s.triangle->verify_quad())throw std::runtime_error("GXM textured quad pixel mismatch");pitaya::engine::log("SDK GXM textured quad GPU pixels verified (4 quadrants)");}
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());if(s.sdk==4){if(!s.triangle->verify_quad())throw std::runtime_error("GXM textured quad pixel mismatch");pitaya::engine::log("SDK GXM textured quad GPU pixels verified (4 quadrants)");}
           else if(s.sdk==5){if(!s.triangle->verify_cube())throw std::runtime_error("GXM cube depth pixel mismatch");pitaya::engine::log("SDK GXM static cube depth pixels verified");}
           else if(s.sdk==8||s.sdk==9){if(!s.triangle->verify_cube(s.sdk==8?2:0))throw std::runtime_error("PVRTC GXM GPU pixel mismatch");pitaya::engine::log("SDK PVRTC"+std::to_string(s.sdk==8?2:4)+"bpp GXM GPU pixels verified");}
           else pitaya::engine::log("SDK GXM indexed draw submitted and presented via Vulkan (translated GXP)");
         }else{
           s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),frame.width,frame.height,std::move(frame.rgba),false,false,s.driver);
-          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("SDK guest framebuffer submitted and presented via Vulkan (SceDisplay, not GXM)");
+          pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());pitaya::engine::log("SDK guest framebuffer submitted and presented via Vulkan (SceDisplay, not GXM)");
         }
       }else{
-        s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),s.driver);pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (see actual driver above)");
+        s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path(),s.driver);pitaya::engine::log(s.triangle->device_info());s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());pitaya::engine::log("Vulkan textured triangle submitted and presented (see actual driver above)");
       }
     }
     catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"PitayaVK","%s",e.what());pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();s.matrices.clear();}
@@ -74,7 +74,7 @@ void android_main(android_app* app){
     if(result==ALOOPER_POLL_TIMEOUT&&s.triangle&&s.sdk==7&&s.input!=pitaya::engine::sdk_input())try{
       s.input=pitaya::engine::sdk_input();auto frame=pitaya::engine::run_sdk_frame(7);
       unsigned channel=frame.rgba[2]==255?2:frame.rgba[1]==255?1:0;
-      s.triangle->update_pixels(frame.rgba);s.triangle->draw();
+      s.triangle->update_pixels(frame.rgba);s.triangle->draw();pitaya::engine::log(s.triangle->performance_info());
       if(!s.triangle->verify_solid(channel))throw std::runtime_error("input framebuffer GPU readback mismatch");
       pitaya::engine::log("SDK input frame GPU verified channel="+std::to_string(channel));
     }catch(const std::exception& e){pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}

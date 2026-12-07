@@ -11,6 +11,7 @@
 #include <fstream>
 #include <filesystem>
 #include <sstream>
+#include <chrono>
 #include "triangle_vert.hpp"
 #include "triangle_frag.hpp"
 #include "frame_vert.hpp"
@@ -40,6 +41,13 @@ struct Triangle::Impl : VulkanDispatch {
   bool sampled() const{return guestDraw.queued&&!guestDraw.texRgba.empty();}
   std::vector<uint8_t> guestPixels;
   bool fsr=false,fsrReady=false;
+  using Clock=std::chrono::steady_clock;
+  static uint64_t microseconds(Clock::time_point from){return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-from).count());}
+  uint64_t totalDraws=0,totalUploads=0,totalBytes=0,totalBarriers=0,totalDispatches=0,initUs=0,uploadUs=0,recordUs=0,queueUs=0,readbackUs=0,framesDrawn=0;
+  uint64_t frameDraws=0,frameUploads=0,frameBytes=0,frameBarriers=0,frameDispatches=0,priorUploads=0,priorBytes=0,priorBarriers=0,priorDispatches=0;
+  void trackedBarrier(VkCommandBuffer cb,VkPipelineStageFlags before,VkPipelineStageFlags after,VkDependencyFlags flags,uint32_t mc,const VkMemoryBarrier* m,uint32_t bc,const VkBufferMemoryBarrier* b,uint32_t ic,const VkImageMemoryBarrier* i){
+    ++totalBarriers;vkCmdPipelineBarrier(cb,before,after,flags,mc,m,bc,b,ic,i);
+  }
   struct ComputeImage {VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
   ComputeImage intermediate,upscaled;VkDescriptorSetLayout computeSetLayout{};VkDescriptorPool computePool{};VkDescriptorSet computeSets[2]{};VkPipelineLayout computeLayout{};VkPipeline computePipelines[2]{};VkBuffer fsrReadback{};VkDeviceMemory fsrReadbackMemory{};unsigned fsrError=0;
   VkExtent2D extent{};std::vector<VkImageView> views;std::vector<VkFramebuffer> frames;
@@ -127,6 +135,7 @@ struct Triangle::Impl : VulkanDispatch {
   // A bounded transfer ring. Queue ordering + image barriers protect the
   // image; each staging allocation is reused only after its own submission fence.
   void submitTexture(std::span<const uint8_t> pixels){
+    auto started=Clock::now();
     if(!texture||!uploadPool||pixels.size()!=size_t(texWidth)*texHeight*4)throw std::runtime_error("invalid texture upload");
     auto& slot=uploads[uploadCursor++%uploads.size()];
     if(slot.submitted){check(vkWaitForFences(device,1,&slot.fence,VK_TRUE,5000000000ULL),"texture staging fence");slot.submitted=false;}
@@ -140,13 +149,13 @@ struct Triangle::Impl : VulkanDispatch {
     }
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(slot.command,&begin),"begin upload");
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=uploaded?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=texture;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};b.srcAccessMask=uploaded?VK_ACCESS_SHADER_READ_BIT:0;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(slot.command,uploaded?(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|(fsr?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:0)):VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+    trackedBarrier(slot.command,uploaded?(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|(fsr?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:0)):VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
     VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={texWidth,texHeight,1};
     vkCmdCopyBufferToImage(slot.command,slot.buffer,texture,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
     b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(slot.command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|(fsr?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:0),0,0,nullptr,0,nullptr,1,&b);
+    trackedBarrier(slot.command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|(fsr?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:0),0,0,nullptr,0,nullptr,1,&b);
     check(vkEndCommandBuffer(slot.command),"end upload");VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
-    check(vkQueueSubmit(queue,1,&submit,slot.fence),"submit upload");slot.submitted=true;uploaded=true;
+    check(vkQueueSubmit(queue,1,&submit,slot.fence),"submit upload");slot.submitted=true;uploaded=true;++totalUploads;totalBytes+=pixels.size();uploadUs+=microseconds(started);
   }
   void initFsr(const VkPhysicalDeviceProperties& props){
     if(guestDraw.queued||guestPixels.empty()||texWidth>props.limits.maxImageDimension2D/2||texHeight>props.limits.maxImageDimension2D/2||
@@ -183,18 +192,18 @@ struct Triangle::Impl : VulkanDispatch {
   }
   void runFsr(){
     auto barrier=[&](VkImage img,VkImageLayout old,VkImageLayout next,VkAccessFlags src,VkAccessFlags dst,VkPipelineStageFlags before,VkPipelineStageFlags after){
-      VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=old;b.newLayout=next;b.srcAccessMask=src;b.dstAccessMask=dst;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=img;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};vkCmdPipelineBarrier(cmd,before,after,0,0,nullptr,0,nullptr,1,&b);
+      VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=old;b.newLayout=next;b.srcAccessMask=src;b.dstAccessMask=dst;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=img;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};trackedBarrier(cmd,before,after,0,0,nullptr,0,nullptr,1,&b);
     };
     for(auto* img:{&intermediate,&upscaled})barrier(img->image,fsrReady?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,fsrReady?VK_ACCESS_SHADER_READ_BIT:0,VK_ACCESS_SHADER_WRITE_BIT,fsrReady?(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT):VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     for(unsigned i=0;i<2;++i){
-      vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,computePipelines[i]);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,computeLayout,0,1,&computeSets[i],0,nullptr);vkCmdDispatch(cmd,(texWidth*2+7)/8,(texHeight*2+7)/8,1);
+      vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,computePipelines[i]);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,computeLayout,0,1,&computeSets[i],0,nullptr);vkCmdDispatch(cmd,(texWidth*2+7)/8,(texHeight*2+7)/8,1);++totalDispatches;
       if(i==0)barrier(intermediate.image,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
     if(fsrReadback){
       barrier(upscaled.image,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
       VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={texWidth*2,texHeight*2,1};vkCmdCopyImageToBuffer(cmd,upscaled.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,fsrReadback,1,&copy);
       VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;host.buffer=fsrReadback;host.size=VK_WHOLE_SIZE;
-      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
+      trackedBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
       barrier(upscaled.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     }else barrier(upscaled.image,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     fsrReady=true;
@@ -309,7 +318,7 @@ struct Triangle::Impl : VulkanDispatch {
     if(texture){check(vkCreateCommandPool(device,&cp,nullptr,&uploadPool),"texture upload pool");const uint8_t pixels[]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};if(guestPixels.empty())submitTexture(pixels);else submitTexture(guestPixels);}
   }
   template<class Setup> static std::unique_ptr<Impl> create(ANativeWindow* w,const std::filesystem::path& driver,Setup setup){
-    auto make=[&](const std::filesystem::path& selected){auto p=std::make_unique<Impl>();setup(*p);p->init(w,selected);return p;};
+    auto make=[&](const std::filesystem::path& selected){auto p=std::make_unique<Impl>();auto started=Clock::now();setup(*p,!selected.empty());p->init(w,selected);p->initUs=microseconds(started);return p;};
     if(driver.empty())return make({});
     try{return make(driver);}catch(const std::exception& ex){
       std::string why=ex.what();
@@ -319,43 +328,45 @@ struct Triangle::Impl : VulkanDispatch {
     }
   }
   void draw(){
+    auto recordStart=Clock::now();
     uint32_t i=0;check(vkAcquireNextImageKHR(device,swap,5000000000ULL,acquired,VK_NULL_HANDLE,&i),"acquire");
     check(vkResetCommandBuffer(cmd,0),"reset command");VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};check(vkBeginCommandBuffer(cmd,&begin),"begin command");
 
     if(fsr)runFsr();
     VkClearValue clear[2]{};clear[0].color.float32[0]=0.035f;clear[0].color.float32[1]=0.045f;clear[0].color.float32[2]=0.07f;clear[0].color.float32[3]=1;clear[1].depthStencil={guestDraw.clearDepth,0};
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=pass;rp.framebuffer=frames.at(i);rp.renderArea={{0,0},extent};rp.clearValueCount=guestDraw.depthEnabled?2:1;rp.pClearValues=clear;
-    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.matrixEnabled)vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,guestDraw.matrix.data());if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);
+    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.matrixEnabled)vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,guestDraw.matrix.data());if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);++totalDraws;
     if(readback_enabled()){
       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=swapImages.at(i);b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+      trackedBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
       VkBufferImageCopy copy{};copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={extent.width,extent.height,1};
       vkCmdCopyImageToBuffer(cmd,b.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&copy);
       VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;host.buffer=readback;host.size=VK_WHOLE_SIZE;
-      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
+      trackedBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
       b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.dstAccessMask=0;
-      vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+      trackedBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
     }
-    check(vkEndCommandBuffer(cmd),"end command");
+    check(vkEndCommandBuffer(cmd),"end command");recordUs=microseconds(recordStart);auto queueStart=Clock::now();
     VkPipelineStageFlags wait=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=1;submit.pWaitSemaphores=&acquired;submit.pWaitDstStageMask=&wait;submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&finished;
     check(vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE),"submit");
-    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};present.waitSemaphoreCount=1;present.pWaitSemaphores=&finished;present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&i;check(vkQueuePresentKHR(queue,&present),"present");check(vkQueueWaitIdle(queue),"queue idle");
+    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};present.waitSemaphoreCount=1;present.pWaitSemaphores=&finished;present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&i;check(vkQueuePresentKHR(queue,&present),"present");check(vkQueueWaitIdle(queue),"queue idle");queueUs=microseconds(queueStart);auto readStart=Clock::now();
     if(readback_enabled()){
       size_t size=size_t(extent.width)*extent.height*4;readbackPixels.resize(size);void* mapped=nullptr;check(vkMapMemory(device,readbackMemory,0,size,0,&mapped),"readback map");std::memcpy(readbackPixels.data(),mapped,size);vkUnmapMemory(device,readbackMemory);
       if(bgra)for(size_t i=0;i<size;i+=4)std::swap(readbackPixels[i],readbackPixels[i+2]);
     }
+    readbackUs=microseconds(readStart);++framesDrawn;frameDraws=1;frameUploads=totalUploads-priorUploads;frameBytes=totalBytes-priorBytes;frameBarriers=totalBarriers-priorBarriers;frameDispatches=totalDispatches-priorDispatches;priorUploads=totalUploads;priorBytes=totalBytes;priorBarriers=totalBarriers;priorDispatches=totalDispatches;
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK",guestDraw.queued?"GXM indexed draw submitted and presented %ux%u":"textured triangle submitted and presented %ux%u",extent.width,extent.height);
   }
 };
-Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,const std::filesystem::path& driver):p(Impl::create(w,driver,[&](Impl& s){s.cachePath=cache;})){}
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,const std::filesystem::path& driver):p(Impl::create(w,driver,[&](Impl& s,bool){s.cachePath=cache;})){}
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic,bool fsr,const std::filesystem::path& driver){
  if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");
- p=Impl::create(w,driver,[&](Impl& s){s.cachePath=cache;s.framebufferReadback=diagnostic;s.fsr=fsr;s.texWidth=width;s.texHeight=height;s.guestPixels=pixels;});
+ p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;s.framebufferReadback=diagnostic;s.fsr=fsr;s.texWidth=width;s.texHeight=height;if(preserve)s.guestPixels=pixels;else s.guestPixels=std::move(pixels);});
 }
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver){
  if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24)||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
  if(!draw.texRgba.empty()&&(draw.stride!=24||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
- p=Impl::create(w,driver,[&](Impl& s){s.cachePath=cache;s.guestDraw=draw;if(!draw.texRgba.empty()){s.texWidth=draw.texWidth;s.texHeight=draw.texHeight;s.guestPixels=draw.texRgba;}});
+ p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;if(preserve)s.guestDraw=draw;else s.guestDraw=std::move(draw);if(!s.guestDraw.texRgba.empty()){s.texWidth=s.guestDraw.texWidth;s.texHeight=s.guestDraw.texHeight;s.guestPixels=s.guestDraw.texRgba;}});
 }
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
@@ -380,6 +391,7 @@ bool Triangle::verify_solid(unsigned channel)const{
 void Triangle::set_matrix(const std::array<float,16>& matrix){if(!p->guestDraw.matrixEnabled)throw std::runtime_error("matrix shader not bound");p->guestDraw.matrix=matrix;}
 std::vector<uint8_t> Triangle::pixels()const{return p->readbackPixels;}
 std::string Triangle::device_info() const{return p->deviceInfo;}
+std::string Triangle::performance_info()const{std::ostringstream o;o<<"[PERF] frame="<<p->framesDrawn<<" draw_calls="<<p->frameDraws<<" uploads="<<p->frameUploads<<" upload_bytes="<<p->frameBytes<<" barrier_calls="<<p->frameBarriers<<" compute_dispatches="<<p->frameDispatches<<" init_cpu_us="<<p->initUs<<" upload_cpu_total_us="<<p->uploadUs<<" acquire_record_cpu_us="<<p->recordUs<<" submit_present_wait_cpu_us="<<p->queueUs<<" readback_cpu_us="<<p->readbackUs;return o.str();}
 bool Triangle::verify_cube(unsigned channel) const{
  if(channel>2||!p->guestDraw.depthEnabled||p->guestDraw.indices.size()!=36||p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
  // The nearest face is red and is submitted before the far blue face.

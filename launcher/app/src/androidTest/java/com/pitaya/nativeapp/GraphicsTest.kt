@@ -51,6 +51,7 @@ class GraphicsTest {
                 SystemClock.sleep(150)
             }
             assertTrue("Vulkan diagnostic output: $result",result.contains("Vulkan textured triangle submitted and presented"))
+            assertTrue(result,result.contains("[PERF] frame=1 draw_calls=1 uploads=1 upload_bytes=16 barrier_calls=2 compute_dispatches=0"))
         }
     }
 }
