@@ -11,7 +11,7 @@ struct Session {std::unique_ptr<pitaya::vk::Triangle> triangle;};
 void command(android_app* app,int32_t cmd){
   auto& s=*static_cast<Session*>(app->userData);
   if(cmd==APP_CMD_INIT_WINDOW && app->window){
-    try{s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window);s.triangle->draw();pitaya::engine::log("Vulkan triangle submitted and presented (system Vulkan)");}
+    try{s.triangle=std::make_unique<pitaya::vk::Triangle>(app->window,pitaya::engine::cache_path());s.triangle->draw();pitaya::engine::log("Vulkan textured triangle submitted and presented (system Vulkan)");}
     catch(const std::exception& e){__android_log_print(ANDROID_LOG_ERROR,"PitayaVK","%s",e.what());pitaya::engine::log(std::string("Vulkan error: ")+e.what());s.triangle.reset();}
   } else if(cmd==APP_CMD_TERM_WINDOW)s.triangle.reset();
 }

@@ -4,7 +4,7 @@ using namespace pitaya::hle;
 int main(){
  std::string log;Kernel k(65536,[&](auto s){log=s;});
  auto call=[&](uint32_t n,std::initializer_list<uint32_t> a){return k.imports.invoke(n,{a.begin(),a.size()});};
- auto sem=call(0x0D76458E,{0,0,0,2});if(sem<=0)return 1;
+ auto sem=call(0x0D76458E,{0,0,0,2,0});if(sem<=0)return 1;
  auto time=k.memory.allocate(4,4);auto data=k.memory.view(time,4);data[0]=0;
  if(call(0xE6B761D1,{uint32_t(sem),1})||call(0x45389B6B,{uint32_t(sem),1,time})||call(0x45389B6B,{uint32_t(sem),1,time})!=unsupported)return 2;
  if(call(0xDB32948A,{uint32_t(sem)}))return 3;

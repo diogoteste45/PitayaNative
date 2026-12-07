@@ -10,6 +10,7 @@
 #endif
 namespace pitaya::engine {
 namespace {std::mutex lock;std::filesystem::path logFile;}
+std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
 void log(const std::string& message){
   std::lock_guard guard(lock);
   if(!logFile.empty()){
