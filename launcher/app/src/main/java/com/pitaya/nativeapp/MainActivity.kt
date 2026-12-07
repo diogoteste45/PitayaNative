@@ -418,6 +418,9 @@ class MainActivity : Activity() {
     }
     private fun compile(game:Game){
         task("Analisando compatibilidade…") {
+            // Invalidate the previous result before opening a different or modified input.
+            File(filesDir,"compatibility.txt").delete()
+            File(game.folder,".analysis-ok").delete()
             games.withAnalysisInput(game){input,modules,pfs->
                 val result=nativeCompile(input.absolutePath,modules.absolutePath)
                 val marker=File(game.folder,".analysis-ok")

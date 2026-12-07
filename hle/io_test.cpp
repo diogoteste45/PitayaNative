@@ -2,6 +2,8 @@
 #include <fstream>
 #include <iostream>
 #include <algorithm>
+#include <fcntl.h>
+#include <cerrno>
 using namespace pitaya::hle;
 int main(){
  auto dir=std::filesystem::temp_directory_path()/"pitaya-io-fixture";std::filesystem::remove_all(dir);std::filesystem::create_directories(dir/"savedata");
@@ -45,5 +47,35 @@ int main(){
  if(call(0x6C60AC61,{put("ux0:/app/TEST00002/data/test.txt"),1,0})!=int32_t(0x80010002u))return 24;
  if(call(0x6C60AC61,{put("app0:/data/test.txt"),0x402,0})!=int32_t(0x8001000du))return 25;
  if(call(0x6C60AC61,{put("app0:/data/missing.txt"),1,0})!=int32_t(0x80010002u))return 26;
+ // Independently exercise all read-only external backend callbacks and a private save mount.
+ auto isolated=dir/"private-save";std::filesystem::create_directories(isolated/"savedata");
+ AppBackend backend;
+ backend.open=[&](const std::string& p){
+   if(p!="data/TEST.TXT")return -ENOENT;
+   int fd=::open((dir/"app"/"Data"/"Test.TXT").c_str(),O_RDONLY|O_CLOEXEC);return fd<0?-errno:fd;
+ };
+ backend.stat=[](const std::string& p,AppEntry& out){
+   if(p.empty()){out={"",true,0,0};return 0;}
+   if(p=="data/TEST.TXT"){out={"Test.TXT",false,7,0};return 0;}
+   return -ENOENT;
+ };
+ backend.list=[](const std::string& p,std::vector<AppEntry>& out){
+   if(p=="data/TEST.TXT")return -ENOTDIR;
+   if(!p.empty())return -ENOENT;
+   out={{"Data",true,0,0},{"eboot.bin",false,128,0}};return 0;
+ };
+ k.mount(dir/"app",isolated,"TEST00001",std::move(backend));
+ auto remote=put("ux0:/app/TEST00001/data/TEST.TXT");
+ auto rf=call(0x6C60AC61,{remote,1,0});if(rf<1||call(0xFDB32293,{uint32_t(rf),buf,7})!=7||k.seek(rf,0,0)!=0)return 27;
+ if(call(0x34EFD876,{uint32_t(rf),buf,7})!=int32_t(0x80010009u)||call(0xC70B8886,{uint32_t(rf)}))return 28;
+ if(call(0xBCA5B623,{remote,st})||k.memory.view(st+8,1)[0]!=7)return 29;
+ auto root=put("app0:/");if(call(0xBCA5B623,{root,st})||k.memory.view(st+4,1)[0]!=0x10)return 30;
+ auto listing=call(0xA9283DD0,{root});if(listing<1||call(0x9C8B6624,{uint32_t(listing),st})!=1)return 31;
+ auto entry=k.memory.view(st+0x58,4);if(std::string(entry.begin(),entry.end())!="Data")return 32;
+ if(call(0x9C8B6624,{uint32_t(listing),st})!=1||call(0x9C8B6624,{uint32_t(listing),st})!=0||call(0x422A221A,{uint32_t(listing)}))return 33;
+ if(call(0xA9283DD0,{remote})!=int32_t(0x80010014u))return 34;
+ auto saveProbe=put("savedata0:/private.bin");auto pf=call(0x6C60AC61,{saveProbe,0x603,0600});
+ if(pf<1||call(0x34EFD876,{uint32_t(pf),buf,7})!=7||call(0xC70B8886,{uint32_t(pf)})||!std::filesystem::is_regular_file(isolated/"savedata"/"private.bin"))return 35;
+ if(std::filesystem::exists(dir/"app"/"private.bin")||call(0xE20ED0F3,{saveProbe}))return 36;
  std::filesystem::remove_all(dir);std::cout<<"guest read-only IO, directory handles and path confinement verified\n";
 }

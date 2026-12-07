@@ -8,7 +8,7 @@ Experimental PS Vita static recompilation for Android ARM64, inspired by Peanuts
 
 **Development after v0.1.6-dev: expanded CPU/NEON, independent SDK ABI/file fixture, textured quad, rotating depth-tested cube fixture, PVRTC1 decoding, persistent shader cache, EASU/RCAS compute for final SceDisplay frames, optional Vulkan driver import, expanded diagnostic ZIP and original multi-file C stress fixture. No commercial game is playable.**
 
-- Original launcher with persisted read-only SAF folder reference, SFO title/ID metadata and bounded executable-only analysis staging (no data/ copy for folder imports). Native guest file mount supports app0:/ and title-specific ux0:/app/ with case-insensitive lookup; SAF open/read/seek/stat descriptor probe remains experimental. VPK imports still copy locally.
+- Original launcher with persisted read-only SAF folder reference, SFO title/ID metadata and bounded executable-only analysis staging (no data/ copy for folder imports). Native guest file mount supports app0:/ and title-specific ux0:/app/ with case-insensitive lookup; SAF open/read/seek, metadata stat and directory listing probe remains experimental. VPK imports still copy locally.
 - Diagnostic ZIP with engine log, missing NIDs/instructions/USSE and Vulkan device details, per-game profile editor.
 - Real VitaSDK assembly linked with SDK stub libraries, plaintext SELF → C++ AOT, guest memory, NID bridge, conservative CFG, explicit unsupported PC and coverage report.
 - Tested integer/Thumb IT and FP/NEON subsets, native worker lifecycle and isolated stack, aligned memblocks, bounded synchronization and mapped filesystem APIs.
