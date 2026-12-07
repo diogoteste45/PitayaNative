@@ -16,7 +16,7 @@ class LibrarySources(private val context:Context,private val store:GameStore){
     }
     fun remove(value:String){
         prefs.edit().putStringSet("folders",entries().toSet()-value).apply()
-        runCatching{resolver.releasePersistableUriPermission(Uri.parse(value),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+        if(!store.references(Uri.parse(value)))runCatching{resolver.releasePersistableUriPermission(Uri.parse(value),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
     }
     private data class Entry(val id:String,val name:String,val directory:Boolean)
     private fun children(tree:Uri,parent:String):List<Entry>{
@@ -37,7 +37,7 @@ class LibrarySources(private val context:Context,private val store:GameStore){
             try{
                 val tree=Uri.parse(value);val root=DocumentsContract.getTreeDocumentId(tree)
                 val files=children(tree,root)
-                if(files.any{!it.directory&&it.name=="eboot.bin"}){
+                if(files.any{!it.directory&&it.name.equals("eboot.bin",true)}){
                     importOnce("$value|$root"){store.importTree(tree,root.substringAfterLast('/').substringAfterLast(':'))}
                     continue
                 }
@@ -52,7 +52,7 @@ class LibrarySources(private val context:Context,private val store:GameStore){
                         }
                     }else if(entry.directory){
                         try{
-                            if(children(tree,entry.id).any{!it.directory&&it.name=="eboot.bin"})
+                            if(children(tree,entry.id).any{!it.directory&&it.name.equals("eboot.bin",true)})
                                 importOnce(key){store.importTreeAt(tree,entry.id,entry.name)}
                         }catch(e:Exception){failures++}
                     }

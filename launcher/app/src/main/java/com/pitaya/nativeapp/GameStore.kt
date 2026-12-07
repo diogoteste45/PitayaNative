@@ -6,14 +6,55 @@ import android.provider.DocumentsContract
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
+import org.json.JSONObject
+import android.content.Intent
+import android.util.AtomicFile
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-data class Game(val folder: File, val title: String)
+data class Game(val folder: File, val title: String, val tree:Uri?=null,val documentId:String?=null,val metadata:Map<String,String> = emptyMap())
 class GameStore(private val context: Context) {
     private val root = File(context.filesDir, "games").apply { mkdirs() }
-    fun list(): List<Game> = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") && File(it,"eboot.bin").isFile }
-        ?.map { Game(it, File(it,".pitaya-title").takeIf { f -> f.isFile }?.readText()?.take(120) ?: it.name) }
-        ?.sortedBy { it.title } ?: emptyList()
+    fun list(): List<Game> = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
+        ?.mapNotNull { dir -> runCatching {
+            val record=File(dir,".pitaya-source.json")
+            if(record.isFile){
+                require(record.length()<=65536)
+                val json=JSONObject(record.readText())
+                val meta=json.getJSONObject("metadata")
+                Game(dir,json.getString("title"),Uri.parse(json.getString("tree")),json.getString("document"),meta.keys().asSequence().associateWith{meta.getString(it)})
+            }else if(File(dir,"eboot.bin").isFile)Game(dir,File(dir,".pitaya-title").takeIf{it.isFile}?.readText()?.take(120)?:dir.name) else null
+        }.getOrNull() }?.sortedBy { it.title } ?: emptyList()
+    fun metadata(game:Game)=if(game.tree!=null)game.metadata else VitaMetadata.read(File(game.folder,"sce_sys/param.sfo"))
+    fun state(game:Game):String {
+        if(game.tree!=null && context.contentResolver.persistedUriPermissions.none{it.uri==game.tree&&it.isReadPermission})return "ACESSO REVOGADO"
+        return if(File(game.folder,".analysis-ok").isFile)"ANALISADO" else "IMPORTADO"
+    }
+    fun references(tree:Uri)=list().any{it.tree==tree}
+    fun <T> withAnalysisInput(game:Game,block:(File,File,Boolean)->T):T{
+        val work=File(context.cacheDir,"analysis-"+UUID.randomUUID()).apply{check(mkdirs())}
+        try{
+            val executable=File(work,"eboot.bin");val modules=File(work,"sce_module").apply{mkdirs()}
+            var total=0L
+            fun copy(input:InputStream,out:File){input.use{src->out.outputStream().use{dst->
+                val buffer=ByteArray(65536);var size=0L
+                while(true){val n=src.read(buffer);if(n<0)break;size+=n;total+=n;require(size<=256L*1024*1024&&total<=320L*1024*1024){"Limite de análise excedido"};dst.write(buffer,0,n)}
+            }}}
+            val pfs=if(game.tree!=null){
+                val saf=SafGameAccess(context,game.tree,game.documentId!!)
+                copy(saf.open("eboot.bin"),executable)
+                saf.modules().forEachIndexed{i,node->copy(saf.open(node),File(modules,"module-$i.suprx"))}
+                saf.hasPfs()
+            }else{
+                copy(File(game.folder,"eboot.bin").inputStream(),executable)
+                val candidates=File(game.folder,"sce_module").listFiles()?.filter{it.isFile&&it.extension.equals("suprx",true)}?.sortedBy{it.name}.orEmpty()
+                require(candidates.size<=7){"Limite de módulos: 7"}
+                candidates.forEachIndexed{i,f->copy(f.inputStream(),File(modules,"module-$i.suprx"))}
+                File(game.folder,"sce_pfs").isDirectory
+            }
+            return block(executable,modules,pfs)
+        }finally{work.deleteRecursively()}
+    }
 
     private inner class Import(val staging: File) {
         var total = 0L
@@ -66,29 +107,20 @@ class GameStore(private val context: Context) {
             }
         }
     }
-    fun importTree(tree: Uri,title: String): Game = importTreeAt(tree,DocumentsContract.getTreeDocumentId(tree),title)
-    fun importTreeAt(tree: Uri,documentId:String,title:String):Game = transact(title) { state ->
-        val resolver=context.contentResolver
-        fun walk(parent: String,prefix: String,depth: Int) {
-            require(depth<32) { "Directory nesting limit" }
-            val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent)
-            val cols=arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE)
-            resolver.query(children,cols,null,null,null)?.use { cursor ->
-                while(cursor.moveToNext()) {
-                    val id=cursor.getString(0)
-                    val name=cursor.getString(1)
-                    require(!name.contains('/') && name!="." && name!="..")
-                    val path=if(prefix.isEmpty()) name else "$prefix/$name"
-                    val out=state.target(path)
-                    if(cursor.getString(2)==DocumentsContract.Document.MIME_TYPE_DIR) {
-                        check(out.mkdirs());walk(id,path,depth+1)
-                    } else {
-                        val uri=DocumentsContract.buildDocumentUriUsingTree(tree,id)
-                        resolver.openInputStream(uri)?.use { state.copy(it,out) } ?: error("Cannot read $name")
-                    }
-                }
-            } ?: error("Cannot list directory")
-        }
-        walk(documentId,"",0)
+    fun importTree(tree:Uri,title:String):Game {
+        context.contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return importTreeAt(tree,DocumentsContract.getTreeDocumentId(tree),title)
+    }
+    fun importTreeAt(tree:Uri,documentId:String,title:String):Game {
+        val saf=SafGameAccess(context,tree,documentId)
+        require(saf.find("eboot.bin")?.directory==false){"Selecione a pasta que contém eboot.bin"}
+        val meta=saf.readMetadata()
+        val display=meta["TITLE"]?.takeIf{it.isNotBlank()}?.take(120)?:title.take(120)
+        val id=MessageDigest.getInstance("SHA-256").digest((tree.toString()+"\u0000"+documentId).toByteArray()).joinToString(""){"%02x".format(it)}
+        val dir=File(root,"saf-"+id).apply{check(isDirectory||mkdirs())}
+        val json=JSONObject().put("tree",tree.toString()).put("document",documentId).put("title",display).put("metadata",JSONObject(meta))
+        val atomic=AtomicFile(File(dir,".pitaya-source.json"));val stream=atomic.startWrite()
+        try{stream.write(json.toString().toByteArray());atomic.finishWrite(stream)}catch(e:Exception){atomic.failWrite(stream);throw e}
+        return Game(dir,display,tree,documentId,meta)
     }
 }

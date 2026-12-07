@@ -182,7 +182,7 @@ class MainActivity : Activity() {
             })
         }
         val tabs=row()
-        for((i,label) in listOf("Todos","C++ gerado","Pendentes").withIndex()){
+        for((i,label) in listOf("Todos","Analisados","Pendentes").withIndex()){
             tabs.addView(action(label,filter==i,!busy){filter=i;render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})
         }
         body.addView(tabs);gap(body,10);list=column();body.addView(list);refreshGames()
@@ -290,7 +290,7 @@ class MainActivity : Activity() {
                     option("Importar arquivo","Selecionar VPK individual"){page=1;render()}
                 }
                 group("COMPILAÇÕES"){
-                    option("Preparação local","Geração experimental de C++; compilador ARM64 ainda indisponível.")
+                    option("Preparação local","Análise estática local; build ARM64 via CI privado.")
                     option("Agendamento","Compilar carregando ou durante a noite ainda não implementado.")
                 }
                 group("ARMAZENAMENTO"){
@@ -360,9 +360,9 @@ class MainActivity : Activity() {
     private fun title(game:Game,meta:Map<String,String>)=meta["TITLE"]?.takeIf{it.isNotBlank()}?.take(120)?:game.title
     private fun refreshGames(){
         list.removeAllViews()
-        val entries=games.list().map {it to VitaMetadata.read(File(it.folder,"sce_sys/param.sfo"))}
+        val entries=games.list().map {it to games.metadata(it)}
             .filter {(game,meta)->
-                val generated=File(game.folder,"generated/guest.cpp").isFile
+                val generated=games.state(game)=="ANALISADO"
                 (filter==0 || filter==1&&generated || filter==2&&!generated) &&
                     (title(game,meta).contains(query,true) || meta["TITLE_ID"].orEmpty().contains(query,true))
             }
@@ -374,10 +374,10 @@ class MainActivity : Activity() {
         }
         for((index,entry) in entries.withIndex()){
             val (game,meta)=entry
-            val generated=File(game.folder,"generated/guest.cpp").isFile
+            val generated=games.state(game)=="ANALISADO"
             val c=card();val r=row()
             val art=ImageView(this).apply {
-                val bitmap=VitaMetadata.icon(game.folder)
+                val bitmap=if(game.tree==null)VitaMetadata.icon(game.folder) else null
                 if(bitmap==null)setImageResource(R.drawable.pitaya_logo) else setImageBitmap(bitmap)
                 scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(bg,12);clipToOutline=true
             }
@@ -385,7 +385,7 @@ class MainActivity : Activity() {
             r.addView(column().apply {
                 setPadding(dp(12),0,0,0);addView(text(title(game,meta),17f,ink,true))
                 addView(text(meta["TITLE_ID"]?:"PS Vita • dump local",12f,muted))
-                addView(text(if(generated)"C++ GERADO" else "AGUARDANDO PREPARO",10f,if(generated)mint else pink,true))
+                addView(text(games.state(game),10f,if(generated)mint else pink,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             c.addView(r);gap(c,12)
             pair(c,action("Preparar",true,!busy){compile(game)},action("Detalhes",false,!busy){details(game,meta)})
@@ -410,7 +410,12 @@ class MainActivity : Activity() {
     }
     private fun compile(game:Game){
         task("Analisando compatibilidade…") {
-            nativeCompile(File(game.folder,"eboot.bin").absolutePath,File(game.folder,"generated").absolutePath)
+            games.withAnalysisInput(game){input,modules,pfs->
+                val result=nativeCompile(input.absolutePath,modules.absolutePath)
+                val marker=File(game.folder,".analysis-ok")
+                if(result.startsWith("Relatório de compatibilidade pronto"))marker.writeText("ok") else marker.delete()
+                if(pfs)result+" • sce_pfs presente: use arquivos já legíveis/descriptografados." else result
+            }
         }
     }
     private fun importPage(){
@@ -425,9 +430,9 @@ class MainActivity : Activity() {
         body.addView(card().apply{
             addView(text("Pasta de jogo",19f,ink,true));gap(this,5)
             addView(text("Selecione a pasta que contém eboot.bin e sce_sys.",13f,muted));gap(this)
-            addView(action("Selecionar pasta",false,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),2)})
+            addView(action("Selecionar pasta",false,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply{addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)},2)})
         });gap(body)
-        body.addView(text("A preparação aceita ELF ARM descriptografado. SELF e execução de jogos ainda não são suportados.",13f,muted))
+        body.addView(text("A pasta permanece no local original. ELF/SELF plaintext podem ser analisados; jogo compilado e jogável ainda não são suportados.",13f,muted))
     }
     private fun task(label:String,operation:()->String){
         if(busy)return
