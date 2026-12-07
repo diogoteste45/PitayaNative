@@ -8,4 +8,8 @@
 <item name="android:colorAccent">#FF679F</item>
 <item name="android:windowActionModeOverlay">true</item>
 </style>
+<style name="PitayaDialogMotion" parent="@android:style/Animation.Dialog">
+<item name="android:windowEnterAnimation">@anim/pitaya_dialog_enter</item>
+<item name="android:windowExitAnimation">@anim/pitaya_dialog_exit</item>
+</style>
 </resources>

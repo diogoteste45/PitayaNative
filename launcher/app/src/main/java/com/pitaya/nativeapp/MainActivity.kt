@@ -10,7 +10,6 @@ import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
-import android.view.MotionEvent
 import android.provider.DocumentsContract
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -348,8 +347,8 @@ class MainActivity : Activity() {
                 addView(text("Importe um VPK ou uma pasta de jogo do PS Vita. Seus arquivos ficam no dispositivo.",14f,muted))
             });return
         }
-        for((index,pair) in entries.withIndex()){
-            val (game,meta)=pair
+        for((index,entry) in entries.withIndex()){
+            val (game,meta)=entry
             val generated=File(game.folder,"generated/guest.cpp").isFile
             val c=card();val r=row()
             val art=ImageView(this).apply {
@@ -381,6 +380,7 @@ class MainActivity : Activity() {
         val dialog=AlertDialog.Builder(this).setTitle(title(game,meta)).setView(content).setNegativeButton("Fechar",null).create()
         // Dismiss before starting a background task so the progress stays visible.
         content.getChildAt(content.childCount-1).setOnClickListener {dialog.dismiss();compile(game)}
+        if(motion.enabled())dialog.window?.setWindowAnimations(R.style.PitayaDialogMotion)
         dialog.show()
     }
     private fun compile(game:Game){
