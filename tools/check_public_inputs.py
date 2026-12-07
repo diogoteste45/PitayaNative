@@ -7,10 +7,10 @@ import pathlib
 import subprocess
 import sys
 
-# The repository intentionally tracks source text only, plus three pinned gitlinks.
+# The repository intentionally tracks source text only, plus pinned gitlinks (three build dependencies and one research reference).
 TEXT_SUFFIXES={".yml",".yaml",".txt",".md",".cpp",".hpp",".c",".h",".comp",".cmake",".frag",".vert",".kts",".kt",".xml",".properties",".s",".sh",".cg",".py"}
 TEXT_NAMES={".gitignore",".gitmodules","CMakeLists.txt"}
-GITLINKS={"third_party/capstone","third_party/fmt","third_party/cxxopts"}
+GITLINKS={"third_party/capstone","third_party/fmt","third_party/cxxopts","third_party/vita3k-ref"}
 
 DENIED_PARTS = {"game", "games", "dump", "dumps", "savedata", "savedata0", "ux0", "sce_sys", "sce_module", "generated", "private-input", "private-dumps"}
 DENIED_NAMES = {"eboot.bin", "param.sfo", "prod.keys", "title.keys", "work.bin"}
