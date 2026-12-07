@@ -39,6 +39,9 @@ module_start:
   bl thread_probe
   cmp r0,#0
   bne fail
+  bl gxm_probe
+  cmp r0,#0
+  bne fail
   ldr r0,=framebuffer
   ldr r1,=0xffa020f0
   ldr r2,=69632
@@ -234,6 +237,170 @@ worker:
   bl sceKernelExitThread
   mov r0,#99
   pop {r4,pc}
+
+.align 2
+gxm_probe:
+  push {r4,lr}
+  sub sp,sp,#24
+  ldr r0,=gxm_init
+  bl sceGxmInitialize
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context_params
+  ldr r1,=gxm_context
+  bl sceGxmCreateContext
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_rt_params
+  ldr r1,=gxm_rt
+  bl sceGxmCreateRenderTarget
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_patcher_params
+  ldr r1,=gxm_patcher
+  bl sceGxmShaderPatcherCreate
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=gxp_vertex
+  ldr r2,=gxm_vid
+  bl sceGxmShaderPatcherRegisterProgram
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=gxp_fragment
+  ldr r2,=gxm_fid
+  bl sceGxmShaderPatcherRegisterProgram
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=gxm_vid
+  ldr r1,[r1]
+  ldr r2,=gxm_attribute
+  ldr r3,=1
+  ldr r4,=gxm_stream
+  str r4,[sp,#0]
+  ldr r4,=1
+  str r4,[sp,#4]
+  ldr r4,=gxm_vp
+  str r4,[sp,#8]
+  bl sceGxmShaderPatcherCreateVertexProgram
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_patcher
+  ldr r0,[r0]
+  ldr r1,=gxm_fid
+  ldr r1,[r1]
+  ldr r2,=1
+  ldr r3,=0
+  ldr r4,=0
+  str r4,[sp,#0]
+  ldr r4,=0
+  str r4,[sp,#4]
+  ldr r4,=gxm_fp
+  str r4,[sp,#8]
+  bl sceGxmShaderPatcherCreateFragmentProgram
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_surface
+  ldr r1,=0
+  ldr r2,=0
+  ldr r3,=0
+  ldr r4,=0
+  str r4,[sp,#0]
+  ldr r4,=480
+  str r4,[sp,#4]
+  ldr r4,=272
+  str r4,[sp,#8]
+  ldr r4,=480
+  str r4,[sp,#12]
+  ldr r4,=framebuffer
+  str r4,[sp,#16]
+  bl sceGxmColorSurfaceInit
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_sync_old
+  bl sceGxmSyncObjectCreate
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_sync_new
+  bl sceGxmSyncObjectCreate
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=gxm_vp
+  ldr r1,[r1]
+  bl sceGxmSetVertexProgram
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=gxm_fp
+  ldr r1,[r1]
+  bl sceGxmSetFragmentProgram
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=gxm_vertices
+  bl sceGxmSetVertexStream
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=gxm_rt
+  ldr r2,[r2]
+  ldr r3,=0
+  ldr r4,=0
+  str r4,[sp,#0]
+  ldr r4,=gxm_sync_new
+  ldr r4,[r4]
+  str r4,[sp,#4]
+  ldr r4,=gxm_surface
+  str r4,[sp,#8]
+  ldr r4,=0
+  str r4,[sp,#12]
+  bl sceGxmBeginScene
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=0
+  ldr r3,=gxm_indices
+  ldr r4,=3
+  str r4,[sp,#0]
+  bl sceGxmDraw
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=0
+  ldr r2,=0
+  bl sceGxmEndScene
+  cmp r0,#0
+  bne gxm_fail
+  ldr r0,=gxm_sync_old
+  ldr r0,[r0]
+  ldr r1,=gxm_sync_new
+  ldr r1,[r1]
+  ldr r2,=0
+  bl sceGxmDisplayQueueAddEntry
+  cmp r0,#0
+  bne gxm_fail
+  mov r0,#0
+  b gxm_done
+gxm_fail:
+  mov r0,#94
+gxm_done:
+  add sp,sp,#24
+  pop {r4,pc}
 .ltorg
 .data
 worker_name: .asciz "pitaya-worker"
@@ -245,3 +412,69 @@ frame_desc:
 .balign 256
 framebuffer:
   .space 557056
+
+.data
+.balign 4
+gxm_init: .word 0,1,0,0,0x40000
+gxm_context_params: .word gxm_ring0,2048,gxm_ring1,2048,gxm_ring2,2048,gxm_ring3,2048,gxm_ring4,2048,0
+gxm_rt_params: .word 0
+  .hword 480,272,1,0
+  .word 0,-1
+gxm_patcher_params: .word 0,0,0,0,0,gxm_ring5,2048,0,0,gxm_ring6,2048,0,0,0,gxm_ring7,2048,0
+gxm_attribute: .hword 0,0
+  .byte 9,4
+  .hword 0
+gxm_stream: .hword 16,0
+gxm_vertices: .float -0.75,0.6,0,1, 0.75,0.6,0,1, 0,-0.75,0,1
+gxm_indices: .hword 0,1,2
+.balign 4
+gxp_vertex:
+  .byte 71,88,80,0,1,4,0,0,216,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,1,0,0,0,140,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0
+  .byte 92,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,7,68,250,0,0,0,131,33,21,128,56,0,0,32,160
+  .byte 0,80,39,251,16,0,0,0,0,4,0,0,1,0,0,0
+  .byte 0,0,0,0,112,111,115,105,116,105,111,110,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0
+.balign 4
+gxp_fragment:
+  .byte 71,88,80,0,1,4,0,0,188,0,0,0,0,0,0,0
+  .byte 0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0
+  .byte 92,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 2,0,0,0,56,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  .byte 0,7,68,250,0,0,0,197,34,4,132,56,0,0,0,0
+  .byte 0,60,0,56,1,0,0,0,0,52,0,60
+.bss
+.balign 256
+gxm_context: .space 4
+gxm_rt: .space 4
+gxm_patcher: .space 4
+gxm_vid: .space 4
+gxm_fid: .space 4
+gxm_vp: .space 4
+gxm_fp: .space 4
+gxm_sync_old: .space 4
+gxm_sync_new: .space 4
+gxm_surface: .space 48
+.balign 256
+gxm_ring0: .space 2048
+gxm_ring1: .space 2048
+gxm_ring2: .space 2048
+gxm_ring3: .space 2048
+gxm_ring4: .space 2048
+gxm_ring5: .space 2048
+gxm_ring6: .space 2048
+gxm_ring7: .space 2048

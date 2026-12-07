@@ -17,5 +17,8 @@ int main(){
  const auto& frame=bridge.kernel.frame;
  bool pixels=frame.width==480&&frame.height==272&&frame.rgba.size()==480*272*4&&frame.rgba[0]==0xf0&&frame.rgba[1]==0x20&&frame.rgba[2]==0xa0&&frame.rgba[frame.rgba.size()-4]==0x60&&frame.rgba[frame.rgba.size()-3]==0xd0;
  if(pixels)std::cout<<"SDK guest framebuffer verified: 480x272, two colors\n";
- return !pixels||status||r[0]||logs.find("guest worker completed status=2")==std::string::npos||logs.find("call _sceKernelCreateSema")==std::string::npos||logs.find("call _sceKernelWaitSema")==std::string::npos||logs.find("call sceKernelDeleteSema")==std::string::npos||logs.find("call sceKernelGetSystemTimeWide")==std::string::npos;
+ const auto& g=bridge.kernel.gxm.draw;
+ bool geometry=g.queued&&g.indices==std::vector<uint16_t>{0,1,2}&&g.vertices.size()==12&&g.vertices[0]==-0.75f&&g.vs.size()>5&&g.fs.size()>5;
+ if(geometry)std::cout<<"SDK GXM indexed draw captured with translated GXP shaders\n";
+ return !geometry||!pixels||status||r[0]||logs.find("guest worker completed status=2")==std::string::npos||logs.find("call _sceKernelCreateSema")==std::string::npos||logs.find("call _sceKernelWaitSema")==std::string::npos||logs.find("call sceKernelDeleteSema")==std::string::npos||logs.find("call sceKernelGetSystemTimeWide")==std::string::npos;
 }
