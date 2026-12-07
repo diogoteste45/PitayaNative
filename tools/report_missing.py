@@ -22,11 +22,11 @@ for arg in sys.argv[1:]:
         match = re.search(r"unsupported at [0-9a-fA-F]+: (\S+)", line)
         if match:
             instructions[match.group(1)] += 1
-        match = re.search(r"USSE word \d+ 0x([0-9a-fA-F]{16})", line)
+        match = re.search(r"USSE instruction \d+ opcode class (\d+)", line)
         if match:
-            usse["0x" + match.group(1).upper()] += 1
+            usse["class " + match.group(1)] += 1
 print(f"Available original-fixture log files: {sources}")
-for label, counts in [("Observed HLE calls (fixture modes, not retail)", calls), ("Observed missing NIDs", nids), ("Observed unsupported instructions", instructions), ("Observed unsupported USSE words", usse)]:
+for label, counts in [("Observed HLE calls (fixture modes, not retail)", calls), ("Observed missing NIDs", nids), ("Observed unsupported instructions", instructions), ("Observed unsupported USSE opcode classes", usse)]:
     print(label + ":")
     for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
         print(f"  {count:6} {name}")

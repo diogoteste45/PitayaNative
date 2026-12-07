@@ -28,6 +28,20 @@ jobs:
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 sh tests/homebrew/build.sh
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --target pitaya-recomp --parallel 2
+      - run: cmake --build build --target pitaya-compat --parallel 2
+      - name: Static compatibility reports for original SDK fixtures
+        run: |
+          for item in generated/sdk generated/sdk/abi generated/sdk/stress; do
+            build/engine/pitaya-compat "$item/eboot.bin" "$item/compatibility.txt"
+            cat "$item/compatibility.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-static-compatibility
+          path: |
+            generated/sdk/compatibility.txt
+            generated/sdk/abi/compatibility.txt
+            generated/sdk/stress/compatibility.txt
       - name: Recompile real SDK SELF
         run: |
           set -o pipefail

@@ -20,7 +20,7 @@ int main(int argc,char** argv){
 
  if(vs[0]!=0x07230203||fs[0]!=0x07230203)return 1;
  f.literals[0]=0x3c000000u;if(fs==translate_spirv(f))return 2;
- f.primary[1]|=1ull<<56;try{translate_spirv(f);return 3;}catch(const std::exception& e){std::cout<<e.what()<<"\n";}
+ f.primary[1]|=1ull<<56;try{translate_spirv(f);return 3;}catch(const UsseUnsupported& e){if(e.opcode!=7||e.index!=1||std::string(e.what()).find("0x")!=std::string::npos)return 13;std::cout<<e.what()<<"\n";}
  if(argc==2){
   auto cache=std::filesystem::path(argv[1])/"test-shader-cache";
   std::filesystem::remove_all(cache);bool hit=false;

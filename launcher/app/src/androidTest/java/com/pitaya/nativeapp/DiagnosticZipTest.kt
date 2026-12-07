@@ -52,10 +52,10 @@ class DiagnosticZipTest {
   assertTrue(entries["engine-version.txt"]!!.contains("commit=0123456789012345678901234567890123456789"))
   assertTrue(entries["loaded-modules.txt"]!!.contains("module.so\t0\t1"))
   assertTrue(entries["last-200-hle.txt"]!!.contains("1\t1\t0x1\t0x2"))
-  assertEquals(log,entries["engine.log"])
+  assertFalse(entries["engine.log"]!!.contains("1234567890abcdef"))
   assertTrue(entries["missing-nids.txt"]!!.contains("2\t0XDEADBEEF"))
   assertTrue(entries["unsupported-instructions.txt"]!!.contains("VADD"))
-  assertTrue(entries["unsupported-usse.txt"]!!.contains("0X1234567890ABCDEF"))
+  assertTrue(entries["unsupported-usse.txt"]!!.contains("1\t2"))
   assertTrue(entries["device-vulkan.txt"]!!.contains("GPU=test"))
  }
 }

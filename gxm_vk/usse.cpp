@@ -16,7 +16,7 @@ struct Writer{
  std::vector<uint32_t> finish(){w[3]=next;return std::move(w);}
 };
 unsigned field(uint64_t x,unsigned bit,unsigned n){return unsigned((x>>bit)&((1ull<<n)-1));}
-[[noreturn]] void bad(size_t pc,uint64_t word,const char* why){char b[160];std::snprintf(b,sizeof b,"USSE word %zu 0x%016llx: %s",pc,(unsigned long long)word,why);throw std::runtime_error(b);}
+[[noreturn]] void bad(size_t pc,uint64_t word,const char* why){throw UsseUnsupported(pc,unsigned(word>>59),why);}
 float half(uint16_t bits){unsigned exp=(bits>>10)&31,frac=bits&1023;float v=exp==31?(frac?NAN:INFINITY):exp==0?std::ldexp(float(frac),-24):std::ldexp(float(frac+1024),int(exp)-25);return bits&0x8000?-v:v;}
 std::vector<uint32_t> shader(bool fragment,const std::array<float,4>& color){
  Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),vec=s.id(),outPtr=s.id(),out=s.id();auto inPtr=fragment?0:s.id(),in=fragment?0:s.id();
@@ -113,11 +113,5 @@ static std::vector<uint32_t> translate_impl(const Program& p){
  if(!phase||!moved||(!frag&&!emit))throw std::runtime_error("incomplete USSE shader");
  return uv?texture_shader(false):shader(frag,color);
 }
-std::vector<uint32_t> translate_spirv(const Program& p){
- try{return translate_impl(p);}catch(const std::exception& e){
-  std::ostringstream out;out<<e.what()<<"; USSE dump (max 64 words per stream)"<<std::hex<<std::setfill('0');
-  for(auto* stream:{&p.primary,&p.secondary}){out<<(stream==&p.primary?" primary:":" secondary:");for(size_t i=0;i<stream->size()&&i<64;++i)out<<' '<<std::setw(16)<<(*stream)[i];if(stream->size()>64)out<<" ...";}
-  throw std::runtime_error(out.str());
- }
-}
+std::vector<uint32_t> translate_spirv(const Program& p){return translate_impl(p);}
 }
