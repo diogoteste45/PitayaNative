@@ -188,7 +188,7 @@ class GameStore(private val context: Context) {
                             executable=entry
                         }
                     }
-                    val entry=executable?:error("Nenhum eboot.bin encontrado")
+                    val entry=requireNotNull(executable){"Nenhum eboot.bin encontrado"}
                     require(knownHeader(archive.getInputStream(entry))){"Instalação interrompida antes da extração: eboot.bin não é ELF/SELF reconhecido. Use arquivos já legíveis."}
                 }
             }else{
