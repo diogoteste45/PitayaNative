@@ -161,6 +161,29 @@ class SdkFrameTest {
             }
         }
     }
+    @Test fun guestSineAudioDrain(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        ActivityScenario.launch(MainActivity::class.java).use { }
+        val file=File(context.filesDir,"pitaya-engine.log")
+        val offset=file.length().toInt()
+        ActivityScenario.launch<VulkanActivity>(Intent(context,VulkanActivity::class.java).putExtra("sdkAudio",true)).use {
+            val end=SystemClock.elapsedRealtime()+15000L
+            var trace=""
+            while(SystemClock.elapsedRealtime()<end){
+                val bytes=file.readBytes()
+                trace=if(bytes.size>=offset)String(bytes,offset,bytes.size-offset,Charsets.UTF_8) else String(bytes,Charsets.UTF_8)
+                if(trace.contains("SDK audio diagnostic completed")||trace.contains("Vulkan error:"))break
+                SystemClock.sleep(100)
+            }
+            assertTrue(trace,trace.contains("call sceAudioOutOpenPort"))
+            assertTrue(trace,trace.contains("call sceAudioOutOutput"))
+            assertTrue(trace,trace.contains("call sceAudioOutReleasePort"))
+            assertTrue(trace,trace.contains("SDK AAudio PCM write and drain verified"))
+            assertTrue(trace,trace.contains("SDK homebrew executed status=0 r0=0"))
+            assertFalse(trace,trace.contains("Vulkan error:"))
+        }
+    }
     @Test fun guestInputColorChanges(){
         assumeTrue(InstrumentationRegistry.getArguments().getString("pitayaSdkGuest")=="true")
         val context=InstrumentationRegistry.getInstrumentation().targetContext
