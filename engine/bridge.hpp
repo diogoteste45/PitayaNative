@@ -15,6 +15,7 @@ struct Bridge {
   hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
   std::atomic<uint32_t> lastNid=0,lastLibrary=0;
+  bool strictImports=false;
   std::atomic<bool> exited=false;std::atomic<int32_t> exitCode=0;
   static const char* direct_import_status(uint32_t nid);
   static int call(void* ctx,uint32_t library,uint32_t nid,uint32_t* regs,uint8_t* mem,uint32_t base,size_t size);
