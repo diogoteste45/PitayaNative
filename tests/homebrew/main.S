@@ -48,6 +48,8 @@ module_start:
   beq sdk_quad_only
   cmp r5,#5
   beq sdk_quad_only
+  cmp r5,#6
+  beq sdk_quad_only
   bl gxm_probe
   cmp r0,#0
   bne fail
@@ -497,7 +499,7 @@ gxm_done:
   pop {r4,pc}
 .align 2
 quad_probe:
-  push {r4,lr}
+  push {r4,r6,r7,lr}
   sub sp,sp,#24
   ldr r0,=gxm_init
   bl sceGxmInitialize
@@ -520,7 +522,9 @@ quad_probe:
   bne quad_fail
   ldr r0,=gxm_patcher
   ldr r0,[r0]
-  ldr r1,=quad_vertex
+  cmp r5,#6
+  ldreq r1,=matrix_vertex
+  ldrne r1,=quad_vertex
   ldr r2,=gxm_vid
   bl sceGxmShaderPatcherRegisterProgram
   cmp r0,#0
@@ -536,7 +540,9 @@ quad_probe:
   ldr r0,[r0]
   ldr r1,=gxm_vid
   ldr r1,[r1]
-  ldr r2,=quad_attributes
+  cmp r5,#6
+  ldreq r2,=matrix_attributes
+  ldrne r2,=quad_attributes
   ldr r3,=2
   ldr r4,=quad_stream
   str r4,[sp,#0]
@@ -601,8 +607,8 @@ quad_probe:
   ldr r0,[r0]
   ldr r1,=0
   cmp r5,#5
-  ldreq r2,=cube_vertices
-  ldrne r2,=quad_vertices
+  ldrge r2,=cube_vertices
+  ldrlt r2,=quad_vertices
   bl sceGxmSetVertexStream
   ldr r0,=quad_texture
   ldr r1,=quad_pixels
@@ -623,7 +629,7 @@ quad_probe:
   cmp r0,#0
   bne quad_fail
   cmp r5,#5
-  bne quad_no_depth
+  blt quad_no_depth
   ldr r0,=cube_depth
   ldr r1,=0x00044000
   mov r2,#0
@@ -647,6 +653,18 @@ quad_probe:
   mov r1,#0
   bl sceGxmSetFrontDepthWriteEnable
 quad_no_depth:
+  mov r6,#0
+  ldr r7,=rotation_matrices
+  cmp r5,#6
+  bne quad_frame
+  ldr r0,=matrix_vertex
+  ldr r1,=matrix_name
+  bl sceGxmProgramFindParameterByName
+  cmp r0,#0
+  beq quad_fail
+  ldr r1,=matrix_parameter
+  str r0,[r1]
+quad_frame:
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=0
@@ -661,21 +679,39 @@ quad_no_depth:
   ldr r4,=gxm_surface
   str r4,[sp,#8]
   cmp r5,#5
-  ldreq r4,=cube_depth
-  movne r4,#0
+  ldrge r4,=cube_depth
+  movlt r4,#0
   str r4,[sp,#12]
   bl sceGxmBeginScene
   cmp r0,#0
   bne quad_fail
+  cmp r5,#6
+  bne quad_draw
+  ldr r0,=matrix_uniform
+  ldr r1,=matrix_parameter
+  ldr r1,[r1]
+  mov r2,#0
+  mov r3,#16
+  str r7,[sp]
+  bl sceGxmSetUniformDataF
+  cmp r0,#0
+  bne quad_fail
+  ldr r0,=gxm_context
+  ldr r0,[r0]
+  ldr r1,=matrix_uniform
+  bl sceGxmSetVertexDefaultUniformBuffer
+  cmp r0,#0
+  bne quad_fail
+quad_draw:
   ldr r0,=gxm_context
   ldr r0,[r0]
   ldr r1,=0
   ldr r2,=0
   cmp r5,#5
-  ldreq r3,=cube_indices
-  ldrne r3,=quad_indices
-  moveq r4,#36
-  movne r4,#6
+  ldrge r3,=cube_indices
+  ldrlt r3,=quad_indices
+  movge r4,#36
+  movlt r4,#6
   str r4,[sp,#0]
   bl sceGxmDraw
   cmp r0,#0
@@ -695,13 +731,20 @@ quad_no_depth:
   bl sceGxmDisplayQueueAddEntry
   cmp r0,#0
   bne quad_fail
+  cmp r5,#6
+  bne quad_frames_done
+  add r7,r7,#64
+  add r6,r6,#1
+  cmp r6,#12
+  blt quad_frame
+quad_frames_done:
   mov r0,#0
   b quad_done
 quad_fail:
   mov r0,#94
 quad_done:
   add sp,sp,#24
-  pop {r4,pc}
+  pop {r4,r6,r7,pc}
  .align 2
 audio_probe:
   push {r4,lr}
@@ -944,3 +987,71 @@ cube_indices:
 cube_depth: .space 20
 .balign 256
 cube_depth_data: .space 522240
+
+.data
+.balign 4
+matrix_attributes:
+  .hword 0,0
+  .byte 9,3
+  .hword 0
+  .hword 0,16
+  .byte 9,2
+  .hword 4
+matrix_name: .asciz "transform"
+.balign 4
+matrix_vertex:
+  .incbin "generated/sdk/matrix.vert.gxp"
+.balign 4
+rotation_matrices:
+  .float 1.00000000,0.00000000,0.00000000,0.00000000
+  .float 0.00000000,1.00000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float 0.86602540,-0.50000000,0.00000000,0.00000000
+  .float 0.50000000,0.86602540,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float 0.50000000,-0.86602540,0.00000000,0.00000000
+  .float 0.86602540,0.50000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float 0.00000000,-1.00000000,0.00000000,0.00000000
+  .float 1.00000000,0.00000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float -0.50000000,-0.86602540,0.00000000,0.00000000
+  .float 0.86602540,-0.50000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float -0.86602540,-0.50000000,0.00000000,0.00000000
+  .float 0.50000000,-0.86602540,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float -1.00000000,-0.00000000,0.00000000,0.00000000
+  .float 0.00000000,-1.00000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float -0.86602540,0.50000000,0.00000000,0.00000000
+  .float -0.50000000,-0.86602540,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float -0.50000000,0.86602540,0.00000000,0.00000000
+  .float -0.86602540,-0.50000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float -0.00000000,1.00000000,0.00000000,0.00000000
+  .float -1.00000000,-0.00000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float 0.50000000,0.86602540,0.00000000,0.00000000
+  .float -0.86602540,0.50000000,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+  .float 0.86602540,0.50000000,0.00000000,0.00000000
+  .float -0.50000000,0.86602540,0.00000000,0.00000000
+  .float 0.00000000,0.00000000,1.00000000,0.00000000
+  .float 0.00000000,0.00000000,0.00000000,1.00000000
+.bss
+.balign 16
+matrix_uniform: .space 64
+matrix_parameter: .space 4

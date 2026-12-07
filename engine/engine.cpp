@@ -65,9 +65,10 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
     else ok=ok&&trace.find("call _sceDisplaySetFrameBuf")==std::string::npos;
     if(mode!=1)ok=ok&&bridge.kernel.gxm.draw.queued&&trace.find("call sceGxmDraw")!=std::string::npos;
     else ok=ok&&!bridge.kernel.gxm.draw.queued;
+    if(mode==6)ok=ok&&bridge.kernel.gxm.capturedFrames.size()==12&&bridge.kernel.gxm.draw.matrixEnabled;
     if(mode==5)ok=ok&&bridge.kernel.gxm.draw.depthEnabled&&bridge.kernel.gxm.draw.depthWrite&&bridge.kernel.gxm.draw.indices.size()==36&&bridge.kernel.gxm.draw.texRgba.size()==16;
     if(mode==4)ok=ok&&bridge.kernel.gxm.draw.texRgba.size()==16&&trace.find("call sceGxmSetFragmentTexture")!=std::string::npos;
-    if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;frameOut->draw=bridge.kernel.gxm.draw;}
+    if(ok&&frameOut){frameOut->width=frame.width;frameOut->height=frame.height;frameOut->rgba=frame.rgba;frameOut->draw=bridge.kernel.gxm.draw;frameOut->frames=std::move(bridge.kernel.gxm.capturedFrames);}
   }
   else ok=ok&&trace.find("unimplemented NID 0xdeadbeef")!=std::string::npos;
   std::ostringstream out;out<<(sdk?"SDK homebrew":"SCE import fixture")<<(ok?" executed":" FAILED")<<" status="<<status<<" r0="<<r[0]<<" pc=0x"<<std::hex<<r[15]<<" lastNID=0x"<<bridge.lastNid.load()<<" lastLibrary=0x"<<bridge.lastLibrary.load();log(out.str());return ok;

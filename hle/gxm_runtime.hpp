@@ -18,6 +18,10 @@ class Gxm {
  std::map<uint32_t,DepthSurface> depthSurfaces;
  uint32_t sceneDepth=0,depthCompare=1;bool depthWrite=true;
  std::map<uint32_t,gxm::Program> programs;
+ std::map<uint32_t,uint32_t> programAddresses;
+ std::map<uint32_t,gxm::Parameter> uniformParameters;
+ std::set<uint32_t> matrixPrograms;
+ uint32_t defaultUniform=0;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
  std::set<uint32_t> syncs,texturedFragments;
  std::map<uint32_t,uint32_t> strides;
@@ -29,6 +33,7 @@ public:
  std::filesystem::path shaderCache;
  unsigned shaderHits=0,shaderMisses=0;
  gxm::Draw draw;
+ std::vector<gxm::Draw> capturedFrames;
  explicit Gxm(Memory& m):mem(m){}
  int32_t invoke(uint32_t nid,std::span<const uint32_t> a);
 };

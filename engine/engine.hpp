@@ -7,7 +7,7 @@
 namespace pitaya::engine {
 std::string initialize(const std::filesystem::path& logPath);
 std::filesystem::path cache_path();
-struct GuestFrame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;gxm::Draw draw;};
+struct GuestFrame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;gxm::Draw draw;std::vector<gxm::Draw> frames;};
 #ifdef __ANDROID__
 bool has_sdk_guest();
 void request_sdk(int mode);

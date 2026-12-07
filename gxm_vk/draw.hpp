@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include <array>
 #include <cstdint>
 namespace pitaya::gxm {
 struct Draw {
@@ -13,5 +14,7 @@ struct Draw {
  bool depthEnabled=false,depthWrite=true;
  uint32_t depthCompare=1;
  float clearDepth=1.f;
+ bool matrixEnabled=false;
+ std::array<float,16> matrix{};
 };
 }

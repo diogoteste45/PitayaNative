@@ -8,7 +8,7 @@
 namespace pitaya::gxm {
 namespace {
 using Bytes=std::vector<uint8_t>;
-constexpr uint64_t schema=1,limit=1024*1024,slots=64;
+constexpr uint64_t schema=2,limit=1024*1024,slots=64;
 std::mutex cacheMutex;
 std::atomic<uint64_t> serial{0};
 void put(Bytes& b,uint64_t v,unsigned n=4){for(unsigned i=0;i<n;++i)b.push_back(uint8_t(v>>(8*i)));}

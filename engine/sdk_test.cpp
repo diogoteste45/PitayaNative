@@ -7,7 +7,7 @@ extern "C" size_t pitaya_guest_size(),pitaya_guest_heap();
 extern "C" bool pitaya_guest_init(uint8_t*,size_t);
 extern "C" int pitaya_guest_run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 int main(int argc,char** argv){
- unsigned mode=argc==2?unsigned(std::stoi(argv[1])):0;if(mode>5)return 1;
+ unsigned mode=argc==2?unsigned(std::stoi(argv[1])):0;if(mode>6)return 1;
  std::string logs;Bridge bridge([&](auto s){logs+=s+"\n";});
  std::vector<uint8_t> memory(pitaya_guest_size());
  if(!pitaya_guest_init(memory.data(),memory.size()))return 1;
@@ -21,6 +21,14 @@ int main(int argc,char** argv){
   bool ok=pcm.size()==128&&pcm[0]==0&&pcm[32]==20000&&pcm[33]==-20000&&pcm[96]==-20000&&pcm[97]==20000;
   if(ok)std::cout<<"SDK audio PCM sine samples verified (host sink)\n";
   return status||r[0]||!ok||logs.find("call sceAudioOutReleasePort")==std::string::npos;
+ }
+ if(mode==6){
+  const auto& frames=bridge.kernel.gxm.capturedFrames;
+  bool ok=frames.size()==12;
+  if(ok){for(auto& d:frames)ok=ok&&d.queued&&d.matrixEnabled&&d.depthEnabled&&d.indices.size()==36&&d.vertices==frames.front().vertices;
+    ok=ok&&frames[0].matrix[0]==1&&frames[0].matrix[1]==0&&frames[1].matrix[0]>0.8f&&frames[1].matrix[0]<0.9f&&frames[1].matrix[1]==-0.5f;}
+  if(ok)std::cout<<"SDK 12 guest matrix updates captured with unchanged cube geometry\n";
+  return status||r[0]||!ok||logs.find("call sceGxmSetUniformDataF")==std::string::npos||logs.find("call sceGxmSetVertexDefaultUniformBuffer")==std::string::npos;
  }
  if(mode==5){
   const auto& g=bridge.kernel.gxm.draw;

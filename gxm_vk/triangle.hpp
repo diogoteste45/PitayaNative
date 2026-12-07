@@ -16,6 +16,8 @@ public:
   Triangle(ANativeWindow* window,const std::filesystem::path& cache,gxm::Draw draw);
   ~Triangle();
   void draw();
+  void set_matrix(const std::array<float,16>& matrix);
+  std::vector<uint8_t> pixels() const;
   std::string device_info() const;
   bool verify_quad() const;
   bool verify_cube() const;

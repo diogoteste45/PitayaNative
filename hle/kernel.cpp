@@ -140,6 +140,9 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0xE84CE5B4,"sceGxmCreateContext",2,[this](auto a){return gxm.invoke(0xE84CE5B4,a);});
   bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});
   bind(0x5032658,"sceGxmShaderPatcherCreate",2,[this](auto a){return gxm.invoke(0x5032658,a);});
+  bind(0x277794C4,"sceGxmProgramFindParameterByName",2,[this](auto a){return gxm.invoke(0x277794C4,a);});
+  bind(0x65DD0C84,"sceGxmSetUniformDataF",5,[this](auto a){return gxm.invoke(0x65DD0C84,a);});
+  bind(0xC697CAE5,"sceGxmSetVertexDefaultUniformBuffer",2,[this](auto a){return gxm.invoke(0xC697CAE5,a);});
   bind(0x2B528462,"sceGxmShaderPatcherRegisterProgram",3,[this](auto a){return gxm.invoke(0x2B528462,a);});
   bind(0xB7BBA6D5,"sceGxmShaderPatcherCreateVertexProgram",7,[this](auto a){return gxm.invoke(0xB7BBA6D5,a);});
   bind(0x4ED2E49D,"sceGxmShaderPatcherCreateFragmentProgram",7,[this](auto a){return gxm.invoke(0x4ED2E49D,a);});

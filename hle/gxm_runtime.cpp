@@ -3,6 +3,7 @@
 #include "../gxm_vk/shader_cache.hpp"
 #include "../gxm_vk/texture.hpp"
 #include <bit>
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -38,23 +39,38 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0x2B528462:{
    require(patcher&&a[0]==patcher&&programs.size()<64,"invalid patcher/program limit");mem.view(a[2],4);
    mem.view(a[1],156);auto size=word(a[1]+8);require(size>=156&&size<=1024*1024,"GXP size");
-   auto p=gxm::parse_gxp(mem.view(a[1],size));auto id=handle();programs.emplace(id,std::move(p));put(a[2],id);return 0;
+   auto p=gxm::parse_gxp(mem.view(a[1],size));auto id=handle();programAddresses[a[1]]=id;programs.emplace(id,std::move(p));put(a[2],id);return 0;
  }
  case 0xB7BBA6D5:{
    require(patcher&&a[0]==patcher&&(a[3]==1||a[3]==2)&&a[5]==1,"unsupported vertex program layout");
    auto it=programs.find(a[1]);require(it!=programs.end()&&!(it->second.flags&1),"invalid vertex program");
-   bool uv=gxm::texture_vertex(it->second);uint32_t stride=uv?24:16;
+   bool matrix=gxm::matrix_vertex(it->second),uv=matrix||gxm::texture_vertex(it->second);uint32_t stride=uv?24:16;
    require(a[3]==(uv?2u:1u),"vertex attribute count mismatch");
    mem.view(a[2],size_t(a[3])*8);mem.view(a[4],4);mem.view(a[6],4);
-   require(word(a[2])==0&&word(a[2]+4)==0x409&&word(a[4])==stride,"unsupported stream0 position");
+   require(word(a[2])==0&&word(a[2]+4)==(matrix?0x309u:0x409u)&&word(a[4])==stride,"unsupported stream0 position");
    if(uv)require(word(a[2]+8)==0x00100000&&word(a[2]+12)==0x00040209,"unsupported TEXCOORD layout");
-   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));strides.emplace(id,stride);put(a[6],id);return 0;
+   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));strides.emplace(id,stride);if(matrix)matrixPrograms.insert(id);put(a[6],id);return 0;
  }
  case 0x4ED2E49D:{
    require(patcher&&a[0]==patcher&&a[2]==1&&a[3]==0&&a[4]==0&&a[5]==0,"unsupported fragment program configuration");
    auto it=programs.find(a[1]);require(it!=programs.end()&&(it->second.flags&1),"invalid fragment program");mem.view(a[6],4);
    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
  }
+ case 0x277794C4:{
+   auto it=programAddresses.find(a[0]);require(it!=programAddresses.end(),"unregistered GXP parameter lookup");
+   std::string name;for(unsigned i=0;i<128;++i){auto c=mem.view(a[1]+i,1)[0];if(!c)break;name+=char(c);}
+   const auto& p=programs.at(it->second);auto table=uint64_t(a[0])+40+word(a[0]+40);
+   for(size_t i=0;i<p.parameters.size();++i)if(p.parameters[i].name==name){
+     require(table+i*16<=UINT32_MAX,"parameter pointer overflow");auto addr=uint32_t(table+i*16);mem.view(addr,16);uniformParameters[addr]=p.parameters[i];return int32_t(addr);
+   }return 0;
+ }
+ case 0x65DD0C84:{
+   auto it=uniformParameters.find(a[1]);require(it!=uniformParameters.end(),"invalid uniform parameter");
+   const auto& p=it->second;require(p.category==1&&p.type==0&&p.container==14&&p.resource==0&&p.components==4&&p.arraySize==4&&a[2]<=16&&a[3]<=16-a[2],"only default float4x4 uniform supported");
+   require(uint64_t(a[0])+4*a[2]<=UINT32_MAX,"uniform range");auto src=mem.view(a[4],4*a[3]),dst=mem.view(a[0]+4*a[2],4*a[3]);
+   std::memmove(dst.data(),src.data(),src.size());return 0;
+ }
+ case 0xC697CAE5:require(context&&a[0]==context,"invalid default uniform context");mem.view(a[1],64);defaultUniform=a[1];return 0;
  case 0xED0F6E25:{
    require(target&&a[1]==0&&a[2]==0&&a[3]==0&&a[4]==0&&a[5]==width&&a[6]==height&&a[7]==width,"unsupported color surface");
    mem.view(a[8],size_t(width)*height*4);auto b=mem.view(a[0],48);std::fill(b.begin(),b.end(),0);surface=a[0];return 0;
@@ -97,6 +113,10 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    auto data=mem.view(stream,size_t(max+1)*stride);std::vector<float> v;v.reserve(size_t(max+1)*stride/4);
    for(size_t i=0;i<data.size();i+=4){uint32_t x=0;for(unsigned j=0;j<4;++j)x|=uint32_t(data[i+j])<<(j*8);float f=std::bit_cast<float>(x);require(std::isfinite(f),"nonfinite vertex");v.push_back(f);}
    draw={vertices.at(vs),fragments.at(fs),std::move(v),std::move(idx),width,height,false};draw.stride=stride;
+   if(matrixPrograms.contains(vs)){
+    require(defaultUniform,"missing matrix uniform");mem.view(defaultUniform,64);draw.matrixEnabled=true;
+    for(unsigned i=0;i<16;++i){auto f=std::bit_cast<float>(word(defaultUniform+i*4));require(std::isfinite(f),"nonfinite matrix");draw.matrix[i]=f;}
+   }
    if(sceneDepth){draw.depthEnabled=true;draw.depthCompare=depthCompare;draw.depthWrite=depthWrite;draw.clearDepth=depthSurfaces.at(sceneDepth).clear;}
    if(sampled){
     auto d=gxm::texture_desc(texture);auto rgba=gxm::decode_texture(d,mem.view(texture[2]&~3u,gxm::texture_bytes(d)));
@@ -105,7 +125,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    }return 0;
  }
  case 0xFE300E2F:require(scene&&a[0]==context&&!a[1]&&!a[2]&&!draw.indices.empty(),"invalid EndScene");scene=false;ended=true;return 0;
- case 0xEC5C26B5:require(ended&&!draw.queued&&syncs.contains(a[0])&&a[1]==sceneSync&&!a[2],"unsupported display queue entry");draw.queued=true;return 0;
+ case 0xEC5C26B5:require(ended&&!draw.queued&&syncs.contains(a[0])&&a[1]==sceneSync&&!a[2],"unsupported display queue entry");draw.queued=true;if(draw.matrixEnabled){require(capturedFrames.size()<32,"matrix capture limit");capturedFrames.push_back(draw);ended=false;}return 0;
  default:return invalid;
  }
 }
