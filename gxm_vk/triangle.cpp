@@ -17,9 +17,10 @@
 #include "frame_frag.hpp"
 #include "easu_comp.hpp"
 #include "rcas_comp.hpp"
+#include "vk_dispatch.hpp"
 namespace pitaya::vk {
 static void check(VkResult r,const char* where){if(r!=VK_SUCCESS && r!=VK_SUBOPTIMAL_KHR)throw std::runtime_error(std::string(where)+": "+std::to_string(r));}
-struct Triangle::Impl {
+struct Triangle::Impl : VulkanDispatch {
   VkInstance instance{};VkSurfaceKHR surface{};VkPhysicalDevice physical{};VkDevice device{};VkQueue queue{};
   VkSwapchainKHR swap{};VkRenderPass pass{};VkPipelineLayout layout{};VkPipeline pipeline{};VkPipelineCache cache{};
   VkShaderModule vs{},fs{};VkCommandPool pool{};VkCommandBuffer cmd{};VkSemaphore acquired{},finished{};
@@ -44,7 +45,7 @@ struct Triangle::Impl {
   VkExtent2D extent{};std::vector<VkImageView> views;std::vector<VkFramebuffer> frames;
   ~Impl(){
     if(device){
-      vkDeviceWaitIdle(device);
+      if(vkDeviceWaitIdle)vkDeviceWaitIdle(device);
       if(finished)vkDestroySemaphore(device,finished,nullptr);if(acquired)vkDestroySemaphore(device,acquired,nullptr);
       if(pool)vkDestroyCommandPool(device,pool,nullptr);
       for(auto x:frames)if(x)vkDestroyFramebuffer(device,x,nullptr);
@@ -79,9 +80,9 @@ struct Triangle::Impl {
       if(vs)vkDestroyShaderModule(device,vs,nullptr);if(fs)vkDestroyShaderModule(device,fs,nullptr);
       if(pass)vkDestroyRenderPass(device,pass,nullptr);
       for(auto x:views)if(x)vkDestroyImageView(device,x,nullptr);
-      if(swap)vkDestroySwapchainKHR(device,swap,nullptr);vkDestroyDevice(device,nullptr);
+      if(swap)vkDestroySwapchainKHR(device,swap,nullptr);if(vkDestroyDevice)vkDestroyDevice(device,nullptr);
     }
-    if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);if(instance)vkDestroyInstance(instance,nullptr);
+    if(surface&&vkDestroySurfaceKHR)vkDestroySurfaceKHR(instance,surface,nullptr);if(instance&&vkDestroyInstance)vkDestroyInstance(instance,nullptr);
   }
   VkShaderModule shader(const unsigned char* data,size_t size){
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=size;ci.pCode=reinterpret_cast<const uint32_t*>(data);
@@ -209,11 +210,12 @@ struct Triangle::Impl {
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=depthImage;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=depthFormat;vi.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
     check(vkCreateImageView(device,&vi,nullptr,&depthView),"depth view");
   }
-  void init(ANativeWindow* w){
+  void init(ANativeWindow* w,const std::filesystem::path& driver){
+    open(driver);
     const char* ie[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};app.pApplicationName="Pitaya Native";app.apiVersion=VK_API_VERSION_1_0;
     VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};ic.pApplicationInfo=&app;ic.enabledExtensionCount=2;ic.ppEnabledExtensionNames=ie;
-    check(vkCreateInstance(&ic,nullptr,&instance),"instance");
+    check(vkCreateInstance(&ic,nullptr,&instance),"instance");instanceFunctions(instance);
     VkAndroidSurfaceCreateInfoKHR sc{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};sc.window=w;
     check(vkCreateAndroidSurfaceKHR(instance,&sc,nullptr,&surface),"android surface");
     uint32_t n=0;check(vkEnumeratePhysicalDevices(instance,&n,nullptr),"physical count");
@@ -227,11 +229,11 @@ struct Triangle::Impl {
     }
     if(!physical)throw std::runtime_error("no graphics/present queue");
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(physical,&props);
-    {std::ostringstream info;info<<"[Vulkan] loader=system GPU="<<props.deviceName<<" API="<<VK_VERSION_MAJOR(props.apiVersion)<<"."<<VK_VERSION_MINOR(props.apiVersion)<<"."<<VK_VERSION_PATCH(props.apiVersion)<<" driverVersion=0x"<<std::hex<<props.driverVersion<<" vendor=0x"<<props.vendorID<<" device=0x"<<props.deviceID;deviceInfo=info.str();}
+    {std::ostringstream info;info<<"[Vulkan] loader="<<(driver.empty()?"system":"custom")<<" GPU="<<props.deviceName<<" API="<<VK_VERSION_MAJOR(props.apiVersion)<<"."<<VK_VERSION_MINOR(props.apiVersion)<<"."<<VK_VERSION_PATCH(props.apiVersion)<<" driverVersion=0x"<<std::hex<<props.driverVersion<<" vendor=0x"<<props.vendorID<<" device=0x"<<props.deviceID;deviceInfo=info.str();}
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK","%s",deviceInfo.c_str());
     float priority=1;VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;
     const char* de[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qi;dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=de;
-    check(vkCreateDevice(physical,&dc,nullptr,&device),"device");vkGetDeviceQueue(device,family,0,&queue);
+    check(vkCreateDevice(physical,&dc,nullptr,&device),"device");deviceFunctions(device);vkGetDeviceQueue(device,family,0,&queue);
     VkSurfaceCapabilitiesKHR caps{};check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical,surface,&caps),"capabilities");
     n=0;check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical,surface,&n,nullptr),"format count");
     if(!n)throw std::runtime_error("no surface formats");std::vector<VkSurfaceFormatKHR> formats(n);check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical,surface,&n,formats.data()),"formats");
@@ -306,6 +308,16 @@ struct Triangle::Impl {
     VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};check(vkCreateSemaphore(device,&sem,nullptr,&acquired),"acquire semaphore");check(vkCreateSemaphore(device,&sem,nullptr,&finished),"present semaphore");
     if(texture){check(vkCreateCommandPool(device,&cp,nullptr,&uploadPool),"texture upload pool");const uint8_t pixels[]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};if(guestPixels.empty())submitTexture(pixels);else submitTexture(guestPixels);}
   }
+  template<class Setup> static std::unique_ptr<Impl> create(ANativeWindow* w,const std::filesystem::path& driver,Setup setup){
+    auto make=[&](const std::filesystem::path& selected){auto p=std::make_unique<Impl>();setup(*p);p->init(w,selected);return p;};
+    if(driver.empty())return make({});
+    try{return make(driver);}catch(const std::exception& ex){
+      std::string why=ex.what();
+      // Failed session is fully destroyed before creating independent system objects.
+      auto p=make({});p->deviceInfo+=" fallback=custom driver rejected: "+why;
+      __android_log_print(ANDROID_LOG_WARN,"PitayaVK","%s",p->deviceInfo.c_str());return p;
+    }
+  }
   void draw(){
     uint32_t i=0;check(vkAcquireNextImageKHR(device,swap,5000000000ULL,acquired,VK_NULL_HANDLE,&i),"acquire");
     check(vkResetCommandBuffer(cmd,0),"reset command");VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};check(vkBeginCommandBuffer(cmd,&begin),"begin command");
@@ -335,12 +347,15 @@ struct Triangle::Impl {
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK",guestDraw.queued?"GXM indexed draw submitted and presented %ux%u":"textured triangle submitted and presented %ux%u",extent.width,extent.height);
   }
 };
-Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache):p(std::make_unique<Impl>()){p->cachePath=cache;p->init(w);}
-Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic,bool fsr):p(std::make_unique<Impl>()){if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");p->cachePath=cache;p->framebufferReadback=diagnostic;p->fsr=fsr;p->texWidth=width;p->texHeight=height;p->guestPixels=std::move(pixels);p->init(w);}
-Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw):p(std::make_unique<Impl>()){
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,const std::filesystem::path& driver):p(Impl::create(w,driver,[&](Impl& s){s.cachePath=cache;})){}
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t width,uint32_t height,std::vector<uint8_t> pixels,bool diagnostic,bool fsr,const std::filesystem::path& driver){
+ if(!width||!height||width>1920||height>1088||pixels.size()!=uint64_t(width)*height*4)throw std::runtime_error("invalid guest pixels");
+ p=Impl::create(w,driver,[&](Impl& s){s.cachePath=cache;s.framebufferReadback=diagnostic;s.fsr=fsr;s.texWidth=width;s.texHeight=height;s.guestPixels=pixels;});
+}
+Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver){
  if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24)||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
- if(!draw.texRgba.empty()){if(draw.stride!=24||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4)throw std::runtime_error("invalid GXM texture");p->texWidth=draw.texWidth;p->texHeight=draw.texHeight;p->guestPixels=draw.texRgba;}
- p->cachePath=cache;p->guestDraw=std::move(draw);p->init(w);
+ if(!draw.texRgba.empty()&&(draw.stride!=24||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
+ p=Impl::create(w,driver,[&](Impl& s){s.cachePath=cache;s.guestDraw=draw;if(!draw.texRgba.empty()){s.texWidth=draw.texWidth;s.texHeight=draw.texHeight;s.guestPixels=draw.texRgba;}});
 }
 Triangle::~Triangle()=default;
 void Triangle::draw(){p->draw();}
@@ -350,12 +365,12 @@ unsigned Triangle::fsr_reference_error()const{
  // Independent scalar reference evaluated for the original two-color SDK frame,
  // with clamp-to-edge, RGBA8 between passes and RCAS attenuation 1 stop.
  const unsigned rows[4][3]={{241,30,161},{221,55,150},{113,187,90},{94,211,79}};
- void* mapped=nullptr;size_t count=size_t(p->texWidth)*p->texHeight*16;check(vkMapMemory(p->device,p->fsrReadbackMemory,0,count,0,&mapped),"FSR reference map");auto data=static_cast<const uint8_t*>(mapped);unsigned maximum=0;
+ void* mapped=nullptr;size_t count=size_t(p->texWidth)*p->texHeight*16;check(p->vkMapMemory(p->device,p->fsrReadbackMemory,0,count,0,&mapped),"FSR reference map");auto data=static_cast<const uint8_t*>(mapped);unsigned maximum=0;
  for(unsigned y=0;y<544;++y)for(unsigned x=0;x<960;++x)for(unsigned c=0;c<4;++c){
    const unsigned top[]={240,32,160},bottom[]={96,208,80};unsigned expected=c==3?255:y<270?top[c]:y>=274?bottom[c]:rows[y-270][c];
    maximum=std::max(maximum,unsigned(std::abs(int(data[(size_t(y)*960+x)*4+c])-int(expected))));
  }
- vkUnmapMemory(p->device,p->fsrReadbackMemory);return maximum;
+ p->vkUnmapMemory(p->device,p->fsrReadbackMemory);return maximum;
 }
 bool Triangle::verify_solid(unsigned channel)const{
  if(channel>2||p->readbackPixels.empty())return false;

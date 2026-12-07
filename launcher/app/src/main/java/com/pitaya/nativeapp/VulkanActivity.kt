@@ -6,6 +6,7 @@ import com.google.androidgamesdk.GameActivity
 class VulkanActivity : GameActivity() {
     private external fun nativeSetSdkMode(mode:Int)
     private external fun nativeSetSdkInput(bits:Int)
+    private external fun nativeSetDriverPath(path:String)
     private var inputMode=false
     private var pressed=false
     private var touchBits=0
@@ -31,6 +32,9 @@ class VulkanActivity : GameActivity() {
         inputMode=intent.getBooleanExtra("sdkInput",false)
         val pvrtc=intent.getIntExtra("sdkPvrtc",0)
         nativeSetSdkMode(if(intent.getBooleanExtra("sdkFsr",false)) 10 else if(pvrtc==2) 8 else if(pvrtc==4) 9 else if(inputMode) 7 else if(intent.getBooleanExtra("sdkRotation",false)) 6 else if(intent.getBooleanExtra("sdkCube",false)) 5 else if(intent.getBooleanExtra("sdkAudio",false)) 3 else if(intent.getBooleanExtra("sdkTextured",false)) 4 else if(intent.getBooleanExtra("sdkGxm",false)) 2 else if(intent.getBooleanExtra("sdkGuest",false)) 1 else 0)
+        val prefs=getSharedPreferences("pitaya_ui",MODE_PRIVATE)
+        val selected=if(intent.getBooleanExtra("invalidDriverTest",false)) java.io.File(filesDir,"invalid-driver.so").absolutePath else if(prefs.getBoolean("custom_driver",false)) java.io.File(filesDir,"drivers/selected.so").absolutePath else ""
+        nativeSetDriverPath(selected)
         super.onCreate(savedInstanceState)
     }
     companion object { init { System.loadLibrary("pitaya_engine");System.loadLibrary("pitaya_android") } }

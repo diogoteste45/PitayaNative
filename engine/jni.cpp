@@ -17,3 +17,5 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
 extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetSdkMode(JNIEnv*,jobject,jint mode){pitaya::engine::request_sdk(mode);}
 
 extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetSdkInput(JNIEnv*,jobject,jint bits){pitaya::engine::set_sdk_input(uint32_t(bits));}
+
+extern "C" JNIEXPORT void JNICALL Java_com_pitaya_nativeapp_VulkanActivity_nativeSetDriverPath(JNIEnv* e,jobject,jstring path){Utf p(e,path);pitaya::engine::request_driver(p.p?std::filesystem::path(p.p):std::filesystem::path{});}

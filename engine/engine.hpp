@@ -14,6 +14,8 @@ void request_sdk(int mode);
 void set_sdk_input(uint32_t bits);
 uint32_t sdk_input();
 int take_sdk_request();
+void request_driver(std::filesystem::path path);
+std::filesystem::path take_driver_request();
 GuestFrame run_sdk_frame(int mode);
 #endif
 void log(const std::string& message);

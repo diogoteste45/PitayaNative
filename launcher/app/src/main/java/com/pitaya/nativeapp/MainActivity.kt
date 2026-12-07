@@ -299,7 +299,7 @@ class MainActivity : Activity() {
             }
             1->group("PS VITA"){option("Arquitetura","ARMv7 / Thumb-2 → C++ → ARM64 (incompleto)");option("Firmware e SELF","Sem suporte a firmware ou contêineres protegidos.");option("Runtime","HLE em desenvolvimento; jogos ainda não executam.")}
             2->group("VULKAN"){
-                option("Driver gráfico","Vulkan do sistema. Turnip personalizado não implementado.")
+                option("Driver gráfico",if(prefs.getBoolean("custom_driver",false)) "Driver personalizado selecionado; fallback para sistema" else "Vulkan do sistema"){chooseDriver()}
                 option("Teste Vulkan","Renderizar o triângulo de diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
                 option("Upscaling","FSR 1.0 experimental no framebuffer SceDisplay; perfil por jogo"){chooseProfile()}
             }
@@ -324,6 +324,12 @@ class MainActivity : Activity() {
             }
             9->group("PITAYA NATIVE"){option("Versão","0.1.6-dev • diogoteste45");option("GitHub","Código-fonte do projeto"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/diogoteste45/PitayaNative")))} };option("Créditos","Interface própria inspirada no Peanuts Native.")}
         }
+    }
+    private fun chooseDriver(){
+        AlertDialog.Builder(this).setTitle("Driver Vulkan").setMessage("Um driver .so é código nativo executável. Selecione apenas um arquivo de origem confiável e compatível com seu Android. Nem todo Turnip funciona fora do loader do sistema.")
+            .setPositiveButton("Selecionar .so"){_,_->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},5)}
+            .setNeutralButton("Usar sistema"){_,_->prefs.edit().putBoolean("custom_driver",false).apply();render()}
+            .setNegativeButton("Cancelar",null).show()
     }
     private fun chooseProfile(){
         val items=games.list();if(items.isEmpty()){Toast.makeText(this,"Importe um jogo primeiro",Toast.LENGTH_SHORT).show();return}
@@ -446,6 +452,14 @@ class MainActivity : Activity() {
                 "Importado: ${game.title}"
             }
             2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}
+            5->task("Importando driver Vulkan…"){
+                val dir=File(filesDir,"drivers").apply{mkdirs()};val temp=File(dir,"selected.tmp");val target=File(dir,"selected.so")
+                try{
+                    contentResolver.openInputStream(uri)?.use{input->temp.outputStream().use{output->val buf=ByteArray(65536);var total=0L;while(true){val n=input.read(buf);if(n<0)break;total+=n;require(total<=128L*1024*1024){"Driver excede 128 MiB"};output.write(buf,0,n)}}}?:error("Não foi possível abrir driver")
+                    require(temp.length()>=64){"Arquivo de driver inválido"};check(temp.renameTo(target)){"Não foi possível salvar driver"}
+                    prefs.edit().putBoolean("custom_driver",true).apply();"Driver importado. Execute o teste Vulkan para verificar o loader real."
+                }finally{temp.delete()}
+            }
             4->try{sources.add(uri);scanSources()}catch(e:Exception){message=e.message?:"Falha ao adicionar pasta";status.text=message;status.visibility=View.VISIBLE;if(setupView!=null)showSetup()}
             3->try{
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"

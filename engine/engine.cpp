@@ -97,6 +97,9 @@ bool has_sdk_guest(){
 #endif
 }
 static std::atomic<int> sdkRequested=0;
+static std::mutex driverLock;static std::filesystem::path requestedDriver;
+void request_driver(std::filesystem::path path){std::lock_guard g(driverLock);requestedDriver=std::move(path);}
+std::filesystem::path take_driver_request(){std::lock_guard g(driverLock);auto path=std::move(requestedDriver);requestedDriver.clear();return path;}
 void request_sdk(int mode){sdkInput.store(0);sdkRequested.store(mode);}
 int take_sdk_request(){return sdkRequested.exchange(0);}
 GuestFrame run_sdk_frame(int mode){
