@@ -30,3 +30,5 @@ Se `reason=unrecognized executable header`, o arquivo não começa com ELF ou SE
 ## Instalação de arquivo compactado
 
 O importador detecta ZIP/VPK ou 7z pelo cabeçalho e aceita uma pasta de jogo única, inclusive `app/TITLEID/` dentro do pacote. Extrai em staging privado, limita quantidade de entradas e bytes, rejeita travessia, normaliza nomes convencionais e registra o título do SFO. Para economizar armazenamento, continue preferindo SAF na pasta já extraída. O 7z pode precisar de espaço temporário adicional e usa limite de memória de 64 MiB para LZMA/LZMA2. Esta etapa não descriptografa executáveis ou assets protegidos; um cabeçalho desconhecido aparece como bloqueio, não como jogo jogável. CI usa somente fixtures originais.
+
+A seleção SAF também aceita uma pasta pai contendo um único jogo (busca limitada a três níveis e 256 pastas). O ícone local `sce_sys/icon0.png` é lido com limite de tamanho e resolução, sem copiar os assets; o launcher mostra a logo genérica apenas se o ícone não estiver legível. Cabeçalho desconhecido é sinalizado separadamente da importação da pasta.

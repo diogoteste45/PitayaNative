@@ -175,6 +175,8 @@ std::string prepare(const std::filesystem::path& in,const std::filesystem::path&
  auto path=logFile.parent_path()/"compatibility.txt";auto temp=path;temp+=".tmp";
  std::ofstream file(temp);if(!(file<<report))return "ERROR: report write failed";file.close();std::error_code ec;std::filesystem::rename(temp,path,ec);if(ec)return "ERROR: report save failed";}
  log("Compatibility report generated; no guest execution");
- return report.find("loader=ok\n")!=std::string::npos?"Relatório de compatibilidade pronto. Exporte o ZIP.":"Formato não suportado. Exporte o ZIP para ver a categoria.";
+ if(report.find("loader=ok\n")!=std::string::npos)return "Relatório de compatibilidade pronto. Exporte o ZIP.";
+ if(report.find("reason=unrecognized executable header\n")!=std::string::npos)return "eboot.bin com cabeçalho desconhecido: não é ELF/SELF reconhecido. A pasta foi importada, mas a recompilação está bloqueada.";
+ return "Formato não suportado. Exporte o ZIP para ver a categoria.";
 }
 }

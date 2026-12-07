@@ -23,6 +23,18 @@ class SafGameAccess(context:Context,private val tree:Uri,private val root:String
             }
         }}?:throw FileNotFoundException("Pasta indisponível")
     }
+    fun locateGameRoot():String{
+        val found=mutableListOf<String>();var visited=0
+        fun scan(id:String,depth:Int){
+            require(++visited<=256){"Selecione uma pasta mais específica"}
+            val nodes=children(id)
+            if(nodes.any{!it.directory&&it.name.equals("eboot.bin",true)}){found.add(id);return}
+            if(depth<3)for(node in nodes.filter{it.directory})scan(node.id,depth+1)
+        }
+        scan(root,0)
+        require(found.size==1){if(found.isEmpty())"Nenhum eboot.bin encontrado na pasta" else "Vários jogos encontrados; selecione uma pasta de jogo"}
+        return found.single()
+    }
     fun find(path:String):Node?{
         if(path.isEmpty())return Node(root,"",true)
         require(path.length<=1024&&!path.startsWith("/")&&!path.contains('\\'))

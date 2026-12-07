@@ -29,17 +29,25 @@ class SafImportTest{
   s.putShort(36,6.toShort());s.putShort(38,0x0204.toShort());s.putInt(40,10);s.putInt(44,12);s.putInt(48,8)
   s.position(52);s.put("TITLE\u0000TITLE_ID\u0000".toByteArray());s.position(72);s.put("Pitaya\u0000".toByteArray());s.position(80);s.put("TEST00001\u0000".toByteArray())
   File(root,"sce_sys/param.sfo").writeBytes(s.array())
+  val image=android.graphics.Bitmap.createBitmap(32,32,android.graphics.Bitmap.Config.ARGB_8888)
+  image.eraseColor(android.graphics.Color.MAGENTA)
+  File(root,"sce_sys/ICON0.PNG").outputStream().use{assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))}
+  image.recycle()
   val tree=DocumentsContract.buildTreeDocumentUri("com.pitaya.nativeapp.synthetic-tree","root")
   val store=GameStore(context)
   val game=store.importTreeAt(tree,"root","fallback")
   try{
     assertEquals("Pitaya",game.title);assertEquals("TEST00001",game.metadata["TITLE_ID"])
+    val icon=store.icon(game)
+    assertNotNull(icon);assertEquals(android.graphics.Color.MAGENTA,icon!!.getPixel(0,0));icon.recycle()
+    assertTrue(store.knownHeader(File(root,"eboot.bin").inputStream()))
     assertEquals(game.folder,store.importTreeAt(tree,"root","fallback").folder)
     assertEquals(tree,GameStore(context).list().single{it.folder==game.folder}.tree)
     assertFalse(File(game.folder,"Data").exists());assertFalse(File(game.folder,"eboot.bin").exists())
     val access=SafGameAccess(context,tree,"root")
     assertEquals("original fixture",access.open("data/TEXTURE.BIN").bufferedReader().use{it.readText()})
     assertTrue(access.hasPfs())
+    assertEquals("root",access.locateGameRoot())
     ActivityScenario.launch(MainActivity::class.java).use{scenario->scenario.onActivity{activity->
       assertTrue(activity.nativeSafMountProbe(access,"TEST00001",store.saveRoot(game).absolutePath,"data/TEXTURE.BIN"))
       store.withAnalysisInput(game){input,modules,pfs->

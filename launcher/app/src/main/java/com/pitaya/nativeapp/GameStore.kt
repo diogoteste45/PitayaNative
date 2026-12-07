@@ -32,6 +32,13 @@ class GameStore(private val context: Context) {
         if(game.tree!=null && context.contentResolver.persistedUriPermissions.none{it.uri==game.tree&&it.isReadPermission})return "ACESSO REVOGADO"
         return if(File(game.folder,".analysis-ok").isFile)"ANALISADO" else if(File(game.folder,".unknown-executable").isFile)"EXECUTÁVEL NÃO RECONHECIDO" else "IMPORTADO"
     }
+    fun icon(game:Game):android.graphics.Bitmap?=if(game.tree==null)VitaMetadata.icon(game.folder) else runCatching{
+        VitaMetadata.icon(SafGameAccess(context,game.tree,game.documentId!!).open("sce_sys/icon0.png"))
+    }.getOrNull()
+    fun updateExecutableState(game:Game,known:Boolean){
+        val marker=File(game.folder,".unknown-executable")
+        if(known)marker.delete() else {marker.writeText("unknown");File(game.folder,".analysis-ok").delete()}
+    }
     fun saveRoot(game:Game)=File(context.filesDir,"savedata/"+game.folder.name).apply{check(isDirectory||mkdirs());File(this,"savedata").mkdirs()}
     fun references(tree:Uri)=list().any{it.tree==tree}
     fun <T> withAnalysisInput(game:Game,block:(File,File,Boolean)->T):T{
@@ -123,7 +130,7 @@ class GameStore(private val context: Context) {
         require(candidates.size==1){"O pacote deve conter exatamente uma pasta de jogo com eboot.bin"}
         return candidates.single()
     }
-    private fun knownHeader(input:InputStream):Boolean=input.use{
+    fun knownHeader(input:InputStream):Boolean=input.use{
         val bytes=ByteArray(4);var offset=0
         while(offset<4){val n=it.read(bytes,offset,4-offset);if(n<=0)return false;offset+=n}
         bytes.contentEquals(byteArrayOf(0x7f,0x45,0x4c,0x46))||bytes.contentEquals(byteArrayOf(0x53,0x43,0x45,0))
@@ -172,7 +179,8 @@ class GameStore(private val context: Context) {
     }
     fun importTree(tree:Uri,title:String):Game {
         context.contentResolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return importTreeAt(tree,DocumentsContract.getTreeDocumentId(tree),title)
+        val rootId=DocumentsContract.getTreeDocumentId(tree)
+        return importTreeAt(tree,SafGameAccess(context,tree,rootId).locateGameRoot(),title)
     }
     fun importTreeAt(tree:Uri,documentId:String,title:String):Game {
         val saf=SafGameAccess(context,tree,documentId)
@@ -184,6 +192,8 @@ class GameStore(private val context: Context) {
         val json=JSONObject().put("tree",tree.toString()).put("document",documentId).put("title",display).put("metadata",JSONObject(meta))
         val atomic=AtomicFile(File(dir,".pitaya-source.json"));val stream=atomic.startWrite()
         try{stream.write(json.toString().toByteArray());atomic.finishWrite(stream)}catch(e:Exception){atomic.failWrite(stream);throw e}
-        return Game(dir,display,tree,documentId,meta)
+        val game=Game(dir,display,tree,documentId,meta)
+        updateExecutableState(game,knownHeader(saf.open("eboot.bin")))
+        return game
     }
 }

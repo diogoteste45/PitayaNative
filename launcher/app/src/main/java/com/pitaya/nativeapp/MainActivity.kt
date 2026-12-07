@@ -144,7 +144,7 @@ class MainActivity : Activity() {
             header.addView(column().apply {
                 setPadding(dp(10),0,0,0)
                 addView(text("Pitaya Native",23f,ink,true))
-                addView(text("pitaya-native-0.1.5",11f,pink,true))
+                addView(text("pitaya-native-"+BuildConfig.VERSION_NAME,11f,pink,true))
             },LinearLayout.LayoutParams(0,-2,1f))
             header.addView(action("?",false,!busy){page=2;section=7;render()}.apply{contentDescription="Ajuda"},LinearLayout.LayoutParams(dp(44),dp(46)))
             header.addView(action("⚙",false,!busy){page=2;section=0;render()}.apply{contentDescription="Configurações"},LinearLayout.LayoutParams(dp(48),dp(46)).apply{marginStart=dp(6)})
@@ -210,7 +210,7 @@ class MainActivity : Activity() {
         overlay.addView(shade,FrameLayout.LayoutParams(-1,-1))
         val panel=column().apply{background=shape(surface,24,edge);setPadding(dp(12),dp(18),dp(12),dp(14));isClickable=true}
         val title=row();title.addView(logo(44))
-        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-0.1.5",11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
+        title.addView(column().apply{setPadding(dp(10),0,0,0);addView(text("Configurações",20f,ink,true));addView(text("pitaya-native-"+BuildConfig.VERSION_NAME,11f,muted))},LinearLayout.LayoutParams(0,-2,1f))
         title.addView(action("×"){closeDrawer()},LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(title);gap(panel,16)
         val links=column()
         sections.forEachIndexed {i,name->
@@ -378,11 +378,15 @@ class MainActivity : Activity() {
             val generated=games.state(game)=="ANALISADO"
             val c=card();val r=row()
             val art=ImageView(this).apply {
-                val bitmap=if(game.tree==null)VitaMetadata.icon(game.folder) else null
-                if(bitmap==null)setImageResource(R.drawable.pitaya_logo) else setImageBitmap(bitmap)
+                setImageResource(R.drawable.pitaya_logo)
+                contentDescription="Ícone de "+title(game,meta)
                 scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(bg,12);clipToOutline=true
             }
             r.addView(art,LinearLayout.LayoutParams(dp(70),dp(70)))
+            if(!worker.isShutdown)worker.execute{
+                val bitmap=games.icon(game)
+                if(bitmap!=null)runOnUiThread{if(!isDestroyed&&art.isAttachedToWindow)art.setImageBitmap(bitmap)}
+            }
             r.addView(column().apply {
                 setPadding(dp(12),0,0,0);addView(text(title(game,meta),17f,ink,true))
                 addView(text(meta["TITLE_ID"]?:"PS Vita • dump local",12f,muted))
@@ -422,6 +426,7 @@ class MainActivity : Activity() {
             File(filesDir,"compatibility.txt").delete()
             File(game.folder,".analysis-ok").delete()
             games.withAnalysisInput(game){input,modules,pfs->
+                games.updateExecutableState(game,games.knownHeader(input.inputStream()))
                 val result=nativeCompile(input.absolutePath,modules.absolutePath)
                 val marker=File(game.folder,".analysis-ok")
                 if(result.startsWith("Relatório de compatibilidade pronto"))marker.writeText("ok") else marker.delete()
@@ -435,12 +440,12 @@ class MainActivity : Activity() {
         gap(body)
         body.addView(card().apply {
             addView(text("Arquivo ZIP/VPK/7z",19f,ink,true));gap(this,5)
-            addView(text("Pacote de jogo com eboot.bin na raiz.",13f,muted));gap(this)
+            addView(text("Pacote de jogo com eboot.bin na raiz ou em app/TITLEID.",13f,muted));gap(this)
             addView(action("Selecionar arquivo",true,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},1)})
         });gap(body)
         body.addView(card().apply{
             addView(text("Pasta de jogo",19f,ink,true));gap(this,5)
-            addView(text("Selecione a pasta que contém eboot.bin e sce_sys.",13f,muted));gap(this)
+            addView(text("Selecione a pasta do jogo ou a pasta pai (app/TITLEID).",13f,muted));gap(this)
             addView(action("Selecionar pasta",false,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply{addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)},2)})
         });gap(body)
         body.addView(text("A pasta permanece no local original. ELF/SELF plaintext podem ser analisados; jogo compilado e jogável ainda não são suportados.",13f,muted))

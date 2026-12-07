@@ -3,6 +3,8 @@ package com.pitaya.nativeapp
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
+import java.io.InputStream
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -34,13 +36,21 @@ object VitaMetadata {
         return result
     }
     fun icon(folder:File):Bitmap? = runCatching {
-        val file=File(folder,"sce_sys/icon0.png")
-        if(!file.isFile || file.length()>8L*1024*1024)return null
-        val o=BitmapFactory.Options().apply {inJustDecodeBounds=true}
-        BitmapFactory.decodeFile(file.path,o)
-        if(o.outWidth !in 1..8192 || o.outHeight !in 1..8192)return null
+        val sys=folder.listFiles()?.singleOrNull{it.isDirectory&&it.name.equals("sce_sys",true)}?:return null
+        val file=sys.listFiles()?.singleOrNull{it.isFile&&it.name.equals("icon0.png",true)}?:return null
+        icon(file.inputStream())
+    }.getOrNull()
+    fun icon(input:InputStream):Bitmap?=runCatching{
+        val bytes=input.use{src->
+            val out=ByteArrayOutputStream();val buf=ByteArray(8192)
+            while(true){val n=src.read(buf);if(n<0)break;require(out.size()+n<=8*1024*1024);out.write(buf,0,n)}
+            out.toByteArray()
+        }
+        val o=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,o)
+        if(o.outWidth !in 1..8192||o.outHeight !in 1..8192)return null
         var sample=1
-        while(o.outWidth/sample>256 || o.outHeight/sample>256)sample*=2
-        BitmapFactory.decodeFile(file.path,BitmapFactory.Options().apply {inSampleSize=sample})
+        while(o.outWidth/sample>256||o.outHeight/sample>256)sample*=2
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
     }.getOrNull()
 }
