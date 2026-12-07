@@ -16,5 +16,13 @@ int main(){
  if(call(0xC70B8886,{uint32_t(fd)}))return 4;
  if(call(0x6C60AC61,{put("ux0:/app/../hello.txt"),1,0})!=unsupported)return 5;
  auto d=call(0xA9283DD0,{put("ux0:/app")});if(d<1||call(0x422A221A,{uint32_t(d)}))return 6;
+ auto save=put("ux0:/data/save.bin");
+ auto wf=call(0x6C60AC61,{save,0x603,0600});if(wf<=0)return 7;
+ if(call(0x34EFD876,{uint32_t(wf),buf,6})!=6||k.seek(wf,0,0)!=0)return 8;
+ std::fill(b.begin(),b.end(),0);if(call(0xFDB32293,{uint32_t(wf),buf,6})!=6||std::string(b.begin(),b.end())!="pitaya")return 9;
+ if(call(0xC70B8886,{uint32_t(wf)}))return 10;
+ auto st=k.memory.allocate(0x160,8);if(call(0xBCA5B623,{save,st})||k.memory.view(st+8,1)[0]!=6)return 11;
+ if(call(0xE20ED0F3,{save})||std::filesystem::exists(dir/"save.bin"))return 12;
+ if(call(0x6C60AC61,{path,0x402,0})>=0)return 13;
  std::filesystem::remove_all(dir);std::cout<<"guest read-only IO, directory handles and path confinement verified\n";
 }

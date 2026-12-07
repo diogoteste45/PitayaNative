@@ -13,11 +13,12 @@ class Kernel {
   std::unordered_map<uint32_t,std::shared_ptr<Semaphore>> semas;
   std::unordered_map<uint32_t,std::shared_ptr<Event>> events;
   std::unordered_map<uint32_t,std::shared_ptr<Mutex>> mutexes;
-  struct File {std::mutex lock;std::ifstream stream;explicit File(const std::filesystem::path& p):stream(p,std::ios::binary){}};
-  struct Directory {std::vector<std::filesystem::directory_entry> entries;};
+  struct File {std::mutex lock;int fd;explicit File(int f):fd(f){}~File();};
+  struct Directory {std::mutex lock;size_t pos=0;std::vector<std::filesystem::directory_entry> entries;};
   std::unique_ptr<Filesystem> filesystem;
   std::unordered_map<uint32_t,std::shared_ptr<File>> files;
   std::unordered_map<uint32_t,std::shared_ptr<Directory>> directories;
+  void fill_stat(std::span<uint8_t> out,const std::filesystem::path& path);
   std::string guest_string(uint32_t address);
   template<class T> uint32_t insert(std::unordered_map<uint32_t,std::shared_ptr<T>>& map,std::shared_ptr<T> value){
     std::lock_guard lk(guard);if(next>=0x7fffffffu||map.size()>=4096)throw std::runtime_error("handle limit");auto id=next++;map.emplace(id,std::move(value));return id;
@@ -35,6 +36,7 @@ public:
   Display display;
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};
   Frame frame;
+  int64_t seek(uint32_t fd,int64_t offset,uint32_t whence);
   void mount(std::filesystem::path app,std::filesystem::path data){filesystem=std::make_unique<Filesystem>(std::move(app),std::move(data));}
   explicit Kernel(size_t bytes,std::function<void(const std::string&)> logger={});
 };

@@ -62,11 +62,13 @@ uint32_t Event::snapshot(){std::lock_guard lk(m);return bits;}
 bool Event::wait_all(uint32_t mask,std::chrono::milliseconds t){
   if(!mask)return false;std::unique_lock lk(m);return cv.wait_for(lk,t,[&]{return (bits&mask)==mask;});
 }
-Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)){}
+Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)),savedata(data/"savedata"){}
+bool Filesystem::writable(const std::string& guest)const{return guest.starts_with("ux0:/data/")||guest.starts_with("savedata0:/");}
 std::filesystem::path Filesystem::resolve(const std::string& guest) const {
   const std::filesystem::path* root=nullptr;std::string rel;
   if(guest=="ux0:/app"){root=&app;}else if(guest.starts_with("ux0:/app/")){root=&app;rel=guest.substr(9);}
   else if(guest=="ux0:/data"){root=&data;}else if(guest.starts_with("ux0:/data/")){root=&data;rel=guest.substr(10);}
+  else if(guest=="savedata0:/"||guest=="savedata0:"){root=&savedata;}else if(guest.starts_with("savedata0:/")){root=&savedata;rel=guest.substr(10);}
   else throw std::runtime_error("unmapped mount");
   std::filesystem::path p(rel);
   if(p.is_absolute())throw std::runtime_error("absolute path");

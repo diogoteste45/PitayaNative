@@ -51,9 +51,10 @@ public:
 };
 struct Controller { std::atomic<uint32_t> buttons{0}; std::atomic<uint8_t> lx{128},ly{128},rx{128},ry{128}; };
 class Filesystem {
-  std::filesystem::path app,data;
+  std::filesystem::path app,data,savedata;
 public:
   Filesystem(std::filesystem::path a,std::filesystem::path d);
+  bool writable(const std::string& guest) const;
   std::filesystem::path resolve(const std::string& guest) const;
   std::vector<uint8_t> read(const std::string& guest,size_t max) const;
 };

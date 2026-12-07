@@ -1,13 +1,37 @@
 #include "kernel.hpp"
 #include <stdexcept>
 #include <algorithm>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <cerrno>
+#include <ctime>
+#include <system_error>
 namespace pitaya::hle {
 namespace {
+int32_t io_error(int e){return int32_t(0x80010000u|uint32_t(e));}
+void write_le(std::span<uint8_t> b,size_t at,uint64_t value,unsigned len){for(unsigned i=0;i<len;++i)b[at+i]=uint8_t(value>>(8*i));}
+void date(std::span<uint8_t> b,size_t at,std::time_t t){std::tm tm{};if(!gmtime_r(&t,&tm))return;unsigned v[]={unsigned(tm.tm_year+1900),unsigned(tm.tm_mon+1),unsigned(tm.tm_mday),unsigned(tm.tm_hour),unsigned(tm.tm_min),unsigned(tm.tm_sec)};for(unsigned i=0;i<6;++i)write_le(b,at+2*i,v[i],2);}
 constexpr int32_t invalid=int32_t(0x80020005u),waitTimeout=int32_t(0x80028005u),unknownUid=int32_t(0x80028001u);
 uint32_t getword(Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;}
 void putword(Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
 
+Kernel::File::~File(){if(fd>=0)::close(fd);}
+void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path){
+ struct stat st{};if(::lstat(path.c_str(),&st)<0)throw std::system_error(errno,std::generic_category());
+ std::fill(out.begin(),out.end(),0);
+ uint32_t mode=S_ISDIR(st.st_mode)?0010000u:S_ISREG(st.st_mode)?0020000u:0040000u;
+ uint32_t attr=S_ISDIR(st.st_mode)?0x10u:S_ISREG(st.st_mode)?0x20u:8u;
+ write_le(out,0,mode|(st.st_mode&0707u),4);write_le(out,4,attr,4);write_le(out,8,st.st_size,8);
+ date(out,16,st.st_ctime);date(out,32,st.st_atime);date(out,48,st.st_mtime);
+}
+int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
+ if(whence>2)return io_error(EINVAL);
+ try{auto f=get(files,id);std::lock_guard g(f->lock);
+   auto value=::lseek64(f->fd,offset,int(whence));return value<0?io_error(errno):value;
+ }catch(...){return io_error(EBADF);}
+}
 std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
 Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes){
   imports.set_logger(logger);
@@ -15,6 +39,7 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     imports.name(nid,name);
     imports.bind(nid,[=](std::span<const uint32_t> a)->int32_t{
       try{if(a.size()<argc)throw std::runtime_error("missing arguments");return fn(a);}
+      catch(const std::system_error& e){return io_error(e.code().value());}
       catch(const std::exception& e){if(logger)logger(std::string("[HLE] ")+name+": "+e.what());return unsupported;}
     });
   };
@@ -103,30 +128,53 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     memory.release(it->second->address);blocks.erase(it);return 0;
   });
   imports.name(0xFCE2F728,"_sceKernelWaitEventFlag");
-  auto open=[this](auto a){
-    if(!filesystem||a[1]!=1)return unsupported; // SCE_O_RDONLY only
-    auto path=filesystem->resolve(guest_string(a[0]));
-    if(!std::filesystem::is_regular_file(path))return unsupported;
-    auto f=std::make_shared<File>(path);if(!f->stream)return unsupported;
-    return int32_t(insert(files,f));
+  auto open=[this](auto a)->int32_t{
+    if(!filesystem||!(a[1]&3u)||(a[1]&~0xf03u))return io_error(EINVAL);
+    auto guest=guest_string(a[0]);if(a[1]!=1&&!filesystem->writable(guest))return io_error(EACCES);
+    auto path=filesystem->resolve(guest);
+    int flags=(a[1]&3u)==1?O_RDONLY:(a[1]&3u)==2?O_WRONLY:O_RDWR;
+    if(a[1]&0x100)flags|=O_APPEND;if(a[1]&0x200)flags|=O_CREAT;if(a[1]&0x400)flags|=O_TRUNC;if(a[1]&0x800)flags|=O_EXCL;
+    // Keep guest files private to the app; refuse special files and symlinks.
+    int fd=::open(path.c_str(),flags|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);if(fd<0)return io_error(errno);
+    struct stat st{};if(::fstat(fd,&st)||!S_ISREG(st.st_mode)){::close(fd);return io_error(EINVAL);}
+    auto f=std::make_shared<File>(fd);return int32_t(insert(files,f));
   };
   bind(0xCC67B6FD,"_sceIoOpen",3,open);bind(0x6C60AC61,"sceIoOpen",3,open);
-  auto read=[this](auto a){
-    if(a[2]>16*1024*1024)return unsupported;auto f=get(files,a[0]);auto dest=memory.view(a[1],a[2]);
-    std::lock_guard lk(f->lock);f->stream.read(reinterpret_cast<char*>(dest.data()),dest.size());
-    if(f->stream.bad())return unsupported;return int32_t(f->stream.gcount());
+  auto read=[this](auto a)->int32_t{
+    if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::read(f->fd,dest.data(),dest.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0xFDB32293,"sceIoRead",3,read);bind(0x713523E1,"sceIoRead2",3,read);
-  bind(0xC70B8886,"sceIoClose",1,[this](auto a){return remove(files,a[0]);});
-  bind(0xF5C6F098,"sceIoClose2",1,[this](auto a){return remove(files,a[0]);});
-  auto dopen=[this](auto a){
-    if(!filesystem)return unsupported;auto dir=std::make_shared<Directory>();
+  auto write=[this](auto a)->int32_t{
+    if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    auto src=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::write(f->fd,src.data(),src.size());return n<0?io_error(errno):int32_t(n);
+  };
+  bind(0x34EFD876,"sceIoWrite",3,write);bind(0x11FED231,"sceIoWrite2",3,write);
+  bind(0x49252B9B,"sceIoLseek32",3,[this](auto a)->int32_t{auto n=seek(a[0],int32_t(a[1]),a[2]);return n>INT32_MAX?io_error(EOVERFLOW):int32_t(n);});
+  bind(0xC70B8886,"sceIoClose",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
+  bind(0xF5C6F098,"sceIoClose2",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
+  auto dopen=[this](auto a)->int32_t{
+    if(!filesystem)return io_error(EINVAL);auto dir=std::make_shared<Directory>();
     for(auto& entry:std::filesystem::directory_iterator(filesystem->resolve(guest_string(a[0])))){
-      if(dir->entries.size()>=4096)return unsupported;dir->entries.push_back(entry);
-    }return int32_t(insert(directories,dir));
+      if(dir->entries.size()>=4096)return io_error(ENOMEM);dir->entries.push_back(entry);
+    }std::sort(dir->entries.begin(),dir->entries.end(),[](auto& a,auto& b){return a.path()<b.path();});return int32_t(insert(directories,dir));
   };
   bind(0xE6E614B5,"_sceIoDopen",1,dopen);bind(0xA9283DD0,"sceIoDopen",1,dopen);
-  bind(0x422A221A,"sceIoDclose",1,[this](auto a){return remove(directories,a[0]);});
+  bind(0x422A221A,"sceIoDclose",1,[this](auto a){return remove(directories,a[0])?io_error(EBADF):0;});
+  auto dread=[this](auto a)->int32_t{
+    std::shared_ptr<Directory> d;try{d=get(directories,a[0]);}catch(...){return io_error(EBADF);}
+    std::lock_guard g(d->lock);if(d->pos==d->entries.size())return 0;
+    auto out=memory.view(a[1],0x160);std::fill(out.begin(),out.end(),0);
+    auto path=d->entries[d->pos].path();auto name=path.filename().string();if(name.size()>255)return io_error(ENAMETOOLONG);
+    fill_stat(out.first(0x58),path);std::copy(name.begin(),name.end(),out.begin()+0x58);++d->pos;return 1;
+  };
+  bind(0x8713D662,"_sceIoDread",2,dread);bind(0x9C8B6624,"sceIoDread",2,dread);
+  auto stat=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);fill_stat(memory.view(a[1],0x58),filesystem->resolve(guest_string(a[0])));return 0;};
+  bind(0x8E7E11F2,"_sceIoGetstat",2,stat);bind(0xBCA5B623,"sceIoGetstat",2,stat);
+  auto mkdir=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);if(!filesystem->writable(guest))return io_error(EACCES);return ::mkdir(filesystem->resolve(guest).c_str(),0700)?io_error(errno):0;};
+  bind(0x8F1ACC32,"_sceIoMkdir",2,mkdir);bind(0x9670D39F,"sceIoMkdir",2,mkdir);
+  auto unlink=[this](auto a)->int32_t{if(!filesystem)return io_error(EINVAL);auto guest=guest_string(a[0]);if(!filesystem->writable(guest))return io_error(EACCES);return ::unlink(filesystem->resolve(guest).c_str())?io_error(errno):0;};
+  bind(0x78955C65,"_sceIoRemove",1,unlink);bind(0xE20ED0F3,"sceIoRemove",1,unlink);
   imports.name(0xA9C3CED6,"sceCtrlPeekBufferPositive");
   imports.name(0xFF082DF0,"sceTouchPeek");
 }
