@@ -1,4 +1,4 @@
-add_library(pitaya_gxp STATIC gxp.cpp usse.cpp texture.cpp)
+add_library(pitaya_gxp STATIC gxp.cpp usse.cpp texture.cpp shader_cache.cpp)
 target_include_directories(pitaya_gxp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if(NOT ANDROID)
   add_executable(texture-test texture_test.cpp)

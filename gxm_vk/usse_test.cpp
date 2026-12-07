@@ -1,4 +1,6 @@
 #include "usse.hpp"
+#include "shader_cache.hpp"
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -19,6 +21,16 @@ int main(int argc,char** argv){
  if(vs[0]!=0x07230203||fs[0]!=0x07230203)return 1;
  f.literals[0]=0x3c000000u;if(fs==translate_spirv(f))return 2;
  f.primary[1]|=1ull<<56;try{translate_spirv(f);return 3;}catch(const std::exception& e){std::cout<<e.what()<<"\n";}
- if(argc==2){std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+ if(argc==2){
+  auto cache=std::filesystem::path(argv[1])/"test-shader-cache";
+  std::filesystem::remove_all(cache);bool hit=false;
+  if(cached_spirv(v,cache,hit)!=vs||hit)return 8;
+  if(cached_spirv(v,cache,hit)!=vs||!hit)return 9;
+  for(auto& item:std::filesystem::directory_iterator(cache)){std::ofstream corrupt(item.path(),std::ios::binary|std::ios::trunc);corrupt<<"bad";}
+  if(cached_spirv(v,cache,hit)!=vs||hit)return 10;
+  if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
+  if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
+  std::filesystem::remove_all(cache);
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }

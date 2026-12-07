@@ -46,10 +46,12 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
   std::vector<uint8_t> memory(size);if(!init(memory.data(),size))return false;
   std::string trace;Bridge bridge([&](auto s){log(s);trace+=s+"\n";});
   bridge.attach(memory.data(),base,size,heapFn());bridge.run=entry;
+  auto cp=cache_path();if(!cp.empty())bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
   uint32_t r[16]{},f=0;r[13]=base+uint32_t(size)-16;r[14]=0xffffffff;
   if(sdk)r[0]=uint32_t(mode);
   auto status=entry(r,&f,memory.data(),base,size,sdk?1000000u:10000u,0,Bridge::call,&bridge);
   bridge.finish_threads();
+  if(sdk)log("GXM shader cache hits="+std::to_string(bridge.kernel.gxm.shaderHits)+" misses="+std::to_string(bridge.kernel.gxm.shaderMisses));
   bool ok=status==0&&r[0]==(sdk?0u:0xffffffffu)&&trace.find("call _sceKernelCreateSema")!=std::string::npos&&trace.find("call _sceKernelWaitSema")!=std::string::npos;
   if(sdk&&mode==3){
     auto pcm=bridge.kernel.audio.samples();

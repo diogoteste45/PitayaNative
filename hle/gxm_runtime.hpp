@@ -26,6 +26,8 @@ class Gxm {
  void put(uint32_t p,uint32_t x);
  uint32_t handle();
 public:
+ std::filesystem::path shaderCache;
+ unsigned shaderHits=0,shaderMisses=0;
  gxm::Draw draw;
  explicit Gxm(Memory& m):mem(m){}
  int32_t invoke(uint32_t nid,std::span<const uint32_t> a);

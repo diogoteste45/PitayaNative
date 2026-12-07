@@ -1,5 +1,6 @@
 #include "gxm_runtime.hpp"
 #include "../gxm_vk/usse.hpp"
+#include "../gxm_vk/shader_cache.hpp"
 #include "../gxm_vk/texture.hpp"
 #include <bit>
 #include <algorithm>
@@ -47,12 +48,12 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    mem.view(a[2],size_t(a[3])*8);mem.view(a[4],4);mem.view(a[6],4);
    require(word(a[2])==0&&word(a[2]+4)==0x409&&word(a[4])==stride,"unsupported stream0 position");
    if(uv)require(word(a[2]+8)==0x00100000&&word(a[2]+12)==0x00040209,"unsupported TEXCOORD layout");
-   auto code=gxm::translate_spirv(it->second);auto id=handle();vertices.emplace(id,std::move(code));strides.emplace(id,stride);put(a[6],id);return 0;
+   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));strides.emplace(id,stride);put(a[6],id);return 0;
  }
  case 0x4ED2E49D:{
    require(patcher&&a[0]==patcher&&a[2]==1&&a[3]==0&&a[4]==0&&a[5]==0,"unsupported fragment program configuration");
    auto it=programs.find(a[1]);require(it!=programs.end()&&(it->second.flags&1),"invalid fragment program");mem.view(a[6],4);
-   auto code=gxm::translate_spirv(it->second);auto id=handle();fragments.emplace(id,std::move(code));if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
+   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
  }
  case 0xED0F6E25:{
    require(target&&a[1]==0&&a[2]==0&&a[3]==0&&a[4]==0&&a[5]==width&&a[6]==height&&a[7]==width,"unsupported color surface");
