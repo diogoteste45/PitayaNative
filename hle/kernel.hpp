@@ -11,6 +11,7 @@ class Kernel {
   struct Mutex {std::mutex guard;std::condition_variable cv;std::thread::id owner;bool locked=false,deleted=false;};
   struct MemBlock {uint32_t address,size,type;};
   std::unordered_map<uint32_t,std::shared_ptr<MemBlock>> blocks;
+  std::unordered_map<uint32_t,size_t> heap;
   std::mutex guard;uint32_t next=1;
   std::unordered_map<uint32_t,std::shared_ptr<Semaphore>> semas;
   std::unordered_map<uint32_t,std::shared_ptr<Event>> events;

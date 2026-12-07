@@ -12,5 +12,10 @@ int main(){
  uint32_t tick[]={p};if(k.imports.invoke(0x247EE33B,tick))return 5;
  uint64_t t=0;for(unsigned i=0;i<8;++i)t|=uint64_t(b[i])<<(8*i);if(t<62135596800000000ULL)return 6;
  uint32_t set[]={p,0xab,32};if(uint32_t(k.imports.invoke(0x6DC1F0D8,set))!=p||b[0]!=0xab||b[31]!=0xab)return 7;
+ uint32_t alloc[]={4,8};auto ptr=uint32_t(k.imports.invoke(0xE7EC3D0B,alloc));if(!ptr)return 8;
+ auto z=k.memory.view(ptr,32);for(auto v:z)if(v)return 9;z[0]=65;z[1]=0;
+ uint32_t cp[]={p,ptr};if(uint32_t(k.imports.invoke(0x85B924B7,cp))!=p||b[0]!=65||b[1]!=0)return 10;
+ if(k.imports.invoke(0x1B58FA3B,cp))return 11;
+ uint32_t fr[]={ptr};if(k.imports.invoke(0x5B9BB802,fr)||!k.imports.invoke(0x5B9BB802,fr))return 12;
  std::cout<<"SceCtrl 32-byte ABI, RTC and libc helpers verified\n";
 }

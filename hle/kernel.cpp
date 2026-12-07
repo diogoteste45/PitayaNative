@@ -229,6 +229,29 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x6DC1F0D8,"memset",3,set);bind(0x632980D7,"sceClibMemset",3,set);
   bind(0x8AECC873,"strlen",1,[this](auto a)->int32_t{for(uint32_t i=0;i<1048576;++i){if(uint64_t(a[0])+i>UINT32_MAX)return invalid;if(!memory.view(a[0]+i,1)[0])return int32_t(i);}return invalid;});
   bind(0x9CC2BFDF,"sceClibMemcmp",3,[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto x=memory.view(a[0],a[2]),y=memory.view(a[1],a[2]);return std::memcmp(x.data(),y.data(),x.size());});
+  auto allocate=[this](uint64_t n)->int32_t{
+    if(!n)n=1;if(n>16*1024*1024)return 0;
+    std::lock_guard lk(guard);
+    uint32_t p=0;try{p=memory.allocate(size_t(n),8);heap.emplace(p,size_t(n));return int32_t(p);}
+    catch(...){if(p)memory.release(p);return 0;}
+  };
+  bind(0x775A0CB2,"malloc",1,[=](auto a){return allocate(a[0]);});
+  bind(0xE7EC3D0B,"calloc",2,[=,this](auto a)->int32_t{
+    uint64_t n=uint64_t(a[0])*a[1];auto p=allocate(n);if(p){auto b=memory.view(uint32_t(p),size_t(n?n:1));std::fill(b.begin(),b.end(),0);}return p;
+  });
+  bind(0x5B9BB802,"free",1,[this](auto a)->int32_t{
+    if(!a[0])return 0;std::lock_guard lk(guard);auto it=heap.find(a[0]);if(it==heap.end())return invalid;memory.release(a[0]);heap.erase(it);return 0;
+  });
+  bind(0xAF5C218D,"memmove",3,copy);
+  bind(0x7747F6D7,"memcmp",3,[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto x=memory.view(a[0],a[2]),y=memory.view(a[1],a[2]);return std::memcmp(x.data(),y.data(),x.size());});
+  auto cmp=[this](auto a,size_t n)->int32_t{
+    if(n>1048576)return invalid;
+    for(size_t i=0;i<n;++i){if(uint64_t(a[0])+i>UINT32_MAX||uint64_t(a[1])+i>UINT32_MAX)return invalid;auto x=memory.view(a[0]+uint32_t(i),1)[0],y=memory.view(a[1]+uint32_t(i),1)[0];if(x!=y)return int32_t(x)-int32_t(y);if(!x)return 0;}return 0;
+  };
+  bind(0x1B58FA3B,"strcmp",2,[=](auto a){return cmp(a,1048576);});
+  bind(0xE4299DCB,"strncmp",3,[=](auto a){return cmp(a,a[2]);});
+  bind(0x85B924B7,"strcpy",2,[this](auto a)->int32_t{auto s=guest_string(a[1]);auto dst=memory.view(a[0],s.size()+1);std::copy(s.begin(),s.end(),dst.begin());dst[s.size()]=0;return int32_t(a[0]);});
+  imports.name(0x9A004680,"printf");
   bind(0x5BC341E4,"sceAudioOutOpenPort",4,[this](auto a){return audio.open(a[0],a[1],a[2],a[3]);});
   bind(0x02DB3F5F,"sceAudioOutOutput",2,[this](auto a){return audio.output(memory,a[0],a[1]);});
   bind(0x69E2E6B5,"sceAudioOutReleasePort",1,[this](auto a){return audio.release(a[0]);});
