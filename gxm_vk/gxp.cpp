@@ -8,28 +8,29 @@ uint64_t read(std::span<const uint8_t> b,uint64_t pos,unsigned n){
 }
 }
 Program parse_gxp(std::span<const uint8_t> b){
- if(b.size()<156||read(b,0,4)!=0x00505847)throw std::runtime_error("invalid GXP header");
- auto length=read(b,8,4);if(length<156||length>b.size()||length>16*1024*1024)throw std::runtime_error("invalid GXP size");
+ if(b.size()<152||read(b,0,4)!=0x00505847)throw std::runtime_error("invalid GXP header");
+ auto length=read(b,8,4);if(length<152||length>b.size()||length>16*1024*1024)throw std::runtime_error("invalid GXP size");
  b=b.first(length);if(b[4]!=1||b[5]<4)throw std::runtime_error("unsupported GXP version");
+ const size_t prefix=b[5]>=5?156:152;if(b.size()<prefix)throw std::runtime_error("truncated GXP versioned header");
  auto u=[&](size_t p){return uint32_t(read(b,p,4));};
  Program result{b[4],b[5],uint16_t(read(b,6,2)),u(20)};
  result.texunits=u(28);
  auto table=[&](size_t offset,std::array<uint8_t,32>& out){
    if(!u(offset))return;auto start=uint64_t(offset)+u(offset);
-   if(start<156||start+out.size()>b.size())throw std::runtime_error("GXP interface table out of range");
+   if(start<prefix||start+out.size()>b.size())throw std::runtime_error("GXP interface table out of range");
    for(size_t i=0;i<out.size();++i)out[i]=b[start+i];
  };
  table(44,result.interface);if(result.minor>=5)table(152,result.samplerQuery);
  auto instructions=[&](size_t countAt,size_t offsetAt,std::vector<uint64_t>& out){
    auto count=u(countAt);if(!count)return;
    auto start=uint64_t(offsetAt)+u(offsetAt);
-   if(count>1048576||start<156||start+uint64_t(count)*8>b.size())throw std::runtime_error("GXP instruction table out of range");
+   if(count>1048576||start<prefix||start+uint64_t(count)*8>b.size())throw std::runtime_error("GXP instruction table out of range");
    out.reserve(count);for(unsigned i=0;i<count;++i)out.push_back(read(b,start+uint64_t(i)*8,8));
  };
  instructions(60,64,result.primary);instructions(68,72,result.secondary);
- auto literalCount=u(0x70);if(literalCount){auto start=0x74ULL+u(0x74);if(literalCount>65536||start<156||start+uint64_t(literalCount)*8>b.size())throw std::runtime_error("GXP literal table out of range");for(unsigned i=0;i<literalCount;++i){auto p=start+uint64_t(i)*8;if(!result.literals.emplace(u(p),u(p+4)).second)throw std::runtime_error("duplicate GXP literal");}}
+ auto literalCount=u(0x70);if(literalCount){auto start=0x74ULL+u(0x74);if(literalCount>65536||start<prefix||start+uint64_t(literalCount)*8>b.size())throw std::runtime_error("GXP literal table out of range");for(unsigned i=0;i<literalCount;++i){auto p=start+uint64_t(i)*8;if(!result.literals.emplace(u(p),u(p+4)).second)throw std::runtime_error("duplicate GXP literal");}}
  auto count=u(36);if(!count)return result;
- auto start=40ULL+u(40);if(count>65536||start<156||start+uint64_t(count)*16>b.size())throw std::runtime_error("GXP parameter table out of range");
+ auto start=40ULL+u(40);if(count>65536||start<prefix||start+uint64_t(count)*16>b.size())throw std::runtime_error("GXP parameter table out of range");
  for(unsigned i=0;i<count;++i){
    auto p=start+uint64_t(i)*16;
    auto name=static_cast<int64_t>(p)+static_cast<int32_t>(u(p));
