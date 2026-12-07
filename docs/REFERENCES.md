@@ -44,3 +44,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - VitaSDK public [NID database](https://github.com/vitasdk/vita-headers/tree/master/db/360) and public ctrl/gxm/audioout headers: verified names, integer and pointer signatures, Q15 volume range and queued-frame return semantics. Original bounded HLE implementations and expanded stress fixture; no third-party implementation copied.
 
 - [AAELF32](https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst): relocation arithmetic, immediate-field masks and signed/unsigned ranges for ABS8/ABS16, PREL31, Thumb B.W and PC-relative ARM/Thumb MOVW/MOVT. Original checked patching and positive/rejection fixtures; unsupported interworking veneers and dynamic relocation types still reject.
+
+- VitaSDK [GXM public header](https://github.com/vitasdk/vita-headers/blob/master/include/psp2/gxm.h): numeric formats U4U4U4U4 and U1U5U5U5, ABGR/ARGB swizzle definitions. Original packed pixel decoding and independently constructed channel fixtures across linear, swizzled and tiled layouts. No copied implementation.

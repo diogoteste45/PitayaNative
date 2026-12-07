@@ -492,7 +492,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       // Continue only independent CFG work already queued.
       std::string mnemonic=instruction->mnemonic;
       if(mnemonic.empty()||mnemonic.size()>40||mnemonic.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")!=std::string::npos)mnemonic="unknown";
-      ++analysis->unsupported[mnemonic];cases.emplace(key,std::string{});
+      ++analysis->unsupported[mnemonic];auto& sample=analysis->unsupportedAddresses[mnemonic];if(sample.size()<16)sample.push_back(key);
+      cases.emplace(key,std::string{});
     }
   }
   if(analysis){analysis->decoded=decoded;analysis->coveredBytes=coveredBytes.size();for(auto& region:image.regions)if(region.flags&1)analysis->executableBytes+=region.data.size();return {};}

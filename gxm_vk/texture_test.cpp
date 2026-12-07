@@ -33,6 +33,19 @@ int main(){
    auto varied=blocks(0,redBlue);for(unsigned i=2;i<4;++i){varied[i*8+4]=0x1e;varied[i*8+5]=0x80;}
    pixels=decode_texture(v,varied);if(pixels[4*(2*v.width+bw/2)]!=1||pixels[4*(2*v.width+bw+bw/2)+2]!=1||pixels[4*(2*v.width+bw)]==0||pixels[4*(2*v.width+bw)]==1)return 17;
  }
+ // Independently chosen packed pixel channels, descriptor round trip, three layouts.
+ for(auto layout:{Layout::Linear,Layout::Swizzled,Layout::Tiled})for(auto fmt:{0x02000000u,0x02001000u,0x04000000u,0x04001000u}){
+   TextureDesc packed{2,2,fmt,layout};auto words=texture_words(packed,0x4000);
+   auto desc=texture_desc(words);if(desc.width!=2||desc.height!=2||desc.format!=fmt||desc.layout!=layout)return 18;
+   std::vector<uint8_t> raw(texture_bytes(desc),0);
+   bool four=(fmt&0x0f000000u)==0x02000000u,reverse=fmt&0x1000u;
+   uint16_t value=four?0xa753u:0xc0e3u;raw[0]=uint8_t(value);raw[1]=uint8_t(value>>8);
+   auto pixels=decode_texture(desc,raw);
+   float r=four?3.f/15:3.f/31,g=four?5.f/15:7.f/31,b=four?7.f/15:16.f/31,alpha=four?10.f/15:1.f;
+   if(pixels[reverse?2:0]!=r||pixels[1]!=g||pixels[reverse?0:2]!=b||pixels[3]!=alpha)return 19;
+   for(size_t i=4;i<pixels.size();++i)if(pixels[i]!=0)return 20;
+   raw.pop_back();try{decode_texture(desc,raw);return 21;}catch(const std::runtime_error&){}
+ }
  try{decode_texture(d,{});return 7;}catch(const std::runtime_error&){}
  try{texture_bytes({3,2,0,Layout::Swizzled});return 8;}catch(const std::runtime_error&){}
 }

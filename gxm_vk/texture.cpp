@@ -8,7 +8,7 @@ namespace {
 bool pvrtc(uint32_t f){return f==0x80000000u||f==0x81000000u||f==0x80004000u||f==0x81004000u;}
 unsigned blockWidth(uint32_t f){return (f&0x01000000u)?4:8;}
 unsigned bpp(uint32_t f){
- switch(f){case 0x00000000:case 0x00005000:return 1;case 0x05000000:case 0x05001000:case 0x0b000000:return 2;case 0x0c000000:case 0x0c001000:case 0x12000000:return 4;default:throw std::runtime_error("unsupported texture format");}
+ switch(f){case 0x00000000:case 0x00005000:return 1;case 0x02000000:case 0x02001000:case 0x04000000:case 0x04001000:case 0x05000000:case 0x05001000:case 0x0b000000:return 2;case 0x0c000000:case 0x0c001000:case 0x12000000:return 4;default:throw std::runtime_error("unsupported texture format");}
 }
 unsigned align(unsigned x,unsigned a){return (x+a-1)&~(a-1);}
 size_t pixel(TextureDesc d,unsigned x,unsigned y){
@@ -110,14 +110,22 @@ std::vector<float> decode_texture(TextureDesc d,std::span<const uint8_t> bytes){
  if(bytes.size()<texture_bytes(d))throw std::runtime_error("truncated texture");
  if(size_t(d.width)*d.height>4*1024*1024)throw std::runtime_error("decoded texture limit");
  if(pvrtc(d.format))return decodePvrtc(d,bytes);
- std::vector<float> out(size_t(d.width)*d.height*4);
+ std::vector<float> out(size_t(d.width)*d.height*4);const auto stride=bpp(d.format);
  for(unsigned y=0;y<d.height;++y)for(unsigned x=0;x<d.width;++x){
- auto p=bytes.data()+pixel(d,x,y)*bpp(d.format);auto q=out.data()+(size_t(y)*d.width+x)*4;
- q[3]=1;uint32_t v=0;for(unsigned i=0;i<bpp(d.format);++i)v|=uint32_t(p[i])<<(8*i);
+ auto p=bytes.data()+pixel(d,x,y)*stride;auto q=out.data()+(size_t(y)*d.width+x)*4;
+ q[3]=1;uint32_t v=0;for(unsigned i=0;i<stride;++i)v|=uint32_t(p[i])<<(8*i);
  switch(d.format){
  case 0: q[0]=p[0]/255.f;break;
  case 0x5000:q[0]=q[1]=q[2]=p[0]/255.f;break;
  case 0x0c000000:case 0x0c001000:{bool rev=d.format==0x0c001000;q[0]=p[rev?2:0]/255.f;q[1]=p[1]/255.f;q[2]=p[rev?0:2]/255.f;q[3]=p[3]/255.f;break;}
+ case 0x02000000:case 0x02001000:{
+  bool rev=d.format==0x02001000;
+  q[rev?2:0]=(v&15)/15.f;q[1]=((v>>4)&15)/15.f;q[rev?0:2]=((v>>8)&15)/15.f;q[3]=((v>>12)&15)/15.f;break;
+ }
+ case 0x04000000:case 0x04001000:{
+  bool rev=d.format==0x04001000;
+  q[rev?2:0]=(v&31)/31.f;q[1]=((v>>5)&31)/31.f;q[rev?0:2]=((v>>10)&31)/31.f;q[3]=float((v>>15)&1);break;
+ }
  case 0x05000000:case 0x05001000:{bool rev=d.format==0x05001000;q[rev?2:0]=(v&31)/31.f;q[1]=((v>>5)&63)/63.f;q[rev?0:2]=((v>>11)&31)/31.f;break;}
  case 0x0b000000:q[0]=half(uint16_t(v));break;
  case 0x12000000:q[0]=std::bit_cast<float>(v);break;

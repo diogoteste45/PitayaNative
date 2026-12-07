@@ -4,11 +4,14 @@
 #include <filesystem>
 #include <map>
 #include <cstdint>
+#include <vector>
 namespace pitaya {
 struct CfgAnalysis {
  uint64_t decoded=0,lifted=0,executableBytes=0,coveredBytes=0,blockedTargets=0;
  bool truncated=false;
  std::map<std::string,uint64_t> unsupported;
+ // Bounded samples: full counts above, no raw opcodes or operands.
+ std::map<std::string,std::vector<uint32_t>> unsupportedAddresses;
 };
 CfgAnalysis analyze_cfg(VitaModule& module);
 std::string lift_cfg(MappedElf& image);

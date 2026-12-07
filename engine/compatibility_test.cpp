@@ -16,7 +16,7 @@ int main(){
  m.image.regions.push_back({0x3000,4,std::move(shader)});
  m.name="PRIVATE_SENTINEL";
  auto report=pitaya::engine::compatibility_report(m);std::cout<<report;
- for(auto s:{"loader=ok","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf","0x00001234\tlinked","lifted_share_basis_points=3333"})
+ for(auto s:{"loader=ok","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf","0x00001234\tlinked","lifted_share_basis_points=3333","udf\t0x00001000\tARM","udf\t0x00001008\tARM"})
    if(report.find(s)==std::string::npos)return 1;
  if(report.find("PRIVATE_SENTINEL")!=std::string::npos||report.find("e7f000f0")!=std::string::npos||report.find("1234567890abcdef")!=std::string::npos)return 2;
  if(report.find("embedded_gxp_failed=1")==std::string::npos||report.find("first_rejected_instruction_count\topcode_class\n1\t2\n")==std::string::npos)return 3;

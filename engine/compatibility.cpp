@@ -41,6 +41,9 @@ std::string compatibility_report(VitaModule& module){
    out<<"lifted_share_basis_points="<<(a.decoded?10000*a.lifted/a.decoded:0)<<"\ncovered_byte_share_basis_points="<<(a.executableBytes?10000*a.coveredBytes/a.executableBytes:0)<<"\n";
    out<<"unsupported_instruction_count\tmnemonic\n";
    for(auto& [name,n]:ordered(a.unsupported))out<<n<<'\t'<<name<<'\n';
+   out<<"unsupported_mnemonic\tguest_address\tmode\n";
+   for(auto& [name,n]:ordered(a.unsupported))for(auto key:a.unsupportedAddresses[name])out<<name<<'\t'<<hex(key&~1u)<<'\t'<<(key&1?"Thumb":"ARM")<<'\n';
+   out<<"unsupported_address_sample_limit_per_mnemonic=16\n";
  }catch(const std::exception&){out<<"cfg_status=structural_failure\n";}
  out<<"instruction_scope=reachable CFG lower bound; not a whole executable census\n";
  Bridge bridge([](const std::string&){});
