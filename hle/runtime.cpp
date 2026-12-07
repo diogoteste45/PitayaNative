@@ -49,8 +49,8 @@ bool Event::wait_all(uint32_t mask,std::chrono::milliseconds t){
 Filesystem::Filesystem(std::filesystem::path a,std::filesystem::path d):app(std::filesystem::weakly_canonical(a)),data(std::filesystem::weakly_canonical(d)){}
 std::filesystem::path Filesystem::resolve(const std::string& guest) const {
   const std::filesystem::path* root=nullptr;std::string rel;
-  if(guest.starts_with("ux0:/app/")){root=&app;rel=guest.substr(9);}
-  else if(guest.starts_with("ux0:/data/")){root=&data;rel=guest.substr(10);}
+  if(guest=="ux0:/app"){root=&app;}else if(guest.starts_with("ux0:/app/")){root=&app;rel=guest.substr(9);}
+  else if(guest=="ux0:/data"){root=&data;}else if(guest.starts_with("ux0:/data/")){root=&data;rel=guest.substr(10);}
   else throw std::runtime_error("unmapped mount");
   std::filesystem::path p(rel);
   if(p.is_absolute())throw std::runtime_error("absolute path");

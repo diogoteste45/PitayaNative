@@ -1,6 +1,7 @@
 #include "kernel.hpp"
 #include <stdexcept>
 namespace pitaya::hle {
+std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
 Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes){
   imports.set_logger(logger);
   auto bind=[&](uint32_t nid,const char* name,size_t argc,auto fn){
@@ -60,9 +61,30 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0xB9D5EBDE,"sceKernelAllocMemBlock");
   imports.name(0xA91E15EE,"sceKernelFreeMemBlock");
   imports.name(0xFCE2F728,"_sceKernelWaitEventFlag");
-  imports.name(0xCC67B6FD,"_sceIoOpen");
-  imports.name(0xFDB32293,"sceIoRead");
-  imports.name(0xC70B8886,"sceIoClose");
+  auto open=[this](auto a){
+    if(!filesystem||a[1]!=1)return unsupported; // SCE_O_RDONLY only
+    auto path=filesystem->resolve(guest_string(a[0]));
+    if(!std::filesystem::is_regular_file(path))return unsupported;
+    auto f=std::make_shared<File>(path);if(!f->stream)return unsupported;
+    return int32_t(insert(files,f));
+  };
+  bind(0xCC67B6FD,"_sceIoOpen",3,open);bind(0x6C60AC61,"sceIoOpen",3,open);
+  auto read=[this](auto a){
+    if(a[2]>16*1024*1024)return unsupported;auto f=get(files,a[0]);auto dest=memory.view(a[1],a[2]);
+    std::lock_guard lk(f->lock);f->stream.read(reinterpret_cast<char*>(dest.data()),dest.size());
+    if(f->stream.bad())return unsupported;return int32_t(f->stream.gcount());
+  };
+  bind(0xFDB32293,"sceIoRead",3,read);bind(0x713523E1,"sceIoRead2",3,read);
+  bind(0xC70B8886,"sceIoClose",1,[this](auto a){return remove(files,a[0]);});
+  bind(0xF5C6F098,"sceIoClose2",1,[this](auto a){return remove(files,a[0]);});
+  auto dopen=[this](auto a){
+    if(!filesystem)return unsupported;auto dir=std::make_shared<Directory>();
+    for(auto& entry:std::filesystem::directory_iterator(filesystem->resolve(guest_string(a[0])))){
+      if(dir->entries.size()>=4096)return unsupported;dir->entries.push_back(entry);
+    }return int32_t(insert(directories,dir));
+  };
+  bind(0xE6E614B5,"_sceIoDopen",1,dopen);bind(0xA9283DD0,"sceIoDopen",1,dopen);
+  bind(0x422A221A,"sceIoDclose",1,[this](auto a){return remove(directories,a[0]);});
   imports.name(0xA9C3CED6,"sceCtrlPeekBufferPositive");
   imports.name(0xFF082DF0,"sceTouchPeek");
 }
