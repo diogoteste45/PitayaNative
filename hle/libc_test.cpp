@@ -5,6 +5,7 @@ using namespace pitaya::hle;
 int main(){
  Kernel k(65536);auto call=[&](uint32_t n,std::initializer_list<uint32_t> a){return uint32_t(k.imports.invoke(n,{a.begin(),a.size()}));};
  auto word=[&](uint32_t p){auto b=k.memory.view(p,4);return uint32_t(b[0])|uint32_t(b[1])<<8|uint32_t(b[2])<<16|uint32_t(b[3])<<24;};
+ if(call(0x8E5A06C5,{uint32_t(-37)})!=37||call(0xBCEA304B,{123})!=123)return 11;
  auto p=call(0x775A0CB2,{128});auto out=call(0x775A0CB2,{32});if(!p||!out)return 1;
  auto str=[&](const char* s){std::memcpy(k.memory.view(p,std::strlen(s)+1).data(),s,std::strlen(s)+1);};
  str("  -0x7fZ");if(call(0x181827ED,{p,out,0})!=uint32_t(-127)||word(out)!=p+7)return 2;

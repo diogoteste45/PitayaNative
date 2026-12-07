@@ -9,6 +9,8 @@ int main(){
  auto b=k.memory.view(p,32);if(b[8]!=0||b[9]!=0x41||b[12]!=220||b[15]!=45||b[20]!=255||b[26]!=255)return 2;
  uint32_t mode[]={0};if(k.imports.invoke(0xA497B150,mode)!=1)return 3;
  if(k.imports.invoke(0x67E7AB83,a)!=1||b[12]!=128||b[15]!=128)return 4;
+ uint32_t getter[]={p};if(k.imports.invoke(0xEC752AAF,getter)!=0||b[0]||b[1]||b[2]||b[3])return 17;
+ mode[0]=1;if(k.imports.invoke(0xA497B150,mode)!=0||k.imports.invoke(0xEC752AAF,getter)!=1||b[0]!=1)return 18;
  uint32_t tick[]={p};if(k.imports.invoke(0x247EE33B,tick))return 5;
  uint64_t t=0;for(unsigned i=0;i<8;++i)t|=uint64_t(b[i])<<(8*i);if(t<62135596800000000ULL)return 6;
  uint32_t set[]={p,0xab,32};if(uint32_t(k.imports.invoke(0x6DC1F0D8,set))!=p||b[0]!=0xab||b[31]!=0xab)return 7;

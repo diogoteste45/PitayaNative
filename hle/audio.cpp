@@ -10,6 +10,7 @@ namespace { constexpr int32_t err(unsigned n){return int32_t(0x80260000u|n);} }
 struct Audio::Impl {
  struct Port {
   uint32_t frames=0,channels=0,rate=0;
+  uint32_t volume[2]{32768,32768};
 #ifdef __ANDROID__
   AAudioStream* stream=nullptr;
   int64_t guestEnd=0;
@@ -74,6 +75,7 @@ int32_t Audio::output(Memory& mem,uint32_t id,uint32_t address){
  }
  std::vector<int16_t> pcm(size_t(port.frames)*port.channels);
  try{auto b=mem.view(address,pcm.size()*2);for(size_t i=0;i<pcm.size();++i){uint16_t v=uint16_t(b[2*i])|(uint16_t(b[2*i+1])<<8);pcm[i]=std::bit_cast<int16_t>(v);}}catch(...){return err(4);}
+ for(size_t i=0;i<pcm.size();++i)pcm[i]=int16_t(int32_t(pcm[i])*int32_t(port.volume[i%port.channels])/32768);
 #ifdef __ANDROID__
  uint32_t written=0;auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
  while(written<port.frames){
@@ -84,6 +86,24 @@ int32_t Audio::output(Memory& mem,uint32_t id,uint32_t address){
  port.guestEnd=AAudioStream_getFramesWritten(port.stream);
 #endif
  p->last=std::move(pcm);return 0;
+}
+int32_t Audio::remaining(uint32_t id)const{
+ std::lock_guard g(p->lock);auto it=p->ports.find(id);if(it==p->ports.end())return err(3);
+#ifdef __ANDROID__
+ auto& port=*it->second;
+ auto queued=std::max<int64_t>(0,port.guestEnd-AAudioStream_getFramesRead(port.stream));
+ return int32_t(std::min<int64_t>(queued,INT32_MAX));
+#else
+ return 0; // deterministic desktop sink consumes immediately
+#endif
+}
+int32_t Audio::set_volume(Memory& mem,uint32_t id,uint32_t mask,uint32_t address){
+ std::lock_guard g(p->lock);auto it=p->ports.find(id);if(it==p->ports.end())return err(3);
+ uint32_t gain[2]{};
+ try{auto bytes=mem.view(address,8);for(unsigned i=0;i<2;i++)for(unsigned j=0;j<4;j++)gain[i]|=uint32_t(bytes[i*4+j])<<(8*j);}catch(...){return err(4);}
+ for(auto v:gain)if(v>32768)return err(9);
+ for(unsigned i=0;i<2;i++)if(mask&(1u<<i))it->second->volume[i]=gain[i];
+ return 0;
 }
 int32_t Audio::release(uint32_t id){
  std::lock_guard g(p->lock);auto it=p->ports.find(id);if(it==p->ports.end())return err(3);

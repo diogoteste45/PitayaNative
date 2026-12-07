@@ -72,10 +72,14 @@ int stress_media(void){
  if(sceGxmTextureInitLinear(&texture,pixels,SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR,8,2,1))return 21;
  if(sceGxmTextureSetMinFilter(&texture,SCE_GXM_TEXTURE_FILTER_LINEAR))return 22;
  if(sceGxmTextureSetMagFilter(&texture,SCE_GXM_TEXTURE_FILTER_LINEAR))return 23;
+ if(sceGxmTextureGetWidth(&texture)!=8||sceGxmTextureGetHeight(&texture)!=2)return 28;
+ if(sceGxmTextureGetData(&texture)!=pixels||sceGxmTextureGetFormat(&texture)!=SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR)return 29;
  int port=sceAudioOutOpenPort((SceAudioOutPortType)0,64,48000,(SceAudioOutMode)1);
  if(port<0)return 24;
+ int volume[2]={32768,32768};if(sceAudioOutSetVolume(port,(SceAudioOutChannelFlag)3,volume))return 30;
  for(unsigned i=0;i<4;i++)if(sceAudioOutOutput(port,sine))return 25;
  if(sceAudioOutOutput(port,0))return 26;
+ if(sceAudioOutGetRestSample(port)!=0)return 31;
  if(sceAudioOutReleasePort(port))return 27;
  return 0;
 }

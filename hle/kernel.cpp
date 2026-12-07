@@ -238,12 +238,15 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0xA9C3CED6,"sceCtrlPeekBufferPositive",3,ctrl);
   bind(0x67E7AB83,"sceCtrlReadBufferPositive",3,ctrl);
   bind(0xA497B150,"sceCtrlSetSamplingMode",1,[this](auto a)->int32_t{if(a[0]>2)return int32_t(0x80340022u);return int32_t(controller.mode.exchange(a[0]));});
+  bind(0xEC752AAF,"sceCtrlGetSamplingMode",1,[this](auto a)->int32_t{if(!a[0])return int32_t(0x80340001u);auto mode=controller.mode.load();putword(memory,a[0],mode);return int32_t(mode);});
   bind(0x247EE33B,"_sceRtcGetCurrentTick",1,[this](auto a)->int32_t{
     auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     write_le(memory.view(a[0],8),0,uint64_t(now+62135596800000000LL),8);return 0;
   });
   auto copy=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]),src=memory.view(a[1],a[2]);std::memmove(dst.data(),src.data(),src.size());return int32_t(a[0]);};
   auto set=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]);std::fill(dst.begin(),dst.end(),uint8_t(a[1]));return int32_t(a[0]);};
+  auto absolute=[](auto a)->int32_t{return int32_t(a[0]&0x80000000u?0u-a[0]:a[0]);};
+  bind(0x8E5A06C5,"abs",1,absolute);bind(0xBCEA304B,"labs",1,absolute);
   bind(0x7205BFDB,"memcpy",3,copy);bind(0x14E9DBD7,"sceClibMemcpy",3,copy);bind(0x736753C8,"sceClibMemmove",3,copy);
   bind(0x6DC1F0D8,"memset",3,set);bind(0x632980D7,"sceClibMemset",3,set);
   bind(0x8AECC873,"strlen",1,[this](auto a)->int32_t{for(uint32_t i=0;i<1048576;++i){if(uint64_t(a[0])+i>UINT32_MAX)return invalid;if(!memory.view(a[0]+i,1)[0])return int32_t(i);}return invalid;});
@@ -315,6 +318,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x5BC341E4,"sceAudioOutOpenPort",4,[this](auto a){return audio.open(a[0],a[1],a[2],a[3]);});
   bind(0x02DB3F5F,"sceAudioOutOutput",2,[this](auto a){return audio.output(memory,a[0],a[1]);});
   bind(0x69E2E6B5,"sceAudioOutReleasePort",1,[this](auto a){return audio.release(a[0]);});
+  bind(0x9A5370C4,"sceAudioOutGetRestSample",1,[this](auto a){return audio.remaining(a[0]);});
+  bind(0x64167F11,"sceAudioOutSetVolume",3,[this](auto a){return audio.set_volume(memory,a[0],a[1],a[2]);});
   imports.name(0xEB03E265,"sceNetInit");imports.name(0xEA3CC286,"sceNetTerm");imports.name(0xF084FCE3,"sceNetSocket");
   imports.name(0x79A0160A,"sceSysmoduleLoadModule");imports.name(0x53099B7A,"sceSysmoduleIsLoaded");imports.name(0x31D87805,"sceSysmoduleUnloadModule");
   auto initTexture=[this](auto a,gxm::Layout layout)->int32_t{
@@ -332,6 +337,18 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(a[1]>max)return int32_t(0x805b0003u);
     uint32_t w=getword(memory,a[0]);auto mask=((1u<<bits)-1)<<shift;putword(memory,a[0],(w&~mask)|(a[1]<<shift));return 0;
   };
+  auto texGet=[this](auto a,unsigned field)->int32_t{
+    try{
+      std::array<uint32_t,4> words{};auto bytes=memory.view(a[0],16);
+      for(unsigned i=0;i<4;i++)for(unsigned j=0;j<4;j++)words[i]|=uint32_t(bytes[i*4+j])<<(j*8);
+      auto d=gxm::texture_desc(words);
+      switch(field){case 0:return int32_t(d.width);case 1:return int32_t(d.height);case 2:return int32_t(d.format);default:return int32_t(words[2]);}
+    }catch(const std::exception&){return 0;}
+  };
+  bind(0x126A3EB3,"sceGxmTextureGetWidth",1,[=](auto a){return texGet(a,0);});
+  bind(0x5420A086,"sceGxmTextureGetHeight",1,[=](auto a){return texGet(a,1);});
+  bind(0xE868D2B3,"sceGxmTextureGetFormat",1,[=](auto a){return texGet(a,2);});
+  bind(0x5341BD46,"sceGxmTextureGetData",1,[=](auto a){return texGet(a,3);});
   bind(0x416764E3,"sceGxmTextureSetMinFilter",2,[=](auto a){return sampler(a,10,2,1);});
   bind(0xFA695FD7,"sceGxmTextureSetMagFilter",2,[=](auto a){return sampler(a,12,2,1);});
   bind(0x4281763E,"sceGxmTextureSetUAddrMode",2,[=](auto a){return sampler(a,6,3,2);});
