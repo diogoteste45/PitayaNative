@@ -35,6 +35,10 @@ int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  }catch(...){return io_error(EBADF);}
 }
 std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
+void Kernel::set_touch(unsigned port,std::span<const TouchPoint> points){
+ if(port>=touch.size()||points.size()>8)throw std::runtime_error("touch snapshot");
+ auto& p=touch[port];std::lock_guard lock(p.guard);p.points.assign(points.begin(),points.end());
+}
 Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes),gxm(memory){
   imports.set_logger(logger);
   auto bind=[&](uint32_t nid,const char* name,size_t argc,auto fn){
@@ -278,6 +282,20 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x126CDAA3,"sceGxmTextureSetVAddrMode",2,[=](auto a){return sampler(a,3,3,2);});
   imports.name(0x11DC8DC9,"sceGxmTextureInitCube");
   bind(0x29C34DF5,"sceGxmSetFragmentTexture",3,[this](auto a){return gxm.invoke(0x29C34DF5,a);});
-  imports.name(0xFF082DF0,"sceTouchPeek");
+  constexpr int32_t touchInvalid=int32_t(0x80350001u);
+  bind(0x1B9C5D14,"sceTouchSetSamplingState",2,[this](auto a)->int32_t{
+    if(a[0]>=2||a[1]>1)return touchInvalid;auto& p=touch[a[0]];std::lock_guard lk(p.guard);p.sampling=a[1]!=0;return 0;
+  });
+  bind(0x26531526,"sceTouchGetSamplingState",2,[this](auto a)->int32_t{
+    if(a[0]>=2||!a[1])return touchInvalid;auto& p=touch[a[0]];std::lock_guard lk(p.guard);putword(memory,a[1],p.sampling?1:0);return 0;
+  });
+  bind(0xFF082DF0,"sceTouchPeek",3,[this](auto a)->int32_t{
+    if(a[0]>=2||!a[1]||!a[2]||a[2]>64)return touchInvalid;
+    auto& p=touch[a[0]];std::lock_guard lk(p.guard);auto b=memory.view(a[1],0x90);std::fill(b.begin(),b.end(),0);
+    auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    write_le(b,0,uint64_t(now),8);if(p.sampling){write_le(b,12,p.points.size(),4);for(size_t i=0;i<p.points.size();++i){auto pt=p.points[i];size_t off=16+i*16;b[off]=pt.id;b[off+1]=pt.force;write_le(b,off+2,pt.x,2);write_le(b,off+4,pt.y,2);}}
+    return 1;
+  });
+  imports.name(0x169A1D58,"sceTouchRead");
 }
 }

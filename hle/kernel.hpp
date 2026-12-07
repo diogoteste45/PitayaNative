@@ -38,6 +38,10 @@ public:
   Gxm gxm;
   Audio audio;
   Controller controller;
+  struct TouchPoint {uint8_t id,force;uint16_t x,y;};
+  struct TouchPanel {std::mutex guard;bool sampling=false;std::vector<TouchPoint> points;};
+  std::array<TouchPanel,2> touch;
+  void set_touch(unsigned port,std::span<const TouchPoint> points);
   Display display;
   struct Frame {uint32_t width=0,height=0;std::vector<uint8_t> rgba;};
   Frame frame;

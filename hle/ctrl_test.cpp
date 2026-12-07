@@ -17,5 +17,10 @@ int main(){
  uint32_t cp[]={p,ptr};if(uint32_t(k.imports.invoke(0x85B924B7,cp))!=p||b[0]!=65||b[1]!=0)return 10;
  if(k.imports.invoke(0x1B58FA3B,cp))return 11;
  uint32_t fr[]={ptr};if(k.imports.invoke(0x5B9BB802,fr)||!k.imports.invoke(0x5B9BB802,fr))return 12;
+ auto tp=k.memory.allocate(0x90,8);Kernel::TouchPoint pt[]={{3,127,1000,500}};k.set_touch(0,pt);
+ uint32_t ts[]={0,1};if(k.imports.invoke(0x1B9C5D14,ts))return 13;
+ uint32_t ta[]={0,tp,1};if(k.imports.invoke(0xFF082DF0,ta)!=1)return 14;auto tb=k.memory.view(tp,0x90);
+ if(tb[12]!=1||tb[16]!=3||tb[17]!=127||tb[18]!=232||tb[19]!=3||tb[20]!=244||tb[21]!=1)return 15;
+ ts[1]=0;if(k.imports.invoke(0x1B9C5D14,ts)||k.imports.invoke(0xFF082DF0,ta)!=1||tb[12])return 16;
  std::cout<<"SceCtrl 32-byte ABI, RTC and libc helpers verified\n";
 }
