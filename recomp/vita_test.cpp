@@ -25,5 +25,11 @@ int main(){
  std::copy_n(elf.begin()+128,256,self.begin()+384);std::copy_n(elf.begin()+384,24,self.begin()+640);
  if(load_vita(self).symbols.size()!=1)return 2;
  write(self,280,1,8);try{load_vita(self);return 3;}catch(const std::exception&){}
+ // TLS template with 4 initialized bytes and 12 zero-fill bytes.
+ auto saved=elf;w(128+56,160);w(128+60,4);w(128+64,16);w(128+160,0x44332211);
+ auto tls=load_vita(elf).tls;if(tls.address!=0x810000a0||tls.memorySize!=16||tls.initial!=std::vector<uint8_t>{0x11,0x22,0x33,0x44})return 4;
+ w(128+60,17);try{load_vita(elf);return 5;}catch(const std::exception&){}
+ elf=saved;w(80,3);try{load_vita(elf);return 6;}catch(const std::exception&){}
+ elf=saved;w(68,257);try{load_vita(elf);return 7;}catch(const std::exception&){}
  std::cout<<"Vita module, SCE RELA, import NID and plaintext SELF verified\n";
 }

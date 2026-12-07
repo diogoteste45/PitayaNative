@@ -1,5 +1,6 @@
 #include "vita.hpp"
 #include <algorithm>
+#include <bit>
 #include <fstream>
 #include <stdexcept>
 #include <zlib.h>
@@ -78,6 +79,11 @@ VitaModule load_vita(Span b){
    auto p=slice(b,ph+i*stride,stride);
    Segment s{u(p,0),u(p,8),u(p,16),u(p,20),u(p,24),{}};
    if(s.type==1||s.type==0x60000000){
+     auto alignment=u(p,28);
+     if(s.type==1){
+       if(s.fileSize>s.memSize)throw std::runtime_error("SCE segment file exceeds memory");
+       if(alignment>1&&(!std::has_single_bit(alignment)||alignment>16*1024*1024))throw std::runtime_error("invalid SCE segment alignment");
+     }
      if(s.fileSize>128*1024*1024||(total+=std::max(s.fileSize,s.memSize))>128*1024*1024)throw std::runtime_error("Vita segment size limit");
      if(s.fileSize){
        Span payload;
@@ -94,7 +100,8 @@ VitaModule load_vita(Span b){
      if(s.type==1){
        if(s.fileSize>s.memSize)throw std::runtime_error("bad SCE PT_LOAD: file="+std::to_string(s.fileSize)+" memory="+std::to_string(s.memSize));
        if(!s.memSize){segs.push_back(std::move(s));continue;}
-       uint64_t addr=type==0xfe00?s.va:next;
+       uint64_t align=std::max<uint64_t>(4096,alignment);
+       uint64_t addr=type==0xfe00?s.va:(next+align-1)&~(align-1);
        if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
        s.base=uint32_t(addr);s.mapped=true;
        for(auto& r:result.image.regions)if(addr<r.base+uint64_t(r.data.size())&&r.base<addr+s.memSize)throw std::runtime_error("SCE overlapping load regions");
@@ -110,6 +117,17 @@ VitaModule load_vita(Span b){
  auto base=segs[index].base,mi=add(base,offset);auto& m=result.image;
  auto field=[&](uint32_t pos){return m.read32(add(mi,pos));};
  result.name=str(m,add(mi,4),27);result.moduleNid=field(52);
+ // Module-relative TLS template fields from VitaSDK sce-elf-defs.h.
+ auto tlsOffset=field(56),tlsFile=field(60),tlsMem=field(64);
+ if(tlsFile>tlsMem||tlsMem>16*1024*1024||(!tlsOffset&&tlsFile))throw std::runtime_error("invalid SCE TLS template sizes");
+ if(tlsMem){
+   result.tls.memorySize=tlsMem;
+   if(tlsOffset){
+     result.tls.address=add(base,tlsOffset);
+     if(tlsFile){auto data=m.at(result.tls.address,tlsFile);result.tls.initial.assign(data.begin(),data.end());}
+   }
+ }else if(tlsOffset||tlsFile)throw std::runtime_error("inconsistent SCE TLS template");
+
  auto start=field(68);if(!start||start==UINT32_MAX)throw std::runtime_error("no module start");
  m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
  if(!exec)throw std::runtime_error("module start outside executable memory");
