@@ -1,0 +1,84 @@
+# Copy into .github/workflows/recompile.yml in an explicitly PRIVATE repository.
+name: Private guest AOT
+on:
+  workflow_call:
+    inputs:
+      source_run_id:
+        required: true
+        type: string
+      engine_ref:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        required: true
+        type: string
+      engine_ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require private caller and immutable public source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINE_REF: ${{ inputs.engine_ref }}
+          SOURCE_RUN: ${{ inputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          test "$GITHUB_REPOSITORY" != diogoteste45/PitayaNative
+          [[ "$ENGINE_REF" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+      - uses: actions/checkout@v4
+        with:
+          repository: diogoteste45/PitayaNative
+          ref: ${{ inputs.engine_ref }}
+          path: engine-src
+          persist-credentials: false
+      - run: git -C engine-src submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - uses: actions/download-artifact@v4
+        with:
+          name: private-input
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: private-input
+      - name: Build trusted recompiler
+        run: |
+          cmake -S engine-src -B host -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build host --target pitaya-recomp --parallel 2
+      - name: Recompile plaintext input without exposing content
+        run: |
+          set -euo pipefail
+          test -f private-input/eboot.bin
+          if ! host/recomp/pitaya-recomp private-input/eboot.bin guest >"$RUNNER_TEMP/pitaya-private.log" 2>&1; then
+            echo "::error::Guest unsupported by current engine; no private diagnostics uploaded."
+            exit 1
+          fi
+          rm -rf private-input
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build ARM64 library
+        run: |
+          set -euo pipefail
+          sdkmanager "ndk;27.2.12479018"
+          cmake -S guest -B guest-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 >"$RUNNER_TEMP/private-config.log" 2>&1
+          cmake --build guest-build --parallel 2 >"$RUNNER_TEMP/private-build.log" 2>&1
+          mkdir output
+          cp guest-build/libguest.so output/libguest.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-guest-arm64
+          path: output/libguest.so
+          retention-days: 7
+          if-no-files-found: error
+      - name: Remove private working files
+        if: always()
+        run: rm -rf private-input guest guest-build output "$RUNNER_TEMP/pitaya-private.log" "$RUNNER_TEMP/private-config.log" "$RUNNER_TEMP/private-build.log"
