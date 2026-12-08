@@ -1,4 +1,8 @@
-# Pitaya Native — engine status, 2026-12-07
+# Pitaya Native — engine status, 2026-12-08
+
+## Process identity and positioned file I/O
+Physical text-only report after lightweight mutex implementation reaches sceKernelGetProcessId (NID 0x9DCB4B7A). Implement stable positive guest process ID, shared by all guest threads, and sceKernelGetCurrentProcess alias; no host PID leaked. Each Bridge isolates a single guest process namespace. Implement sceIoPwrite with checked signed 64-bit AAPCS stack offset, bounded buffer and unchanged cursor, plus sceIoSyncByFd default mode using real fsync. Append-mode positioned writes and nonzero sync flags explicitly rejected. Tests are original synthetic fixtures. No retail binary, generated game code or game data in public CI. Physical retest still needed; no game boot or shader coverage claim.
+
 ## PR #11 — first real HLE call
 Physical ZIP from e53b9cbc: group linked, 181 function and 19 variable bindings, zero rejected imports. Explicit Thumb starts selected; seven planned initializers (including two export-only Fios starts). First Fios initializer reaches sceKernelCreateLwMutex (SceLibKernel 0xcae9ace6/0xda6ec8ef), status -6, attr 0x2000 and initial count zero. Main static 44,840/3,582,528 bytes, 1.25% rounded; runtime main 0. No starts completed.
 - Implement actual 32-byte aligned guest work area and owner/count/UID/waiter fields, public create aliases, lock, try-lock, unlock aliases and delete; validated fifth AAPCS argument; guest thread identity, recursion, timeout and ownership checks. Host condition-variable scheduling is not Vita priority scheduling; callback lock and inline guest atomic fast paths not implemented. No claims of new physical execution.
