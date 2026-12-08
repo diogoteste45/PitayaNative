@@ -43,6 +43,41 @@ class GameStore(private val context: Context) {
     }
     fun saveRoot(game:Game)=File(context.filesDir,"savedata/"+game.folder.name).apply{check(isDirectory||mkdirs());File(this,"savedata").mkdirs()}
     fun references(tree:Uri)=list().any{it.tree==tree}
+    // Explicit local executable selection; never modify, replace or decrypt
+    // the source executable. The native loader still validates every segment.
+    private fun checkedExecutablePath(path:String):String {
+        require(path.length in 1..512&&!path.startsWith("/")&&!path.contains('\\\\')&&!path.contains('\u0000')){"Caminho de executável inválido"}
+        val parts=path.split('/')
+        require(parts.size<=16&&parts.none{it.isEmpty()||it.startsWith(".")||it.any{c->c.code<32}}){"Caminho de executável inválido"}
+        require(parts.last().substringAfterLast('.',"").lowercase(Locale.ROOT) in setOf("bin","elf","self")){"Escolha um arquivo BIN, ELF ou SELF"}
+        return path
+    }
+    fun selectedExecutable(game:Game):String {
+        val marker=File(game.folder,".pitaya-executable")
+        if(!marker.isFile)return "eboot.bin"
+        require(marker.length()<=2048){"Seleção inválida"}
+        return checkedExecutablePath(marker.readText())
+    }
+    private fun openExecutable(game:Game,path:String):InputStream {
+        val relative=checkedExecutablePath(path)
+        if(game.tree!=null)return SafGameAccess(context,game.tree,game.documentId!!).open(relative)
+        val file=File(game.folder,relative).canonicalFile
+        require(file.path.startsWith(game.folder.canonicalPath+File.separator)&&file.isFile){"Executável não encontrado"}
+        return file.inputStream()
+    }
+    fun selectExecutable(game:Game,path:String){
+        val relative=checkedExecutablePath(path.trim())
+        require(knownHeader(openExecutable(game,relative))){"Arquivo não reconhecido como ELF/SELF"}
+        val marker=File(game.folder,".pitaya-executable")
+        if(relative=="eboot.bin")marker.delete() else {
+            val atomic=AtomicFile(marker);val stream=atomic.startWrite()
+            try{stream.write(relative.toByteArray(Charsets.UTF_8));atomic.finishWrite(stream)}
+            catch(e:Exception){atomic.failWrite(stream);throw e}
+        }
+        File(game.folder,".analysis-ok").delete()
+        File(game.folder,".pitaya-analysis-status").delete()
+        File(game.folder,".unknown-executable").delete()
+    }
     fun <T> withAnalysisInput(game:Game,block:(File,File,Boolean)->T):T{
         val work=File(context.cacheDir,"analysis-"+UUID.randomUUID()).apply{check(mkdirs())}
         try{
@@ -53,14 +88,15 @@ class GameStore(private val context: Context) {
                 while(true){val n=src.read(buffer);if(n<0)break;size+=n;total+=n;require(size<=256L*1024*1024&&total<=320L*1024*1024){"Limite de análise excedido"};dst.write(buffer,0,n)}
             }}}
             fun staged(i:Int,source:String,name:String):File { val safe=name.map{if(it in 'a'..'z'||it in 'A'..'Z'||it in '0'..'9'||it in ".-_")it else '_'}.joinToString("");return File(modules,"module-"+i.toString().padStart(2,'0')+"-"+source+"-"+(if(safe.length<=120)safe else safe.substringBeforeLast(".").take(114)+".suprx")) }
+            val chosen=selectedExecutable(game)
             val pfs=if(game.tree!=null){
                 val saf=SafGameAccess(context,game.tree,game.documentId!!)
-                copy(saf.open("eboot.bin"),executable)
+                copy(saf.open(chosen),executable)
                 val seen=HashSet<String>();saf.modules().forEachIndexed{i,node->copy(saf.open(node),staged(i,if(seen.add(node.id))"saf" else "saf-repeat",node.name))}
                 runCatching{File(work,".asset-probe").writeText(saf.sampleAssets().toString())}
                 saf.hasPfs()
             }else{
-                copy(File(game.folder,"eboot.bin").inputStream(),executable)
+                copy(openExecutable(game,chosen),executable)
                 val candidates=File(game.folder,"sce_module").listFiles()?.filter{it.isFile&&it.extension.equals("suprx",true)}?.sortedBy{it.name}.orEmpty()
                 require(candidates.size<=32){"Limite de candidatos: 32"}
                 candidates.forEachIndexed{i,f->copy(f.inputStream(),staged(i,"folder",f.name))}

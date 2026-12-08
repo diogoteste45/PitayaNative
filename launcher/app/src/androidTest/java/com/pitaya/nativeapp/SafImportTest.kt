@@ -22,6 +22,7 @@ class SafImportTest{
   b.putShort(16,2.toShort());b.putShort(18,40.toShort());b.putInt(20,1);b.putInt(24,0x1000);b.putInt(28,52);b.putShort(40,52.toShort());b.putShort(42,32.toShort());b.putShort(44,1.toShort())
   b.putInt(52,1);b.putInt(56,96);b.putInt(60,0x1000);b.putInt(68,8);b.putInt(72,8);b.putInt(76,5);b.putInt(96,0xe3a0002a.toInt());b.putInt(100,0xe12fff1e.toInt())
   File(root,"eboot.bin").writeBytes(b.array())
+  File(root,"backup").mkdirs();val alternate=b.array().clone().also{it[96]=0x2b};File(root,"backup/other.bin").writeBytes(alternate)
   File(root,"sce_module/sample.suprx").writeBytes(b.array())
   val s=ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
   s.putInt(0,0x46535000);s.putInt(8,52);s.putInt(12,72);s.putInt(16,2)
@@ -44,6 +45,10 @@ class SafImportTest{
     assertEquals(game.folder,store.importTreeAt(tree,"root","fallback").folder)
     assertEquals(tree,GameStore(context).list().single{it.folder==game.folder}.tree)
     assertFalse(File(game.folder,"Data").exists());assertFalse(File(game.folder,"eboot.bin").exists())
+    store.selectExecutable(game,"backup/other.bin")
+    store.withAnalysisInput(game){input,_,_->assertArrayEquals(alternate,input.readBytes())}
+    assertArrayEquals(b.array(),File(root,"eboot.bin").readBytes())
+    store.selectExecutable(game,"eboot.bin")
     val access=SafGameAccess(context,tree,"root")
     assertEquals("original fixture",access.open("data/TEXTURE.BIN").bufferedReader().use{it.readText()})
     assertTrue(access.hasPfs())

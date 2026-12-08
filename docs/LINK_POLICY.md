@@ -19,3 +19,6 @@ The exact ScePerf capture pointer variable receives shared 32-bit guest storage 
 
 ## Lifecycle entry selection
 The exact MAINEXPORT module_start NID 0x935CD196, when present as a uniquely validated executable function, determines the entry address and ARM/Thumb mode. The module-info header RVA is the fallback. Both are logged. Conflicting or invalid explicit lifecycle exports are rejected; no guessed entrypoints or execution of data regions. This selection is distinct from ordinary library provider ordering.
+
+## Explicit alternate plaintext executable selection
+The launcher may stage an explicitly user-selected relative BIN/ELF/SELF path from the same imported folder or SAF tree. Default remains eboot.bin. The source files are never replaced or edited, no automatic alternate selection is performed, native ELF/SELF validation and encrypted-segment rejection are unchanged, and AOT fingerprint checking still applies to the selected file. Selection is stored separately, invalidates stale analysis, and can be reset. Dynamic module loading remains unsupported; this feature does not implement any third-party loader or protection workaround.

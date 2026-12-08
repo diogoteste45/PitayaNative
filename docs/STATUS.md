@@ -230,3 +230,6 @@ Main image and linked-module report still list sceKernelCreateMutex, sceKernelLo
 
 ## Physical diagnostic 9fb32a7 — six of seven initializers
 On physical hardware Fios, libc, libc_m, face, Fios_m and smart completed in 13, 103, 104, 12, 12 and 39 ms respectively. The final Ult initializer stopped on SceUlobjMgr revision validation (library 0xdb18bb68, NID 0x50f2f2aa), status -6. Main reached 0 bytes. Implement documented stateless FW 3.60 revision validation, including invalid and repeated inputs. Other user-level registry and object operations remain unsupported pending verified ABI. No claim of 7/7 without a fresh device trace.
+
+## Physical diagnostic — all seven starts
+Device log confirms 7/7 successful module initializers in 229 ms; main reached 74 executable bytes, then stopped at SceLibKernel sceKernelLoadStartModule (0xcae9ace6/0x2dcc4afa), status -6. No actual frame. Archive inspection confirmed multiple user-provided ELF/SELF inputs with plaintext segment markers; add explicit generic alternate executable selection in launcher, with folder/SAF tests and no changes to native protection rejection or source files. Alternative input compatibility has not been validated on device. No external loader execution or synthetic module success.

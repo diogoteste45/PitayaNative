@@ -106,6 +106,28 @@ class ImportTest {
         assertEquals(before,store.list().map{it.folder}.toSet())
         assertFalse(File(context.filesDir,"games").listFiles().orEmpty().any{it.name.startsWith(".import-")})
     }
+    @Test fun explicitAlternateExecutableSelectionPreservesSource(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val store=GameStore(context)
+        val game=store.importVpk(ByteArrayInputStream(zip("eboot.bin")),"Alternate fixture")
+        try {
+            val original=File(game.folder,"eboot.bin").readBytes()
+            val alternate=fixture().also{it[96]=0x2b}
+            File(game.folder,"backup").mkdirs()
+            File(game.folder,"backup/other.bin").writeBytes(alternate)
+            assertEquals("eboot.bin",store.selectedExecutable(game))
+            store.selectExecutable(game,"backup/other.bin")
+            assertEquals("backup/other.bin",store.selectedExecutable(game))
+            store.withAnalysisInput(game){input,_,_->assertArrayEquals(alternate,input.readBytes())}
+            assertArrayEquals(original,File(game.folder,"eboot.bin").readBytes())
+            for(path in listOf("../other.bin","/other.bin","backup/../eboot.bin","missing.bin","backup/.hidden.bin")){
+                try{store.selectExecutable(game,path);fail("invalid selection accepted")}catch(expected:Exception){}
+            }
+            assertEquals("backup/other.bin",store.selectedExecutable(game))
+            store.selectExecutable(game,"eboot.bin")
+            store.withAnalysisInput(game){input,_,_->assertArrayEquals(original,input.readBytes())}
+        }finally{game.folder.deleteRecursively()}
+    }
     @Test fun unknownExecutableRejectedBeforeInstallation(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val store=GameStore(context)

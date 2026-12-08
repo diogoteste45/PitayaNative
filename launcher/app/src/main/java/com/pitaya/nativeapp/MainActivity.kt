@@ -422,6 +422,8 @@ class MainActivity : Activity() {
             addView(text("Estado: "+games.state(game)+" • Compilado: não • Jogável: não",14f,muted));gap(this,5)
             addView(text(if(guestFingerprint!=null)"APK com biblioteca AOT: inicialização experimental, não é jogabilidade validada." else "Runtime local ARM/Thumb experimental; ainda sem jogabilidade confirmada.",14f,muted));gap(this)
             addView(action("Perfil e controles"){GameProfiles.edit(this@MainActivity,game)});gap(this,8)
+            addView(text("Executável: "+runCatching{games.selectedExecutable(game)}.getOrDefault("seleção inválida"),13f,muted));gap(this,5)
+            addView(action("Escolher executável local"){chooseExecutable(game)});gap(this,8)
             if(game.tree!=null&&meta["TITLE_ID"]?.matches(Regex("[A-Za-z0-9]{9}"))==true){
                 addView(action("Testar leitura SAF"){task("Testando leitura somente leitura…"){
                     val access=SafGameAccess(this@MainActivity,game.tree,game.documentId!!)
@@ -435,6 +437,19 @@ class MainActivity : Activity() {
         content.getChildAt(content.childCount-1).setOnClickListener {dialog.dismiss();compile(game)}
         if(motion.enabled())dialog.window?.setWindowAnimations(R.style.PitayaDialogMotion)
         dialog.show()
+    }
+    private fun chooseExecutable(game:Game){
+        val input=android.widget.EditText(this).apply{
+            setSingleLine(true)
+            inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(runCatching{games.selectedExecutable(game)}.getOrDefault("eboot.bin"))
+            hint="pasta/arquivo.bin"
+        }
+        AlertDialog.Builder(this).setTitle("Executável local")
+            .setMessage("Caminho relativo à pasta do jogo. Use somente arquivos ELF/SELF já legíveis; os arquivos originais não serão alterados.")
+            .setView(input).setNegativeButton("Cancelar",null)
+            .setNeutralButton("Restaurar padrão"){_,_->task("Selecionando executável…"){games.selectExecutable(game,"eboot.bin");"Executável padrão selecionado. Abra o jogo novamente."}}
+            .setPositiveButton("Selecionar"){_,_->val path=input.text.toString();task("Selecionando executável…"){games.selectExecutable(game,path);"Executável local selecionado. Abra o jogo novamente."}}.show()
     }
     private fun boot(game:Game){
         task("Inicializando guest ARM64…"){
