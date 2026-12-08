@@ -1,0 +1,175 @@
+#include "primary_ir.hpp"
+#include "secondary_ir.hpp"
+#include "sample_ir.hpp"
+#include <array>
+#include <bit>
+#include <stdexcept>
+#include <initializer_list>
+namespace pitaya::gxm {
+namespace {
+using Id=uint32_t;
+unsigned f(uint64_t w,unsigned s,unsigned n){return unsigned((w>>s)&((1ull<<n)-1));}
+struct Unsupported{};
+void need(bool ok){if(!ok)throw Unsupported{};}
+struct Writer{
+ std::vector<uint32_t> w{0x07230203,0x00010000,0,0,0};Id next=1;
+ Id id(){return next++;}
+ void op(unsigned code,std::initializer_list<uint32_t> a){w.push_back((uint32_t(a.size()+1)<<16)|code);w.insert(w.end(),a);}
+ std::vector<uint32_t> finish(){w[3]=next;return std::move(w);}
+};
+enum Bank{Temp,Out,PA,SA,GPI,ROM};
+struct Ref{Bank bank;unsigned base;};
+Ref reg(unsigned bank,unsigned n,bool ext=false,bool dest=false,unsigned bits=6,bool doubled=true){
+ if(ext){need(!dest&&bank==1&&n<4);return {ROM,n};}
+ need(!dest||bank!=3);
+ if(bank==0&&n>=(1u<<bits)-4)return {GPI,4*(n-((1u<<bits)-4))};
+ return {Bank(bank),doubled?2*n:n};
+}
+// USSE swizzle encodings from the public architecture notes.
+constexpr unsigned tab4[16][4]={
+ {0,0,0,0},{1,1,1,1},{2,2,2,2},{3,3,3,3},{0,1,2,3},{1,2,3,3},{0,1,2,2},{0,0,1,2},
+ {0,1,0,1},{0,1,3,2},{2,0,1,3},{2,3,2,3},{1,2,0,2},{0,0,1,1},{0,2,3,3},{0,1,2,5}};
+constexpr unsigned tab3[16][4]={
+ {0,0,0,0},{1,1,1,0},{2,2,2,0},{3,3,3,0},{0,1,2,0},{1,2,3,0},{0,0,1,0},{0,1,0,0},
+ {1,1,0,0},{1,1,2,0},{2,0,1,0},{0,2,1,0},{1,2,0,0},{2,1,0,0},{2,2,1,0},{0,1,5,0}};
+constexpr unsigned ext3[11][4]={
+ {0,1,1,0},{1,0,1,0},{0,0,2,0},{1,0,0,0},{0,1,4,0},{0,5,4,0},{4,4,4,0},{5,5,5,0},{7,7,7,0},{6,6,6,0},{0,4,4,0}};
+constexpr unsigned ext4[16][4]={
+ {1,2,0,3},{2,3,0,1},{0,2,3,1},{1,1,3,3},{3,1,2,3},{3,2,3,2},{0,1,2,0},{2,2,3,3},
+ {0,3,2,0},{1,1,1,0},{1,1,1,2},{0,2,1,3},{0,0,0,1},{2,1,0,3},{1,1,2,2},{2,2,2,1}};
+unsigned sw(unsigned code,bool ext,bool vec4,unsigned lane){
+ need(code<16&&lane<4);
+ if(ext&&!vec4){need(code<11);return ext3[code][lane];}
+ return (vec4?(ext?ext4:tab4):tab3)[code][lane];
+}
+struct Lower {
+ Writer s;
+ Id main,ext,vt,ft,ut,v2,v4,fn,uv,out,image,sampled,tex0,tex1,sptr,block,bptr,ptr,uniform;
+ std::array<Id,4> constants{},indices{};
+ std::array<Id,16> uniformIndex{};
+ std::array<std::array<Id,256>,5> state{};
+ std::array<Id,4> color{};
+ bool sampledDependent=false,waiting=false,finished=false;
+ unsigned words;
+ explicit Lower(unsigned n):words(n){
+   main=s.id();ext=s.id();vt=s.id();ft=s.id();ut=s.id();v2=s.id();v4=s.id();fn=s.id();uv=s.id();out=s.id();
+   image=s.id();sampled=s.id();tex0=s.id();tex1=s.id();sptr=s.id();block=s.id();bptr=s.id();ptr=s.id();uniform=s.id();
+   auto inPtr=s.id(),outPtr=s.id(),vecPtr=s.id();
+   for(auto& c:constants)c=s.id();for(auto& i:indices)i=s.id();for(auto& i:uniformIndex)i=s.id();
+   s.op(17,{1});s.op(11,{ext,0x4c534c47,0x6474732e,0x3035342e,0});s.op(14,{0,1});
+   s.op(15,{4,main,0x6e69616d,0,uv,out});s.op(16,{main,7});
+   s.op(71,{uv,30,0});s.op(71,{out,30,0});s.op(71,{tex0,34,0});s.op(71,{tex0,33,0});s.op(71,{tex1,34,0});s.op(71,{tex1,33,1});
+   s.op(71,{block,2});for(unsigned i=0;i<n/4;++i)s.op(72,{block,i,35,64+16*i});
+   s.op(19,{vt});s.op(22,{ft,32});s.op(21,{ut,32,0});s.op(23,{v2,ft,2});s.op(23,{v4,ft,4});s.op(33,{fn,vt});
+   const float values[]{0,1,2,.5f};for(unsigned i=0;i<4;++i){s.op(43,{ft,constants[i],std::bit_cast<uint32_t>(values[i])});s.op(43,{ut,indices[i],i});}
+   // Each member is a vec4 at an explicit Vulkan push-constant offset.
+   if(n==4)s.op(30,{block,v4});else if(n==8)s.op(30,{block,v4,v4});else if(n==12)s.op(30,{block,v4,v4,v4});else need(false);
+   s.op(32,{bptr,9,block});s.op(32,{ptr,9,v4});s.op(59,{bptr,uniform,9});
+   s.op(25,{image,ft,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{sptr,0,sampled});
+   s.op(32,{inPtr,1,v2});s.op(32,{outPtr,3,v4});s.op(59,{inPtr,uv,1});s.op(59,{outPtr,out,3});s.op(59,{sptr,tex0,0});s.op(59,{sptr,tex1,0});
+   s.op(54,{vt,main,0,fn});s.op(248,{s.id()});
+   for(unsigned i=0;i<n/4;++i){auto p=s.id(),v=s.id();s.op(65,{ptr,p,uniform,indices[i]});s.op(61,{v4,v,p});
+     for(unsigned j=0;j<4;++j)state[SA][4*i+j]=extract(v,j);}
+   auto tc=s.id(),t=s.id(),sample=s.id();s.op(61,{v2,tc,uv});s.op(61,{sampled,t,tex0});s.op(87,{v4,sample,t,tc});
+   for(unsigned i=0;i<4;++i)state[PA][i]=extract(sample,i);
+ }
+ Id extract(Id v,unsigned i){auto r=s.id();s.op(81,{ft,r,v,i});return r;}
+ Id unary(unsigned op,Id a){auto r=s.id();s.op(op,{ft,r,a});return r;}
+ Id binary(unsigned op,Id a,Id b){auto r=s.id();s.op(op,{ft,r,a,b});return r;}
+ Id glsl(unsigned op,Id a){auto r=s.id();s.op(12,{ft,r,ext,op,a});return r;}
+ Id fma(Id a,Id b,Id c){auto r=s.id();s.op(12,{ft,r,ext,50,a,b,c});return r;}
+ Id read(Ref r,unsigned lane,bool half=false){
+   if(lane>=4){need(lane<8);return constants[lane-4];}
+   Id id=0;
+   if(r.bank==ROM){need(!half&&lane<2);constexpr unsigned rom[4][2]={{0,0},{0,1},{1,0},{1,1}};id=constants[rom[r.base][lane]];}
+   else{need(r.base+lane<256&&(!half||r.bank==GPI));id=state[r.bank][r.base+lane];}
+   need(id!=0);return half?unary(116,id):id;
+ }
+ Id mod(Id a,unsigned m){if(m&2)a=glsl(4,a);if(m&1)a=unary(127,a);return a;}
+ void write(Ref r,unsigned mask,const std::array<Id,4>& v,bool half=false){
+   need(r.bank!=SA&&r.bank!=ROM);
+   for(unsigned i=0;i<4;++i)if(mask&(1u<<i)){
+     need(v[i]&&r.base+i<256);
+     if(half&&r.bank==PA){need(!r.base);color[i]=unary(116,v[i]);}
+     else {need(!half||r.bank==GPI);state[r.bank][r.base+i]=half?unary(116,v[i]):v[i];}
+   }
+   if(half&&r.bank==PA){for(auto i:color)need(i);finished=true;}
+ }
+ void nmad(uint64_t w,bool half){
+   constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(3ull<<53)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(15ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<37)|(1ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(127ull<<15)|(7ull<<12)|(63ull<<6)|63ull;
+   need(!(w&~allowed));auto d=reg(f(w,32,2),f(w,22,6),f(w,51,1),true);
+   auto a=reg(f(w,30,2),f(w,6,6),f(w,49,1)),b=reg(f(w,28,2),f(w,0,6),f(w,48,1));
+   unsigned mask=f(w,39,4),op=f(w,12,3),full=f(w,15,7)|(f(w,34,2)<<7)|(f(w,50,1)<<9)|(f(w,53,2)<<10);
+   need(mask&&op<=2&&(half||d.bank==GPI||!(mask&12)));std::array<Id,4> result{};
+   for(unsigned i=0;i<4;++i)if(mask&(1u<<i)){
+     auto x=mod(read(a,(full>>(3*i))&7,half),f(w,37,2));auto y=read(b,tab4[f(w,44,4)][i],half);if(f(w,36,1))y=glsl(4,y);
+     result[i]=op==2?binary(131,x,glsl(8,y)):binary(op?129:133,x,y);
+   }write(d,mask,result,half);
+ }
+ void mad(uint64_t w){
+   need(!f(w,56,3)&&f(w,53,1)&&!f(w,44,2)&&!f(w,50,1));
+   bool vec4=f(w,52,1);
+   auto d=reg(f(w,32,2),f(w,22,6),f(w,51,1),true),a=Ref{GPI,4*f(w,28,2)},b=reg(f(w,30,2),f(w,0,6),f(w,49,1)),c=Ref{GPI,4*f(w,12,2)};
+   unsigned mask=f(w,39,4);need(mask&&(vec4||!(mask&8)));std::array<Id,4> v{};
+   for(unsigned i=0;i<4;++i)if(mask&(1u<<i)){
+     auto x=mod(read(a,sw(f(w,18,4),f(w,34,1),vec4,i)),2*f(w,46,1)+f(w,11,1));
+     auto y=mod(read(b,sw(f(w,6,4),f(w,10,1),vec4,i)),2*f(w,37,1)+f(w,38,1));
+     auto z=mod(read(c,sw(f(w,14,4),f(w,54,1),vec4,i)),2*f(w,35,1)+f(w,36,1));
+     v[i]=fma(x,y,z);
+   }write(d,mask,v);
+ }
+ void mad2(uint64_t w){
+   constexpr uint64_t allowed=(1ull<<58)|(1ull<<55)|(1ull<<53)|(1ull<<52)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(7ull<<45)|(1ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<37)|(3ull<<35)|(1ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(3ull<<20)|(3ull<<18)|(63ull<<12)|(63ull<<6)|63ull;
+   need(!(w&~allowed)&&f(w,58,1));auto d=reg(f(w,32,2),f(w,22,6),false,true);
+   auto a=reg(f(w,34,1)?2:0,f(w,12,6)),b=reg(f(w,30,2),f(w,6,6),f(w,49,1)),c=reg(f(w,28,2),f(w,0,6),f(w,48,1));
+   unsigned sw0=f(w,18,2)|f(w,53,1)<<2,sw1=f(w,20,2)|f(w,44,1)<<2,sw2=f(w,45,3);
+   constexpr unsigned t0[8][4]={{0,0,0,0},{1,1,1,1},{2,2,2,2},{3,3,3,3},{0,1,2,3},{1,2,0,3},{0,1,3,3},{2,3,0,1}};
+   constexpr unsigned t1[8][4]={{0,0,0,0},{1,1,1,1},{2,2,2,2},{3,3,3,3},{0,1,2,3},{0,1,1,2},{1,1,3,3},{3,1,2,3}};
+   constexpr unsigned t2[8][4]={{0,0,0,0},{1,1,1,1},{2,2,2,2},{3,3,3,3},{0,1,2,3},{0,2,3,3},{0,0,1,2},{0,1,2,2}};
+   unsigned m=f(w,39,4),mask=d.bank==GPI?m:((m&1)?3:0)|((m&4)?12:0);need(mask);
+   std::array<Id,4> v{};for(unsigned i=0;i<4;++i)if(mask&(1u<<i)){
+     auto x=mod(read(a,t0[sw0][i],true),2*f(w,50,1));auto y=mod(read(b,t1[sw1][i],true),f(w,37,2));auto z=mod(read(c,t2[sw2][i],true),f(w,35,2));v[i]=fma(x,y,z);
+   }write(d,mask,v,true);
+ }
+ void pack(uint64_t w){
+   constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+   need(!(w&~allowed)&&f(w,41,3)==6&&f(w,34,4)==15&&(f(w,38,3)==6||f(w,38,3)==5));
+   auto d=reg(f(w,32,2),f(w,21,7),false,true,7,false);
+   auto a=reg(f(w,30,2),f(w,8,6)),b=reg(f(w,28,2),f(w,1,6));
+   need(a.bank!=GPI&&b.bank!=GPI&&a.bank==b.bank);
+   unsigned sel[4]={2*f(w,7,1)+f(w,0,1),f(w,16,2),f(w,14,2),f(w,19,2)};
+   std::array<Id,4> v{};for(unsigned i=0;i<4;++i)v[i]=sel[i]<2?read(a,sel[i]):read(b,sel[i]-2);
+   bool half=f(w,38,3)==5;need(half?d.bank==PA&&d.base==0:d.bank==GPI);write(d,15,v,half);
+ }
+ void sample(const Program& p,uint64_t w){
+   auto q=decode_dependent_sample(p,w);need(bool(q)&&q->unit==1&&q->primaryDestination&&q->destination==0&&q->coordinate.bank==SampleBank::Primary&&q->lodMode==0&&!sampledDependent);
+   auto x=read({PA,q->coordinate.word},0),y=read({PA,q->coordinate.word},1),coord=s.id(),t=s.id(),v=s.id();
+   s.op(80,{v2,coord,x,y});s.op(61,{sampled,t,tex1});s.op(87,{v4,v,t,coord});
+   for(unsigned i=0;i<4;++i){auto id=extract(v,i);if(q->halfResult)color[i]=unary(116,id);else state[PA][i]=id;}
+   sampledDependent=true;waiting=true;if(q->halfResult)finished=true;
+ }
+ std::vector<uint32_t> finish(){need(sampledDependent&&!waiting&&finished);for(auto i:color)need(i);auto v=s.id();s.op(80,{v4,v,color[0],color[1],color[2],color[3]});s.op(62,{out,v});s.op(253,{});s.op(56,{});return s.finish();}
+};
+}
+std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p){
+ try{
+   std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+   std::array<uint8_t,32> q{};q[0]=1;q[1]=3;q[2]=1;q[3]=3;auto qHalf=q;qHalf[2]=2;
+   need(p.flags==0x00180805u&&p.minor>=5&&p.interface==iface&&(p.samplerQuery==q||p.samplerQuery==qHalf)&&p.texunits==33&&
+     p.defaultUniformBase==0&&(p.defaultUniformWords==4||p.defaultUniformWords==8||p.defaultUniformWords==12)&&
+     !p.secondary.empty()&&p.primary.size()>=3&&p.primary.size()<=128&&p.primary.front()==0xfa44070000000000ull);
+   bool units[2]{};unsigned uniformMask=0;
+   for(auto& a:p.parameters){if(a.category==2){need(a.resource<2&&a.arraySize==1&&!units[a.resource]);units[a.resource]=true;}
+     else{need(a.category==1&&!a.type&&a.components==4&&a.container==14&&a.arraySize==1&&a.resource%4==0&&a.resource<p.defaultUniformWords);unsigned bit=1u<<(a.resource/4);need(!(uniformMask&bit));uniformMask|=bit;}}
+   need(units[0]&&units[1]&&uniformMask==(1u<<(p.defaultUniformWords/4))-1);
+   (void)prepare_secondary_uniforms(p);
+   Lower l(p.defaultUniformWords);
+   for(size_t pc=1;pc<p.primary.size();++pc){
+     auto w=p.primary[pc];if(w==0xf920000000000000ull||w==0xf920080000000000ull){need(l.waiting);l.waiting=false;continue;}
+     need(!l.waiting&&!l.finished);
+     switch(w>>59){case 1:l.nmad(w,false);break;case 2:l.nmad(w,true);break;case 3:l.mad(w);break;case 0:l.mad2(w);break;case 8:l.pack(w);break;case 28:l.sample(p,w);break;default:need(false);}
+   }
+   return l.finish();
+ }catch(const Unsupported&){return {};}catch(const UsseContextUnsupported&){return {};}catch(const std::runtime_error&){return {};}
+}
+}
