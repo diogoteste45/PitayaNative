@@ -83,15 +83,17 @@ std::string compatibility_report(VitaModule& module){
  // Inspect only valid embedded GXP headers, bounded to 256 candidates and 64 MiB.
  uint64_t candidates=0,valid=0,rejected=0,translated=0,failed=0,scanned=0;
  std::map<unsigned,uint64_t> candidateOpcodes,firstRejected;uint64_t contextualFailures=0;
+ std::map<std::string,uint64_t> contextReasons;std::ostringstream shaderRows;
  for(auto& region:module.image.regions){
    for(size_t i=0;i+4<=region.data.size()&&scanned<64*1024*1024&&candidates<256;i+=4,scanned+=4){
      auto* p=region.data.data()+i;if(p[0]!='G'||p[1]!='X'||p[2]!='P'||p[3])continue;
      ++candidates;
      try{
        auto shader=gxm::parse_gxp(std::span<const uint8_t>(p,region.data.size()-i));++valid;
-       try{gxm::translate_spirv(shader);++translated;}
-       catch(const gxm::UsseUnsupported& e){++failed;++firstRejected[e.opcode];for(auto w:shader.primary)++candidateOpcodes[unsigned(w>>59)];for(auto w:shader.secondary)++candidateOpcodes[unsigned(w>>59)];}
-       catch(const std::exception&){++failed;++contextualFailures;for(auto w:shader.primary)++candidateOpcodes[unsigned(w>>59)];for(auto w:shader.secondary)++candidateOpcodes[unsigned(w>>59)];}
+       try{gxm::translate_spirv(shader);++translated;shaderRows<<valid<<"\t"<<((shader.flags&1)?"fragment":"vertex")<<"\ttranslated\t-\n";}
+       catch(const gxm::UsseUnsupported& e){++failed;++firstRejected[e.opcode];shaderRows<<valid<<"\t"<<((shader.flags&1)?"fragment":"vertex")<<"\topcode\t"<<e.opcode<<":"<<e.index<<"\n";for(auto w:shader.primary)++candidateOpcodes[unsigned(w>>59)];for(auto w:shader.secondary)++candidateOpcodes[unsigned(w>>59)];}
+       catch(const gxm::UsseContextUnsupported& e){++failed;++contextualFailures;auto reason=gxm::context_name(e.category);++contextReasons[reason];shaderRows<<valid<<"\t"<<((shader.flags&1)?"fragment":"vertex")<<"\tcontext\t"<<reason<<"\n";for(auto w:shader.primary)++candidateOpcodes[unsigned(w>>59)];for(auto w:shader.secondary)++candidateOpcodes[unsigned(w>>59)];}
+       catch(const std::exception&){++failed;++contextualFailures;++contextReasons["other"];shaderRows<<valid<<"\tunknown\tcontext\tother\n";for(auto w:shader.primary)++candidateOpcodes[unsigned(w>>59)];for(auto w:shader.secondary)++candidateOpcodes[unsigned(w>>59)];}
      }catch(const std::exception&){++rejected;}
    }
  }
@@ -100,6 +102,8 @@ std::string compatibility_report(VitaModule& module){
  for(auto& [opcode,count]:ordered(firstRejected))out<<count<<'\t'<<opcode<<'\n';
  out<<"failed_shader_opcode_count\topcode_class\n";
  for(auto& [opcode,count]:ordered(candidateOpcodes))out<<count<<'\t'<<opcode<<'\n';
+ out<<"gxp_context_count\treason\n";for(auto& [reason,count]:ordered(contextReasons))out<<count<<'\t'<<reason<<'\n';
+ out<<"gxp_ordinal\tstage\tstatus\tcategory\n"<<shaderRows.str();
  out<<"gxp_scope=first rejected instruction per shader; contextual failures separate; all classes in failed programs are not individually proven unsupported; external assets not scanned\n";
  return out.str();
 }

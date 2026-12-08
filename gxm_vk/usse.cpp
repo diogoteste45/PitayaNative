@@ -84,12 +84,12 @@ static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
  if(texture_fragment(p)){
-  if(p.primary.size()!=1||p.primary[0]!=0xfa44070000000000ull)throw std::runtime_error("unsupported non-dependent sample primary stream");
+  if(p.primary.size()!=1||p.primary[0]!=0xfa44070000000000ull)throw UsseContextUnsupported(UsseContext::sample_stream);
   return texture_shader(true);
  }
- if(!p.secondary.empty())throw std::runtime_error("USSE secondary programs unsupported");
- if(frag){if(!p.parameters.empty())throw std::runtime_error("USSE fragment inputs/uniforms unsupported");}
- else if(!uv){if(p.parameters.size()!=1||p.parameters[0].category!=0||p.parameters[0].type!=0||p.parameters[0].components!=4||p.parameters[0].resource!=0||p.parameters[0].arraySize!=1)throw std::runtime_error("USSE vertex interface requires PA0 float4");}
+ if(!p.secondary.empty())throw UsseContextUnsupported(UsseContext::secondary_program);
+ if(frag){if(!p.parameters.empty())throw UsseContextUnsupported(UsseContext::fragment_interface);}
+ else if(!uv){if(p.parameters.size()!=1||p.parameters[0].category!=0||p.parameters[0].type!=0||p.parameters[0].components!=4||p.parameters[0].resource!=0||p.parameters[0].arraySize!=1)throw UsseContextUnsupported(UsseContext::vertex_interface);}
  bool phase=false,moved=false,emit=false,ended=false;std::array<float,4> color{};
  for(size_t i=0;i<p.primary.size();++i){auto w=p.primary[i];
    if(ended)bad(i,w,"instruction after END");
@@ -110,7 +110,7 @@ static std::vector<uint32_t> translate_impl(const Program& p){
      if(w&(1ull<<50))ended=true;
    }moved=true;
  }
- if(!phase||!moved||(!frag&&!emit))throw std::runtime_error("incomplete USSE shader");
+ if(!phase||!moved||(!frag&&!emit))throw UsseContextUnsupported(UsseContext::incomplete_program);
  return uv?texture_shader(false):shader(frag,color);
 }
 std::vector<uint32_t> translate_spirv(const Program& p){return translate_impl(p);}
