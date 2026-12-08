@@ -1,6 +1,7 @@
 #include "local_guest.hpp"
 #include <iostream>
 #include <array>
+#include <string_view>
 using namespace pitaya;
 using namespace pitaya::engine;
 int main(){
@@ -76,6 +77,9 @@ int main(){
  m.image.regions.push_back({0x11a00,5,{0x04,0x0b,0xd0,0xec,0x04,0x0b,0xc1,0xec,0x1e,0xff,0x2f,0xe1}});
  // VFP signed/unsigned conversions, NaN/saturation and overlapping NEON lanes.
  {Region region{0x11b00,5,{}};for(uint16_t h:{0xee00,0x0a10,0xeeb8,0x0a40,0xee10,0x1a10,0xee00,0x2a90,0xeef8,0x0ae0,0xee10,0x3a90,0xee01,0x4a10,0xeebc,0x1ac1,0xee11,0x5a10,0xee01,0x6a90,0xeefd,0x1ae1,0xee11,0x7a90,0xee02,0x0a10,0xeeb8,0x3b42,0xeebc,0x2bc3,0xee12,0x8a10,0xee02,0x6a10,0xeeb7,0x3ac2,0xeeb7,0x2bc3,0xee12,0x9a10,0xeea8,0x2b10,0xffbb,0x86c8,0xffbb,0x87c8,0xf90a,0x8a8f,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
+ // Independent ARM allocation/free callbacks: return userData and record size/pointer.
+ m.image.regions.push_back({0x11c00,5,{0x00,0x10,0x80,0xe5,0x1e,0xff,0x2f,0xe1}});
+ m.image.regions.push_back({0x11d00,5,{0x04,0x10,0x80,0xe5,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -244,6 +248,59 @@ int main(){
  if(k.display.frames.load()!=0)return 108;
  if(invoke(0x828c68e8,{p0})||invoke(0x828c68e8,{p1})||invoke(0xb627de66,{}))return 109;
  k.memory.release(p0);k.memory.release(p1);
+ }
+ // Packed/tiled depth surface setup and validation, not a rendered frame.
+ {auto& k=b.kernel;auto params=k.memory.allocate(20,4),desc=k.memory.allocate(20,4);
+ constexpr unsigned stride=960,height=544,bytes=stride*height*4;auto data=k.memory.allocate(bytes,4096);
+ auto put=[&](uint32_t p,uint32_t v){auto dst=k.memory.view(p,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,6> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(params+4,2);put(params+16,0x1000000);
+ if(invoke(0xb0f1e4ec,{params})||invoke(0xc61e34fc,{data,bytes,3}))return 110;
+ if(invoke(0xca9d41d1,{desc,0x1266000,0x11000,stride,data,0})||readWord(desc+4)!=data||readWord(desc+12)!=0x3f800000u)return 111;
+ if(invoke(0xca9d41d1,{desc,0x1266000,0x11000,959,data,0})!=0x805b0003u||invoke(0xca9d41d1,{desc,0x1266000,0x11000,stride,data+bytes,0})!=0x805b0004u)return 112;
+ if(invoke(0x32f280f0,{desc,0x3f000000})||readWord(desc+12)!=0x3f000000u)return 113;
+ if(invoke(0x828c68e8,{data})||invoke(0xb627de66,{}))return 114;
+ k.memory.release(data);
+ }
+ // Actual nested guest allocator/free callbacks, not an HLE fake success.
+ {auto& k=b.kernel;auto params=k.memory.allocate(20,4),pp=k.memory.allocate(68,4),out=k.memory.allocate(4,4),obj=k.memory.allocate(64,8);
+ auto data=k.memory.allocate(12288,4096);
+ auto put=[&](uint32_t p,uint32_t v){auto dst=k.memory.view(p,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(params+4,1);put(params+16,0x40000);
+ if(invoke(0xb0f1e4ec,{params}))return 115;
+ put(pp,obj);put(pp+4,0x11c00);put(pp+8,0x11d00);
+ for(unsigned i=0;i<3;++i){unsigned off=i==0?20:i==1?36:56;put(pp+off,data+i*4096);put(pp+off+4,4096);}
+ if(invoke(0x5032658,{pp,out})||readWord(out)!=obj||readWord(obj)!=64)return 116;
+ if(invoke(0x96a7e6dd,{obj})!=obj||invoke(0xeaa5b100,{obj})||readWord(obj+4)!=obj)return 117;
+ if(invoke(0xeaa5b100,{obj})!=0x805b0004u||invoke(0xb627de66,{}))return 118;
+ k.memory.release(data);k.memory.release(obj);
+ }
+ // GXP metadata accepts a bounded original container, rejects malformed
+ // headers, and reports the actual default uniform count, not shader support.
+ {auto& k=b.kernel;auto p=k.memory.allocate(156,4);
+ auto put=[&](uint32_t at,uint32_t v){auto dst=k.memory.view(at,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(p,0x00505847);put(p+4,0x0501);put(p+8,156);put(p+100,16);
+ if(invoke(0xed8b6c69,{p})||invoke(0x8fa3f9c3,{p})!=64)return 119;
+ put(p+8,32);if(invoke(0xed8b6c69,{p})!=0x805b0008u||invoke(0x8fa3f9c3,{p}))return 120;
+ if(invoke(0xed8b6c69,{0})!=0x805b0004u)return 121;
+ }
+ // RTC parse, touch geometry, byte order, IPv4 and independent errno.
+ {auto& k=b.kernel;auto out=k.memory.allocate(64,8),str=k.memory.allocate(64,4);
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(k.imports.invoke(nid,args));};
+ auto set=[&](std::string_view value){auto p=k.memory.view(str,64);std::fill(p.begin(),p.end(),0);std::copy(value.begin(),value.end(),p.begin());};
+ set("1970-01-01T01:00:00.123456+01:00");
+ if(invoke(0x2d18aeec,{out,str}))return 122;
+ uint64_t tick=readWord(out)|(uint64_t(readWord(out+4))<<32);if(tick!=62135596800123456ULL)return 123;
+ set("2023-02-29T00:00:00Z");if(invoke(0x2d18aeec,{out,str})!=0x80251080u)return 124;
+ if(invoke(0x0572eddc,{out}))return 125;
+ if(invoke(0x10a2ca25,{1,out})||readWord(out)!=(108u<<16)||invoke(0x10a2ca25,{2,out})!=0x80350001u)return 126;
+ if(invoke(0x9fa3207b,{0x1234})!=0x3412)return 127;
+ set("192.0.2.1");if(invoke(0xd5eeb048,{2,str,out})!=1||readWord(out)!=0x010200c0u)return 128;
+ auto err=invoke(0xe37f34aa,{});if(!err||err==invoke(0x9e248b76,{}))return 129;
+ set("256.0.0.1");if(invoke(0xd5eeb048,{2,str,out})!=0x80410116u||readWord(err)!=22)return 130;
+ if(invoke(0x5795e898,{}))return 131;
  }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;

@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <array>
+#include <optional>
 namespace pitaya::hle {
 // A deliberately restricted, single-context GXM command capture backend.
 // Guest render target memory is not updated; only host presentation is supported.
@@ -16,19 +17,27 @@ class Gxm {
  bool initialized=false,scene=false,ended=false;
  struct InitConfig {uint32_t flags=0,pending=0,callback=0,dataSize=0,parameterBytes=0;};
  InitConfig init;
+ bool patcherBusy=false;
+ uint32_t patcherUser=0,patcherHostFree=0;
+ std::array<uint32_t,6> patcherBuffers{};
  struct Mapping {uint32_t size,attributes,offset;};
  std::array<std::map<uint32_t,Mapping>,3> mappings; // data, vertex USSE, fragment USSE
  std::array<uint32_t,3> nextUsseOffset{0,4096,4096};
  struct ColorSurface {uint32_t address,width,height,stride;};
  std::map<uint32_t,ColorSurface> colorSurfaces;
- struct DepthSurface {uint32_t address,stride;float clear=1.f;};
+ struct DepthSurface {uint32_t address,stride,format,layout;float clear=1.f;};
  std::map<uint32_t,DepthSurface> depthSurfaces;
  uint32_t sceneDepth=0,depthCompare=1;bool depthWrite=true;
  std::map<uint32_t,gxm::Program> programs;
  std::map<uint32_t,uint32_t> programAddresses;
  std::map<uint32_t,gxm::Parameter> uniformParameters;
  std::set<uint32_t> matrixPrograms;
- uint32_t defaultUniform=0;
+ uint32_t defaultUniform=0,fragmentUniform=0,cullMode=0,stencilRef=0;
+ std::array<uint32_t,6> stencil{0x0e000000,0,0,0,255,255};
+ struct Ring {uint32_t address=0,size=0,used=0;};
+ std::array<Ring,2> uniformRings;
+ std::map<uint32_t,uint32_t> uniformSizes;
+ uint64_t heartbeatCount=0;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
  std::set<uint32_t> syncs,texturedFragments;
  std::map<uint32_t,uint32_t> strides;
@@ -37,6 +46,7 @@ class Gxm {
  void put(uint32_t p,uint32_t x);
  uint32_t handle();
 public:
+ std::function<std::optional<uint32_t>(uint32_t,std::array<uint32_t,4>)> guestCallback;
  std::filesystem::path shaderCache;
  unsigned shaderHits=0,shaderMisses=0;
  gxm::Draw draw;

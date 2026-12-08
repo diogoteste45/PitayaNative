@@ -25,6 +25,27 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
  }
  return status;
 }
+std::optional<uint32_t> Bridge::invoke_guest_callback(uint32_t address,std::array<uint32_t,4> args){
+ // Local nested guest call, on the calling guest thread/TLS, with an
+ // independent bounded stack and architectural register context.
+ static thread_local bool active=false;
+ if(!localGuest||!address||active||exited)return {};
+ struct Scope {bool& active;~Scope(){active=false;}} scope{active};
+ active=true;constexpr size_t stackBytes=64*1024;
+ uint32_t stack=0;auto oldNid=threadLastNid,oldLibrary=threadLastLibrary;
+ std::optional<uint32_t> result;
+ try{
+   stack=kernel.memory.allocate(stackBytes,16);
+   uint32_t regs[16]{},flags=0;std::copy(args.begin(),args.end(),regs);
+   regs[13]=stack+stackBytes-16;regs[14]=0xffffffffu;
+   int status=execute(regs,&flags,1000000,address);
+   if(status==0)result=regs[0];
+   else record("[CALLBACK] guest callback failed status="+std::to_string(status));
+ }catch(const std::exception&){record("[CALLBACK] stack or execution failure");}
+ if(stack)kernel.memory.release(stack);
+ threadLastNid=oldNid;threadLastLibrary=oldLibrary;
+ return result;
+}
 uint32_t Bridge::allocate_module_tls(){
  if(!moduleTlsSize)return 0;
  auto p=kernel.memory.allocate(moduleTlsSize,16);
@@ -179,7 +200,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);
-  switch(nid){case 0x52315AD7:case 0x8FFFF5A8:case 0x1DD808D1:extra=2;break;case 0x61C4AAC4:extra=3;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:case 0xDA6EC8EF:case 0xB84EF718:case 0x48C7EAE6:extra=1;break;}
+  switch(nid){case 0x52315AD7:case 0x8FFFF5A8:case 0x1DD808D1:extra=2;break;case 0x61C4AAC4:extra=3;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB8645A9A:case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:case 0xDA6EC8EF:case 0xB84EF718:case 0x48C7EAE6:extra=1;break;}
   try{for(unsigned i=0;i<extra;++i){if(uint64_t(r[13])+4*i>UINT32_MAX)return -2;auto b=self.kernel.memory.view(r[13]+4*i,4);for(unsigned j=0;j<4;++j)args[4+i]|=uint32_t(b[j])<<(8*j);}}
   catch(const std::exception&){return -2;}
   if(nid==0xA604764A||nid==0x99BA173E){self.record("[HLE] call sceIoLseek");auto result=uint64_t(self.kernel.seek(args[0],int64_t(uint64_t(args[2])|(uint64_t(args[3])<<32)),args[4]));r[0]=uint32_t(result);r[1]=uint32_t(result>>32);return 0;}

@@ -9,6 +9,7 @@
 #include <ctime>
 #include <system_error>
 #include <cstring>
+#include <arpa/inet.h>
 namespace pitaya::hle {
 namespace {
 int32_t io_error(int e){return int32_t(0x80010000u|uint32_t(e));}
@@ -31,8 +32,14 @@ uint32_t Kernel::errno_slot(){
  auto it=errnoSlots.find(id);if(it!=errnoSlots.end())return it->second;
  auto p=memory.allocate(4,4);try{errnoSlots.emplace(id,p);}catch(...){memory.release(p);throw;}return p;
 }
+uint32_t Kernel::net_errno_slot(){
+ std::lock_guard lk(guard);auto id=std::this_thread::get_id();
+ auto it=netErrnoSlots.find(id);if(it!=netErrnoSlots.end())return it->second;
+ auto p=memory.allocate(4,4);try{netErrnoSlots.emplace(id,p);}catch(...){memory.release(p);throw;}return p;
+}
 void Kernel::clear_thread_errno(){
- std::lock_guard lk(guard);auto it=errnoSlots.find(std::this_thread::get_id());if(it!=errnoSlots.end()){memory.release(it->second);errnoSlots.erase(it);}
+ std::lock_guard lk(guard);
+ for(auto* slots:{&errnoSlots,&netErrnoSlots}){auto it=slots->find(std::this_thread::get_id());if(it!=slots->end()){memory.release(it->second);slots->erase(it);}}
 }
 Kernel::File::~File(){if(fd>=0)::close(fd);}
 namespace {
@@ -209,8 +216,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     {std::lock_guard lk(m->guard);if(m->deleted)return int32_t(0x80028141u);m->deleted=true;m->cv.notify_all();}
     return remove(mutexes,a[0]);
   });
-  bind(0xF51523CB,"_sceDisplaySetFrameBuf",3,[this](auto a)->int32_t{
-    if(a[1]!=1)return int32_t(0x80290006u); // next-frame mode only
+  auto captureDisplay=[this](auto a)->int32_t{
+    if(a[1]>1)return int32_t(0x80290006u);
     if(!a[0]){frame={};return 0;}
     auto desc=memory.view(a[0],24);
     auto word=[&](size_t pos){uint32_t v=0;for(unsigned i=0;i<4;++i)v|=uint32_t(desc[pos+i])<<(8*i);return v;};
@@ -224,6 +231,17 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     Frame next;next.width=width;next.height=height;next.rgba.resize(size_t(width)*height*4);
     for(uint32_t y=0;y<height;++y)std::copy_n(source.data()+size_t(y)*pitch*4,size_t(width)*4,next.rgba.data()+size_t(y)*width*4);
     frame=std::move(next);display.frames++;return 0;
+  };
+  bind(0xF51523CB,"_sceDisplaySetFrameBuf",3,[captureDisplay](auto a)->int32_t{
+    if(a[1]!=1)return int32_t(0x80290006u);
+    return captureDisplay(a);
+  });
+  bind(0x7A410B64,"sceDisplaySetFrameBuf",2,[captureDisplay](auto a){return captureDisplay(a);});
+  bind(0x5795E898,"sceDisplayWaitVblankStart",0,[this](auto)->int32_t{
+    using namespace std::chrono;
+    auto now=steady_clock::now();auto ns=duration_cast<nanoseconds>(now-vblankEpoch).count();
+    auto pulse=ns/1000000000LL*60+(ns%1000000000LL)*60/1000000000LL+1;
+    std::this_thread::sleep_until(vblankEpoch+nanoseconds(pulse/60*1000000000LL+(pulse%60)*1000000000LL/60));return 0;
   });
   bind(0xB6FDE0BA,"sceDisplayGetVcount",0,[this](auto){return int32_t(display.frames.load());});
   bind(0x4B675D05,"sceKernelDelayThread",1,[](auto a){if(a[0]>1000000)return unsupported;std::this_thread::sleep_for(std::chrono::microseconds(a[0]));return 0;});
@@ -240,6 +258,15 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0xBACA6891,"sceKernelGetThreadTLSAddr");
   imports.name(0xB295EB61,"sceKernelGetTLSAddr");
   bind(0xB0F1E4EC,"sceGxmInitialize",1,[this](auto a){return gxm.invoke(0xB0F1E4EC,a);});
+  bind(0xED8B6C69,"sceGxmProgramCheck",1,[this](auto a){return gxm.invoke(0xED8B6C69,a);});
+  bind(0x8FA3F9C3,"sceGxmProgramGetDefaultUniformBufferSize",1,[this](auto a){return gxm.invoke(0x8FA3F9C3,a);});
+  bind(0x0B94C50A,"sceGxmDestroyRenderTarget",1,[this](auto a){return gxm.invoke(0x0B94C50A,a);});
+  bind(0x3D25FCE9,"sceGxmPadHeartbeat",2,[this](auto a){return gxm.invoke(0x3D25FCE9,a);});
+  bind(0xE1CA72AE,"sceGxmSetCullMode",2,[this](auto a){return gxm.invoke(0xE1CA72AE,a);});
+  bind(0x8FA6FE44,"sceGxmSetFrontStencilRef",2,[this](auto a){return gxm.invoke(0x8FA6FE44,a);});
+  bind(0xB8645A9A,"sceGxmSetFrontStencilFunc",7,[this](auto a){return gxm.invoke(0xB8645A9A,a);});
+  bind(0x97118913,"sceGxmReserveVertexDefaultUniformBuffer",2,[this](auto a){return gxm.invoke(0x97118913,a);});
+  bind(0x7B1FABB6,"sceGxmReserveFragmentDefaultUniformBuffer",2,[this](auto a){return gxm.invoke(0x7B1FABB6,a);});
   bind(0xC61E34FC,"sceGxmMapMemory",3,[this](auto a){return gxm.invoke(0xC61E34FC,a);});
   bind(0xFA437510,"sceGxmMapVertexUsseMemory",3,[this](auto a){return gxm.invoke(0xFA437510,a);});
   bind(0x008402C6,"sceGxmMapFragmentUsseMemory",3,[this](auto a){return gxm.invoke(0x008402C6,a);});
@@ -250,6 +277,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0xE84CE5B4,"sceGxmCreateContext",2,[this](auto a){return gxm.invoke(0xE84CE5B4,a);});
   bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});
   bind(0x5032658,"sceGxmShaderPatcherCreate",2,[this](auto a){return gxm.invoke(0x5032658,a);});
+  bind(0xEAA5B100,"sceGxmShaderPatcherDestroy",1,[this](auto a){return gxm.invoke(0xEAA5B100,a);});
+  bind(0x96A7E6DD,"sceGxmShaderPatcherGetUserData",1,[this](auto a){return gxm.invoke(0x96A7E6DD,a);});
   bind(0x277794C4,"sceGxmProgramFindParameterByName",2,[this](auto a){return gxm.invoke(0x277794C4,a);});
   bind(0x06FF9151,"sceGxmProgramGetParameter",2,[this](auto a){return gxm.invoke(0x06FF9151,a);});
   bind(0xD5D5FCCD,"sceGxmProgramGetParameterCount",1,[this](auto a){return gxm.invoke(0xD5D5FCCD,a);});
@@ -475,6 +504,40 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto tz=int32_t(a[1]);if(tz< -1440||tz>1440)return invalid;
     auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     return rtcDate(a[0],us/1000000+int64_t(tz)*60,uint32_t(us%1000000));
+  });
+  bind(0x0572EDDC,"sceRtcGetCurrentClockLocalTime",1,[this](auto a)->int32_t{
+    if(!a[0])return int32_t(0x80251001u);
+    std::array<uint32_t,2> utc{a[0],0};return imports.invoke(0x70FDE8F1,utc);
+  });
+  bind(0x2D18AEEC,"sceRtcParseRFC3339",2,[this](auto a)->int32_t{
+    constexpr int32_t bad=int32_t(0x80251080u),ptr=int32_t(0x80251001u);
+    if(!a[0]||!a[1])return ptr;
+    std::string s;try{s=guest_string(a[1]);memory.view(a[0],8);}catch(...){return ptr;}
+    if(s.size()<20||s.size()>40||s[4]!='-'||s[7]!='-'||(s[10]!='T'&&s[10]!='t')||s[13]!=':'||s[16]!=':')return bad;
+    auto number=[&](size_t p,unsigned n){int value=0;for(unsigned i=0;i<n;++i){if(p+i>=s.size()||s[p+i]<'0'||s[p+i]>'9')return -1;value=value*10+s[p+i]-'0';}return value;};
+    int y=number(0,4),mo=number(5,2),d=number(8,2),h=number(11,2),mi=number(14,2),sec=number(17,2);
+    using namespace std::chrono;year_month_day dayValue{year(y),month(unsigned(mo)),day(unsigned(d))};
+    if(y<1||!dayValue.ok()||h<0||h>23||mi<0||mi>59||sec<0||sec>59)return bad;
+    size_t i=19;int64_t micros=0;
+    if(s[i]=='.'){++i;unsigned count=0;while(i<s.size()&&s[i]>='0'&&s[i]<='9'){if(count<6)micros=10*micros+s[i]-'0';++count;++i;}if(!count)return bad;while(count++<6)micros*=10;}
+    int zone=0;
+    if(i>=s.size())return bad;
+    if(s[i]=='Z'||s[i]=='z'){if(++i!=s.size())return bad;}
+    else{if((s[i]!='+'&&s[i]!='-')||s.size()!=i+6||s[i+3]!=':')return bad;int zh=number(i+1,2),zm=number(i+4,2);if(zh<0||zh>23||zm<0||zm>59)return bad;zone=(zh*60+zm)*(s[i]=='-'?-1:1);}
+    int64_t secondsValue=duration_cast<seconds>(sys_days(dayValue).time_since_epoch()).count()+h*3600+mi*60+sec-zone*60+62135596800LL;
+    if(secondsValue<0||secondsValue>315537897599LL)return bad;
+    write_le(memory.view(a[0],8),0,uint64_t(secondsValue*1000000+micros),8);return 0;
+  });
+  bind(0x9FA3207B,"sceNetHtons",1,[](auto a){auto x=a[0]&65535u;return int32_t((x>>8)|(x<<8&65535u));});
+  bind(0xE37F34AA,"sceNetErrnoLoc",0,[this](auto){return int32_t(net_errno_slot());});
+  bind(0xD5EEB048,"sceNetInetPton",3,[this](auto a)->int32_t{
+    auto fail=[&](uint32_t e){putword(memory,net_errno_slot(),e);return int32_t(0x80410100u|e);};
+    if(a[0]!=2)return fail(47);
+    if(!a[1]||!a[2])return fail(22);
+    try{auto s=guest_string(a[1]);auto out=memory.view(a[2],4);in_addr address{};
+      if(inet_pton(AF_INET,s.c_str(),&address)!=1)return fail(22);
+      std::memcpy(out.data(),&address,4);return 1;
+    }catch(...){return fail(22);}
   });
   bind(0xA6C36B6A,"sceRtcSetTime64_t",4,[rtcDate](auto a)->int32_t{
     uint64_t sec=uint64_t(a[2])|(uint64_t(a[3])<<32);if(sec>253402300799ULL)return invalid;
@@ -790,6 +853,14 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     write_le(b,0,uint64_t(now),8);if(p.sampling){write_le(b,12,p.points.size(),4);for(size_t i=0;i<p.points.size();++i){auto pt=p.points[i];size_t off=16+i*16;b[off]=pt.id;b[off+1]=pt.force;write_le(b,off+2,pt.x,2);write_le(b,off+4,pt.y,2);}}
     return 1;
+  });
+  bind(0x10A2CA25,"sceTouchGetPanelInfo",2,[this](auto a)->int32_t{
+    if(a[0]>=2||!a[1])return touchInvalid;
+    try{auto out=memory.view(a[1],48);std::fill(out.begin(),out.end(),0);
+      uint16_t geometry[]={0,uint16_t(a[0]?108:0),1919,uint16_t(a[0]?889:1087),0,0,1919,1087};
+      for(unsigned i=0;i<8;++i)write_le(out,2*i,geometry[i],2);
+      out[16]=1;out[17]=128;return 0;
+    }catch(...){return touchInvalid;}
   });
   imports.name(0x169A1D58,"sceTouchRead");
 }

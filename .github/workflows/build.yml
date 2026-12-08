@@ -58,7 +58,14 @@ jobs:
           echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install SDK dependencies (retry transient archive failures)
+        run: |
+          set -e
+          for attempt in 1 2 3; do
+            if sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
       - name: Recompile synthetic ARM ELF on host
         run: |
           cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -106,7 +113,14 @@ jobs:
           echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
           set +o pipefail
           yes | "$MANAGER" --sdk_root="$SDK_ROOT" --licenses
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install SDK dependencies (retry transient archive failures)
+        run: |
+          set -e
+          for attempt in 1 2 3; do
+            if sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
       - name: Recompile synthetic ARM ELF on host
         run: |
           cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release

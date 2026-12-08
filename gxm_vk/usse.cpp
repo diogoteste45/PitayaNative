@@ -63,6 +63,34 @@ bool texture_vertex(const Program& p){
   &&p.parameters[0].category==0&&p.parameters[0].type==0&&p.parameters[0].components==4&&p.parameters[0].resource==0&&p.parameters[0].arraySize==1
   &&p.parameters[1].category==0&&p.parameters[1].type==0&&p.parameters[1].components==4&&p.parameters[1].resource==4&&p.parameters[1].arraySize==1;
 }
+// Recognize an architectural dataflow, not a game-specific byte signature.
+ // In the supported straight-line subset: copy PA texture coordinates to O4,
+ // pack F32 position into an internal vector, then four dot products consume
+ // successive uniform rows and rotate the output mask. The fourth position
+ // component comes from the xyz1 swizzle, not an uninitialized register.
+ static bool repeated_matrix_flow(const Program& p){
+   if(p.primary.size()!=5)return false;
+   if(p.primary.front()!=0xfa44070000000000ull||p.primary.back()!=0xfb275000a0200000ull)return false;
+   auto mv=p.primary[1],pk=p.primary[2],dp=p.primary[3];
+   constexpr uint64_t mvAllowed=(31ull<<59)|(1ull<<55)|(1ull<<43)|(7ull<<40)|(15ull<<35)|(3ull<<32)|(3ull<<30)|(15ull<<24)|(63ull<<18)|(63ull<<6);
+   if((mv&~mvAllowed)||field(mv,59,5)!=7||field(mv,40,3)!=5||field(mv,35,4)!=4||
+      field(mv,32,2)!=1||field(mv,30,2)!=2||field(mv,24,4)!=3||
+      field(mv,18,6)!=2||field(mv,6,6)!=2)return false;
+   // VPCK F32 -> F32, 3 lanes from adjacent PA pairs into a GPI alias.
+   constexpr uint64_t pkAllowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+   unsigned internal=field(pk,21,7);
+   if((pk&~pkAllowed)||field(pk,59,5)!=8||field(pk,41,3)!=6||field(pk,38,3)!=6||
+      field(pk,34,4)!=7||field(pk,32,2)!=0||field(pk,30,2)!=2||field(pk,28,2)!=2||
+      internal<124||field(pk,8,6)!=0||field(pk,1,6)!=1||
+      (field(pk,7,1)*2+field(pk,0,1))!=0||field(pk,16,2)!=1||field(pk,14,2)!=2)return false;
+   // VDP4, external repeat advances SA by four words; mask rotates x/y/z/w.
+   constexpr uint64_t dpAllowed=(31ull<<59)|(1ull<<55)|(1ull<<52)|(3ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(15ull<<18)|(7ull<<15)|(7ull<<12)|(7ull<<9)|(7ull<<6)|63ull;
+   if((dp&~dpAllowed)||field(dp,59,5)!=3||!field(dp,52,1)||field(dp,44,2)!=3||
+      field(dp,39,4)!=1||field(dp,32,2)!=1||field(dp,30,2)!=3||
+      field(dp,28,2)!=internal-124||field(dp,22,6)!=0||field(dp,18,4)!=15||
+      field(dp,15,3)!=3||field(dp,12,3)!=2||field(dp,9,3)!=1||field(dp,6,3)!=0||field(dp,0,6)!=0)return false;
+   return true;
+ }
 bool matrix_vertex(const Program& p){
  // Narrow profile: observed output of the independently authored position3/UV/matrix
  // fixture. Match every instruction and interface field; unknown streams still trap.
@@ -72,6 +100,7 @@ bool matrix_vertex(const Program& p){
  const auto& m=p.parameters[2];
  if(!attr(p.parameters[0],0)||!attr(p.parameters[1],4)||m.category!=1||m.type!=0||m.components!=4||m.container!=14||m.arraySize!=4||m.resource!=0)return false;
  // These are observations from the CI-generated original GXP, not a general opcode table.
+ if(repeated_matrix_flow(p))return true;
  return p.primary==std::vector<uint64_t>{0xfa44070000000000ull,0x38800d2183080080ull,0x40c00d9caf818002ull,0x40c00dbcffb9860eull,0x18b18f80cf491104ull,0x18b18f80cf451102ull,0x18b18181c0011100ull,0x18b18181c042d101ull,0xfb275000a0200000ull};
 }
 bool texture_fragment(const Program& p){

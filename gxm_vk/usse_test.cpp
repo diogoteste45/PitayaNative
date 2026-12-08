@@ -18,6 +18,21 @@ int main(int argc,char** argv){
  auto tvs=translate_spirv(tv),tfs=translate_spirv(tf);if(tvs==vs||tfs==fs)return 6;
  tf.interface[21]=0;try{translate_spirv(tf);return 7;}catch(const std::exception&){}
 
+ // Independently assembled ISA fields for position3/UV/matrix dataflow.
+ Program mv=tv;mv.flags=0x00190000;mv.interface[0]=0x37;mv.parameters.push_back({"transform",1,0,4,14,4,0});
+ auto makeMatrix=[&](unsigned gpi){
+   uint64_t uvCopy=mov(5,0,3,1,2)|(2ull<<18)|(2ull<<6);
+   uint64_t pack=(8ull<<59)|(1ull<<55)|(6ull<<41)|(6ull<<38)|(7ull<<34)|(2ull<<30)|(2ull<<28)|(uint64_t(124+gpi)<<21)|(1ull<<16)|(2ull<<14)|(1ull<<1);
+   uint64_t dot=(3ull<<59)|(1ull<<55)|(1ull<<52)|(3ull<<44)|(1ull<<39)|(1ull<<32)|(3ull<<30)|(uint64_t(gpi)<<28)|(15ull<<18)|(3ull<<15)|(2ull<<12)|(1ull<<9);
+   return std::vector<uint64_t>{0xfa44070000000000ull,uvCopy,pack,dot,0xfb275000a0200000ull};
+ };
+ mv.primary=makeMatrix(1);if(!matrix_vertex(mv))return 14;
+ auto mvs=translate_spirv(mv);if(mvs==tvs||mvs==vs)return 15;
+ mv.primary=makeMatrix(3);if(translate_spirv(mv)!=mvs)return 16;
+ for(auto [index,bit]:{std::pair{1u,18u},std::pair{2u,7u},std::pair{3u,47u},std::pair{3u,44u},std::pair{3u,18u}}){
+   mv.primary=makeMatrix(1);mv.primary[index]^=1ull<<bit;if(matrix_vertex(mv))return 17;
+   try{translate_spirv(mv);return 18;}catch(const std::exception&){}
+ }
  if(vs[0]!=0x07230203||fs[0]!=0x07230203)return 1;
  f.literals[0]=0x3c000000u;if(fs==translate_spirv(f))return 2;
  f.primary[1]|=1ull<<56;try{translate_spirv(f);return 3;}catch(const UsseUnsupported& e){if(e.opcode!=7||e.index!=1||std::string(e.what()).find("0x")!=std::string::npos)return 13;std::cout<<e.what()<<"\n";}
@@ -31,6 +46,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }

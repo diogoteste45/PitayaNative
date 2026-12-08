@@ -21,7 +21,9 @@ class Kernel {
   struct MemBlock {uint32_t address,size,type;};
   std::unordered_map<uint32_t,std::shared_ptr<MemBlock>> blocks;
   std::unordered_map<uint32_t,size_t> heap;
-  std::map<std::thread::id,uint32_t> errnoSlots;
+  std::map<std::thread::id,uint32_t> errnoSlots,netErrnoSlots;
+  uint32_t net_errno_slot();
+  std::chrono::steady_clock::time_point vblankEpoch=std::chrono::steady_clock::now();
   uint32_t errno_slot();
   std::mutex guard;uint32_t next=1;
   bool appUtilInitialized=false,npInitialized=false;
