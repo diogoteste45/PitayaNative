@@ -506,6 +506,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      n.target=0;if(firstError.empty())firstError=e.what();
      if(audit){++audit->rejectedImports;if(owners[i]==0)++audit->mainRejectedImports;if(audit->issues.size()<128)audit->issues.push_back(e.what());}
    }
+   if(audit)audit->bindings.push_back({uint32_t(owners[i]),n.library,n.nid,n.address,n.target,n.variable});
  }}
  if(!firstError.empty())throw std::runtime_error(firstError);
  // A re-export may point to a mapped import stub; follow only resolved edges,

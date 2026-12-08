@@ -68,7 +68,7 @@ std::string loader_rejection(std::string_view e){
  if(!fields.empty())label+="; "+fields;
  return label;
 }
-std::string compatibility_report(VitaModule& module){
+std::string compatibility_report(VitaModule& module,const LinkAudit* audit){
  std::ostringstream out;out<<"pitaya-compat-v1\nloader=ok\n";
  out<<"tls_memory_bytes="<<module.tls.memorySize<<"\ntls_export_count="<<module.tlsExportCount<<"\nexport_hash_records="<<module.exportHashRecords<<"\nexport_alternate_set_records="<<module.exportAlternateSetRecords<<"\ntls_export_opaque="<<module.opaqueTlsExports<<"\ntls_export_validated="<<module.tlsExports.size()<<"\ntls_import_count="<<module.tlsImportCount<<"\n";
  try{
@@ -88,22 +88,42 @@ std::string compatibility_report(VitaModule& module){
  Bridge bridge([](const std::string&){});
  using Key=std::tuple<uint32_t,uint32_t,std::string,std::string>;
  std::map<Key,uint64_t> imports;
- for(auto& n:module.symbols)if(n.imported){
-   std::string name=bridge.kernel.imports.label(n.nid),status="missing";
-   if(n.variable)status=n.target?"variable_supported":"variable_unsupported";
-   else if(n.target)status="linked";
-   else if(auto direct=Bridge::direct_import_status(n.nid))status=direct;
-   else if(bridge.kernel.imports.bound(n.nid))status="hle";
+ auto classify=[&](uint32_t library,uint32_t nid,bool variable,uint32_t target){
+   std::string name=bridge.kernel.imports.label(nid),status="missing";
+   if(variable)status=target?"variable_supported":"variable_unsupported";
+   else if(target)status="linked";
+   else if(auto direct=Bridge::direct_import_status(nid))status=direct;
+   else if(bridge.kernel.imports.bound(nid))status="hle";
    else if(!name.empty())status="stub";
-   if(name.empty()){if(auto info=public_nid(n.library,n.nid))name=info->functionName;else if(n.library==0x5ad9c136u&&n.nid==0xdf084dfau)name="__sce_libcparam";else name="-";}
-   ++imports[{n.library,n.nid,status,name}];
+   if(name.empty()){if(auto info=public_nid(library,nid))name=info->functionName;else if(library==0x5ad9c136u&&nid==0xdf084dfau)name="__sce_libcparam";else name="-";}
+   return Key{library,nid,status,name};
+ };
+ auto category=[](const std::string& status){return status=="hle"?"hle_real":status=="stub"?"stub_generico":status=="stub_offline"?"stub_offline":status=="missing"?"ausente":status=="variable_supported"?"variavel_suportada":status=="variable_unsupported"?"variavel_ausente":"modulo_vinculado";};
+ std::map<std::tuple<uint32_t,uint32_t,uint32_t,bool>,uint32_t> targets;
+ if(audit)for(const auto& entry:audit->bindings)if(entry.owner==0)targets[{entry.library,entry.nid,entry.address,entry.variable}]=entry.target;
+ for(const auto& n:module.symbols)if(n.imported){
+   auto it=targets.find({n.library,n.nid,n.address,n.variable});
+   ++imports[classify(n.library,n.nid,n.variable,it==targets.end()?n.target:it->second)];
  }
  out<<"import_count\tlibrary_nid\tfunction_nid\tstatus\tname\n";
  for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;out<<count<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<status<<'\t'<<name<<'\n';}
  std::map<std::string,uint64_t> totals;
- for(auto& [key,count]:imports){auto& [lib,nid,status,name]=key;std::string category=status=="hle"?"hle_real":status=="stub"?"stub_generico":status=="missing"?"ausente":status=="variable_supported"?"variavel_suportada":status=="variable_unsupported"?"variavel_ausente":"modulo_vinculado";totals[category]+=count;}
+ for(auto& [key,count]:imports){auto& [lib,nid,status,name]=key;totals[category(status)]+=count;}
  for(auto category:{"hle_real","stub_offline","stub_generico","ausente","variavel_suportada","variavel_ausente","modulo_vinculado"})out<<"imports_"<<category<<"="<<totals[category]<<"\n";
- out<<"import_counts_scope=static registrations, not proof of runtime behavior; linked functions separate\n";
+ out<<"import_counts_scope=main image; audited targets when available; bindings not execution\n";
+ if(audit&&!audit->bindings.empty()){
+   std::map<std::pair<uint32_t,std::string>,uint64_t> groupTotals;
+   std::map<std::tuple<uint32_t,uint32_t,uint32_t,std::string>,uint64_t> moduleImports;
+   for(const auto& entry:audit->bindings){
+     auto key=classify(entry.library,entry.nid,entry.variable,entry.target);
+     std::string kind=category(std::get<2>(key));
+     ++groupTotals[{entry.owner,kind}];++moduleImports[{entry.owner,entry.library,entry.nid,kind}];
+   }
+   out<<"module_ordinal\\timport_category\\tcount\n";for(const auto& [key,count]:groupTotals)out<<key.first<<'\t'<<key.second<<'\t'<<count<<'\n';
+   out<<"module_ordinal\\tlibrary_nid\\tsymbol_nid\\timport_category\\tcount\n";
+   for(const auto& [key,count]:moduleImports){auto [owner,lib,nid,kind]=key;out<<owner<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<kind<<'\t'<<count<<'\n';}
+   out<<"group_import_scope=audited entries; link success required before execution\n";
+ }
  out<<"public_nid_library\tlibrary_nid\tfunction_nid\tfunction_name\n";
  for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;if(auto info=public_nid(lib,nid))out<<info->libraryName<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<info->functionName<<'\n';}
  out<<"nid_name_source=VitaSDK vita-headers 3.60 c00157c2; names do not imply implementation\n";
@@ -203,9 +223,9 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    std::string report;LinkAudit audit;
    try{
      auto linked=load_module_group(input,moduleDirectory,&audit);
-     report=compatibility_report(linked)+inventory+"runtime_link_status=linked\nimport_report_image=linked_group\n";
+     report=compatibility_report(module,&audit)+inventory+"runtime_link_status=linked\nimport_report_image=main_with_group_audit\n";
    }catch(const std::exception& e){
-     report=compatibility_report(module)+inventory+"import_report_image=main_only\nruntime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
+     report=compatibility_report(module,&audit)+inventory+"import_report_image=main_with_partial_audit\nruntime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }
    report+="link_audit_scope=checked partial bindings; not a successful group or executed imports\nlink_audit_function_bindings="+std::to_string(audit.functionBindings)+"\nlink_audit_variable_bindings="+std::to_string(audit.variableBindings)+"\nlink_audit_rejected_imports="+std::to_string(audit.rejectedImports)+"\nlink_audit_unavailable_exports="+std::to_string(audit.unavailableExports)+"\nlink_audit_planned_initializers="+std::to_string(audit.plannedInitializers)+"\n";
    report+="link_audit_main_function_bindings="+std::to_string(audit.mainFunctionBindings)+"\nlink_audit_main_variable_bindings="+std::to_string(audit.mainVariableBindings)+"\nlink_audit_main_rejected_imports="+std::to_string(audit.mainRejectedImports)+"\nlibc_param_status="+audit.libcParamStatus+"\n";

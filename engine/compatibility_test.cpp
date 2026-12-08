@@ -25,6 +25,12 @@ int main(){
  pitaya::VitaModule provider;
  provider.image.regions.push_back({0x4000,5,{0x1e,0xff,0x2f,0xe1}});
  provider.symbols.push_back({1,0xdeadbeef,0x4000,false,false});
+ pitaya::LinkAudit partial;
+ partial.bindings.push_back({0,1,0xdeadbeef,0x2000,0x4000,false});
+ partial.bindings.push_back({0,1,0xdeadbeef,0x2004,0x4000,false});
+ partial.bindings.push_back({1,1,0xdeadbeef,0x6000,0x4000,false});
+ auto audited=pitaya::engine::compatibility_report(m,&partial);
+ if(audited.find("imports_modulo_vinculado=3")==std::string::npos||audited.find("imports_ausente=0")==std::string::npos||audited.substr(audited.find("baseline_covered_executable_bytes="),audited.find("import_count\t")-audited.find("baseline_covered_executable_bytes="))!=report.substr(report.find("baseline_covered_executable_bytes="),report.find("import_count\t")-report.find("baseline_covered_executable_bytes=")))return 15;
  auto inventory=pitaya::engine::module_inventory(m,{provider});
  if(inventory.find("2\t0x00000001\t0xdeadbeef\texternal_export_candidate")==std::string::npos||
     inventory.find("0x7205bfdb\tinternal_hle")==std::string::npos||

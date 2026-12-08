@@ -117,7 +117,7 @@ int main(int argc,char** argv){
  VitaModule dataProvider;dataProvider.image.regions.push_back({0x3000,6,std::vector<uint8_t>(8)});dataProvider.symbols.push_back({0x1234,0x4567,0x3000,false,true});
  auto dataLinked=link_modules({dataConsumer,dataProvider});if(dataLinked.image.read32(0x2000)!=0x3004||!dataLinked.stackGuardAddress||dataLinked.image.read32(0x2004)!=dataLinked.stackGuardAddress)return 17;
  LinkAudit audit;try{link_modules({dataConsumer},&audit);return 18;}catch(const std::runtime_error&){}
- if(audit.variableBindings!=1||audit.rejectedImports!=1||audit.issues.size()!=1)return 33;
+ if(audit.variableBindings!=1||audit.rejectedImports!=1||audit.issues.size()!=1||audit.bindings.size()!=2||audit.bindings[0].target||!audit.bindings[1].target)return 33;
  auto cyclic=a;cyclic.symbols.push_back({0x1357,0x2468,cyclic.symbols[0].address,false,false});try{link_modules({cyclic});return 34;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic function re-export")==std::string::npos)return 35;}
  // Mutual function dependencies with only one initializer do not impose
  // an impossible initialization order. Multiple starts in a cycle still reject.
