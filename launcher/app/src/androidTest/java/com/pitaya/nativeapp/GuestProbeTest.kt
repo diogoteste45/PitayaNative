@@ -18,14 +18,14 @@ class GuestProbeTest {
   val context=InstrumentationRegistry.getInstrumentation().targetContext
   val launcherPid=Process.myPid()
   val result=GuestProbeClient.run(context,true)
-  assertEquals(result.report,"process_died",result.outcome)
+  assertEquals(result.report.replace("\n"," | "),"process_died",result.outcome)
   assertTrue(result.report,result.report.contains("nid=0xdeadbeef"))
   assertTrue(result.report,result.report.contains("pc=0x81000024"))
   assertTrue(result.report,result.report.contains("mode=native_sigkill"))
   assertEquals(launcherPid,Process.myPid())
   assertEquals(result.report,GuestProbeClient.lastReport(context))
   val next=GuestProbeClient.run(context,false)
-  assertEquals(next.report,"finished",next.outcome)
+  assertEquals(next.report.replace("\n"," | "),"finished",next.outcome)
   assertTrue(next.report,next.report.contains("status=-5 thread=1"))
  }
 }

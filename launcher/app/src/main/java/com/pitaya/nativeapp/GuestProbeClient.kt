@@ -32,9 +32,10 @@ object GuestProbeClient {
         AtomicFile(state).delete()
         val latch=CountDownLatch(1)
         val outcome=AtomicReference<String?>(null)
+        val failure=AtomicReference<String?>(null)
         fun complete(value:String){if(outcome.compareAndSet(null,value))latch.countDown()}
         val receiver=Messenger(Handler(Looper.getMainLooper()){m->
-            if(m.what==DONE)complete("finished") else if(m.what==FAILED)complete("failed")
+            if(m.what==DONE)complete("finished") else if(m.what==FAILED){failure.set(m.data.getString("reason")?.takeIf{it in setOf("native_empty","schema_mismatch","checkpoint_write_failed")} ?: "service_failed");complete("failed")}
             true
         })
         val connection=object:ServiceConnection{
@@ -61,7 +62,7 @@ object GuestProbeClient {
         val result=outcome.get() ?: "failed"
         // A process death alone is not evidence that the requested probe reached its checkpoint.
         val verified=if(result in listOf("finished","process_died")&&!valid)"failed" else result
-        val report="outcome=$verified\nmode=${if(terminate)"native_sigkill" else "watchdog"}\nlauncher_pid=${Process.myPid()}\n"+if(valid)checkpoint else "checkpoint=unavailable\n"
+        val report="outcome=$verified\nmode=${if(terminate)"native_sigkill" else "watchdog"}\nlauncher_pid=${Process.myPid()}\nraw_outcome=$result\n"+(failure.get()?.let{"failure_reason=$it\n"}?:"")+(if(valid)checkpoint else "checkpoint=unavailable\n")
         writeFile(File(app.filesDir,"isolated-probe-result.txt"),report)
         return Result(verified,report)
     }

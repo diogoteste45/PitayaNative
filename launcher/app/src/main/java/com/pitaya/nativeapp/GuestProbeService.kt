@@ -21,19 +21,20 @@ class GuestProbeService : Service() {
         if(msg.what !in 1..2 || reply==null || !started.compareAndSet(false,true)) return@Handler true
         val terminate=msg.what==2
         main.postDelayed(deadline,5000)
+        fun failed(reason:String){reply.send(Message.obtain(null,GuestProbeClient.FAILED).apply{data=Bundle().apply{putString("reason",reason)}})}
         worker.execute {
             try {
                 val snapshot=nativeProbe().trim().lines().lastOrNull().orEmpty()
                 // Only the controlled numeric register/NID snapshot can leave the process.
                 if(!GuestProbeClient.validSnapshot(snapshot)) {
-                    reply.send(Message.obtain(null,GuestProbeClient.FAILED))
+                    failed(if(snapshot.isEmpty())"native_empty" else "schema_mismatch")
                 }else{
                     GuestProbeClient.writeFile(File(filesDir,"isolated-probe-state.txt"),
                         "probe_pid=${Process.myPid()}\ncheckpoint=guest_watchdog_return\n$snapshot\n")
                     if(terminate) nativeTerminateProbe()
                     else reply.send(Message.obtain(null,GuestProbeClient.DONE))
                 }
-            }catch(_:Exception){runCatching{reply.send(Message.obtain(null,GuestProbeClient.FAILED))}}
+            }catch(_:Exception){runCatching{failed("checkpoint_write_failed")}}
             finally {main.removeCallbacks(deadline)}
         }
         true
