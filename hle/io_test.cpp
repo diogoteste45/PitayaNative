@@ -20,6 +20,12 @@ int main(){
  if(call(0xA6C36B6A,{dt,0,951782400,0})||call(0xC995DE02,{dt,ticks})||read32(ticks)!=951782400)return 62;
  if(call(0x70FDE8F1,{dt,0})||call(0x4B879059,{ticks,0})||read32(ticks+4)>=1000000)return 63;
  auto now=call(0x0039BE45,{ticks});if(now<=0||uint32_t(now)!=read32(ticks))return 64;
+ auto tm=k.memory.allocate(36,4);auto seconds=k.memory.allocate(4,4);auto put32=[&](uint32_t p,uint32_t v){auto bytes=k.memory.view(p,4);for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(v>>(8*i));};
+ put32(seconds,951782400);
+ if(uint32_t(call(0xBCA437CD,{seconds,tm}))!=tm||read32(tm+12)!=29||read32(tm+16)!=1||read32(tm+20)!=100)return 67;
+ if(uint32_t(call(0x94F041ED,{seconds,tm}))!=tm||call(0x890BDC39,{tm,seconds,ticks})||read32(seconds)!=951782400||read32(ticks)!=951782400||read32(ticks+4))return 68;
+ put32(tm,60);
+ if(call(0x890BDC39,{tm,seconds,ticks})||read32(seconds)!=951782460||read32(tm)!=0||read32(tm+4)!=1)return 69;
  auto src=put("abc");if(uint32_t(call(0xC458D60A,{buf,src,8}))!=buf||read32(buf)!=0x00636261u||read32(buf+4))return 65;
  if(uint32_t(call(0x2E3B02A1,{buf,src,3}))!=buf||read32(buf)!=0x00636261u)return 66;
  auto fd=call(0x6C60AC61,{path,1,0});if(fd<1)return 1;

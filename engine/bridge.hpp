@@ -23,9 +23,12 @@ struct Bridge {
   struct Thread {
     std::mutex lock;std::condition_variable cv;std::thread host;
     uint32_t address=0,stack=0,stackSize=0,tls=0,moduleTls=0,priority=0;
-    bool started=false,done=false;
+    bool started=false,done=false,signalPending=false;
     int32_t result=0;
   };
+  std::mutex mainSignalLock;
+  std::condition_variable mainSignalCv;
+  bool mainSignalPending=false;
   std::mutex threadLock;
   std::unordered_map<uint32_t,std::shared_ptr<Thread>> threads;
   uint32_t nextThread=2,mainTls=0,mainModuleTls=0;

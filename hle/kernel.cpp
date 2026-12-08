@@ -395,6 +395,43 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(a[1]){auto b=memory.view(a[1],8);std::fill(b.begin(),b.end(),0);}
     return 0;
   });
+  // The guest's tm layout is nine signed 32-bit words. Do not copy a
+  // platform struct tm (which may contain host pointers and extra fields).
+  auto putTm=[](std::span<uint8_t> out,const std::tm& t){
+    int values[]={t.tm_sec,t.tm_min,t.tm_hour,t.tm_mday,t.tm_mon,t.tm_year,t.tm_wday,t.tm_yday,t.tm_isdst};
+    for(unsigned i=0;i<9;++i)write_le(out,i*4,uint32_t(values[i]),4);
+  };
+  auto breakdown=[this,putTm](auto a)->int32_t{
+    if(!a[0]||!a[1])return 0;
+    uint32_t secs=getword(memory,a[0]);std::time_t stamp=std::time_t(secs);
+    if(uint64_t(stamp)!=secs)return 0;
+    std::tm t{};if(!gmtime_r(&stamp,&t))return 0;
+    putTm(memory.view(a[1],36),t);return int32_t(a[1]);
+  };
+  bind(0xBCA437CD,"sceKernelLibcGmtime_r",2,breakdown);
+  // Local guest timezone is UTC, consistent with gettimeofday.
+  bind(0x94F041ED,"sceKernelLibcLocaltime_r",2,breakdown);
+  bind(0x890BDC39,"sceKernelLibcMktime",3,[this,putTm](auto a)->int32_t{
+    if(!a[0])return invalid;
+    auto bytes=memory.view(a[0],36);
+    auto get=[&](unsigned i){uint32_t v=0;for(unsigned j=0;j<4;++j)v|=uint32_t(bytes[i*4+j])<<(8*j);return int64_t(int32_t(v));};
+    auto y=get(5),m=get(4);bool absoluteYear=y>=1900;
+    if(!absoluteYear)y+=1900;
+    if(y<1||y>9999||m< -120000||m>120000)return invalid;
+    int64_t monthIndex=y*12+m,year0=monthIndex/12,month0=monthIndex%12;
+    if(month0<0){month0+=12;--year0;}if(year0<1||year0>9999)return invalid;
+    using namespace std::chrono;
+    auto base=duration_cast<seconds>(sys_days(year(int(year0))/month(unsigned(month0+1))/day(1)).time_since_epoch()).count();
+    int64_t secs=base+(get(3)-1)*86400+get(2)*3600+get(1)*60+get(0);
+    if(secs<0||uint64_t(secs)>UINT32_MAX)return invalid;
+    std::time_t stamp=std::time_t(secs);if(int64_t(stamp)!=secs)return invalid;
+    std::tm out{};if(!gmtime_r(&stamp,&out))return invalid;
+    if(a[1])memory.view(a[1],4);if(a[2])memory.view(a[2],8);
+    if(absoluteYear)out.tm_year+=1900;putTm(bytes,out);
+    if(a[1])putword(memory,a[1],uint32_t(secs));
+    if(a[2])write_le(memory.view(a[2],8),0,uint64_t(secs),8);
+    return 0;
+  });
   auto copy=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]),src=memory.view(a[1],a[2]);std::memmove(dst.data(),src.data(),src.size());return int32_t(a[0]);};
   auto set=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]);std::fill(dst.begin(),dst.end(),uint8_t(a[1]));return int32_t(a[0]);};
   auto absolute=[](auto a)->int32_t{return int32_t(a[0]&0x80000000u?0u-a[0]:a[0]);};

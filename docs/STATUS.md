@@ -215,3 +215,6 @@ Fios initializer index 0 completed successfully (7 ms, status 0); initializer in
 
 ## Seven-library preflight batch
 Physical baseline: Fios 26 unresolved imports, libc 19, libc_m 19, face 2, Fios_m 26, smart 2, ult 17 (111 occurrences, repeated NIDs included; not all on initializer paths). Process parameter commit removes one shared missing API. Add ten shared user functions: memory block lookup, bounded memcpy_safe and strncpy, five RTC APIs (tick, resolution, clock and 64-bit conversions), time/gettimeofday and elapsed clock (11 total). UTC timezone policy, clock is elapsed guest runtime, RTC64 supports nonnegative Unix seconds through year 9999. No blanket fallback for unresolved imports. Remaining imports and initializer reachability require physical retest; seven completed initializers not yet proven.
+
+### Shared libc/thread batch 2
+Add UTC guest tm conversion (9 ABI words), normalized mktime with 32/64-bit outputs, per-thread pending signals and bounded wait, and current priority query. Duplicate signals return a generic invalid argument (exact Vita error not verified), wait is bounded by bridge policy (5s) and callback variants/real priority scheduling remain unsupported. Timezone remains UTC; no host struct bytes copied. Synthetic tests validate date normalization and signal consumption. Retail progress beyond 1/7 still unverified.

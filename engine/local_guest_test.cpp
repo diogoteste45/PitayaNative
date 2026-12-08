@@ -142,6 +142,12 @@ int main(){
  regs[0]=Bridge::guestProcessId;put(stack,2);put(out,0xabcdef01);
  if(callFios(0x61c4aac4,regs)||!regs[0]||readWord(out)!=0xabcdef01)return 46;
  }
+ // A pending signal is consumed once, timeout is written back, and
+ // current priority is reported without pretending to schedule host threads.
+ {std::array<uint32_t,12> args{};args[0]=1;if(b.thread_call(0xD4C367B2,args)||!b.thread_call(0xD4C367B2,args))return 51;
+ auto us=b.kernel.memory.allocate(4,4);auto p=b.kernel.memory.view(us,4);std::fill(p.begin(),p.end(),0);
+ args={};args[2]=us;if(b.thread_call(0xADCA94E5,args)||b.thread_call(0xADCA94E5,args)!=int32_t(0x80028005u)||readWord(us))return 52;
+ if(b.thread_call(0xC53A9848,args)!=96)return 53;}
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;

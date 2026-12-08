@@ -55,6 +55,33 @@ void Bridge::finish_threads(){
 }
 int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
  try{
+  if(nid==0xC53A9848){
+    record("[HLE] call sceKernelGetThreadCurrentPriority");
+    if(currentThread==1)return 96; // default guest main-thread priority
+    std::lock_guard mapLock(threadLock);auto it=threads.find(currentThread);if(it==threads.end())return unknown;
+    std::lock_guard lk(it->second->lock);return int32_t(it->second->priority);
+  }
+  if(nid==0xD4C367B2||nid==0xADCA94E5){
+    const bool send=nid==0xD4C367B2;
+    record(send?"[HLE] call sceKernelSendSignal":"[HLE] call sceKernelWaitSignal");
+    const uint32_t id=send?a[0]:currentThread;
+    if(!id)return invalid;
+    auto signal=[&](std::mutex& lock,std::condition_variable& cv,bool& pending,const bool* done)->int32_t{
+      std::unique_lock lk(lock);if(done&&*done)return notDormant;
+      if(send){if(pending)return invalid;pending=true;cv.notify_all();return 0;}
+      uint32_t ptr=a[2],us=ptr?word(kernel.memory,ptr):5000000;
+      // Bounded waits match the current bridge watchdog policy.
+      if(us>5000000)return invalid;
+      auto now=std::chrono::steady_clock::now();
+      bool ready=cv.wait_for(lk,std::chrono::microseconds(us),[&]{return pending||(done&&*done);});
+      if(ptr){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();put(kernel.memory,ptr,elapsed>=us?0:us-uint32_t(elapsed));}
+      if(!ready)return timeout;if(done&&*done)return notDormant;
+      pending=false;return 0;
+    };
+    if(id==1)return signal(mainSignalLock,mainSignalCv,mainSignalPending,nullptr);
+    std::shared_ptr<Thread> t;{std::lock_guard lk(threadLock);auto it=threads.find(id);if(it==threads.end())return unknown;t=it->second;}
+    return signal(t->lock,t->cv,t->signalPending,&t->done);
+  }
   if(nid==0x0FB972F9){record("[HLE] call sceKernelGetThreadId");return int32_t(currentThread);}
   if(nid==0xB295EB61||nid==0xBACA6891){
     bool specified=nid==0xBACA6891;record(specified?"[HLE] call sceKernelGetThreadTLSAddr":"[HLE] call sceKernelGetTLSAddr");
@@ -134,6 +161,7 @@ const char* Bridge::direct_import_status(uint32_t nid){
  switch(nid){
  case 0x37691BF8:return "hle"; // stack canary failure is a non-returning guest fault
  case 0xBD0139F2:return "stub"; // explicitly rejects priority change
+ case 0xD4C367B2:case 0xADCA94E5:case 0xC53A9848:
  case 0x9E45DA09:case 0x2BE3E066:case 0x1DD808D1:case 0x61C4AAC4:
  case 0x9DCB4B7A:case 0xCD248267:case 0xB110C123:case 0x4C4672BF:case 0xE9F973B1:case 0xD5DC26C4:
  case 0xA604764A:case 0x99BA173E:case 0xF4EE4FA9:case 0x7595D9AA:case 0xC053DC6B:case 0x0C8A38E1:
@@ -221,6 +249,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   if(nid==0x7595D9AA||nid==0xC053DC6B){self.record("[HLE] call sceKernelExitProcess");self.exited=true;self.exitCode=int32_t(r[0]);return 1;}
   if(nid==0x0C8A38E1){self.record("[HLE] call sceKernelExitThread");return 2;}
   switch(nid){
+    case 0xD4C367B2:case 0xADCA94E5:case 0xC53A9848:
     case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
