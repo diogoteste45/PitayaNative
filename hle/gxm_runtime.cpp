@@ -332,7 +332,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    auto b=mem.view(a[3],size_t(a[4])*2);std::vector<uint16_t> idx;idx.reserve(a[4]);uint16_t max=0;
    for(unsigned i=0;i<a[4];++i){uint16_t k=uint16_t(b[2*i])|uint16_t(b[2*i+1])<<8;require(k<64000,"vertex index range");idx.push_back(k);max=std::max(max,k);}
    auto stride=strides.at(vs);bool sampled=texturedFragments.contains(fs);
-   require(sampled==(stride==24||stride==20)&&(!sampled||textureBound),"shader interface or texture mismatch");
+   require(!sampled||((stride==24||stride==20)&&textureBound),"shader interface or texture mismatch");
    auto data=mem.view(stream,size_t(max+1)*stride);std::vector<float> v;v.reserve(size_t(max+1)*stride/4);
    for(size_t i=0;i<data.size();i+=4){uint32_t x=0;for(unsigned j=0;j<4;++j)x|=uint32_t(data[i+j])<<(j*8);float f=std::bit_cast<float>(x);require(std::isfinite(f),"nonfinite vertex");v.push_back(f);}
    draw={vertices.at(vs),fragments.at(fs),std::move(v),std::move(idx),width,height,false};draw.stride=stride;draw.blend=fragmentBlends.at(fs);

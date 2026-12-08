@@ -8,6 +8,7 @@
 #include <sstream>
 #include <iomanip>
 #include <optional>
+#include <algorithm>
 namespace pitaya::gxm {
 namespace {
 struct Writer{
@@ -244,9 +245,36 @@ bool texture_fragment(const Program& p){
  return p.flags==0x00180801u&&p.minor>=5&&p.interface==expected&&p.samplerQuery==query&&p.texunits==1&&p.parameters.size()==1
  &&p.parameters[0].category==2&&p.parameters[0].resource==0&&p.parameters[0].arraySize==1&&p.secondary.empty()&&p.literals.empty();
 }
+// A uniform-only fragment has no sampled inputs: copy the declared SA
+// float4 to packed F16 output. This is a real color uniform, not a fake clear.
+static bool uniform_color_flow(const Program& p){
+ if(p.flags!=0x00180001u||p.texunits||p.defaultUniformWords!=4||p.defaultContainerWords!=4||p.defaultUniformBase||
+    p.parameters.size()!=1||!p.secondary.empty()||!p.literals.empty()||p.primary.size()!=2||
+    p.primary.front()!=0xfa44070000000000ull)return false;
+ const auto& v=p.parameters[0];
+ if(v.category!=1||v.type||v.components!=4||v.container!=14||v.arraySize!=1||v.resource)return false;
+ std::array<uint8_t,20> iface{};iface[10]=1;iface[11]=4;iface[16]=4;
+ if(!std::equal(iface.begin(),iface.end(),p.interface.begin())||p.samplerQuery!=std::array<uint8_t,32>{})return false;
+ auto w=p.primary.back();
+ constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+ return !(w&~allowed)&&field(w,59,5)==8&&field(w,41,3)==6&&field(w,38,3)==5&&field(w,34,4)==15&&
+   field(w,32,2)==2&&field(w,30,2)==3&&field(w,28,2)==3&&!field(w,21,7)&&!field(w,8,6)&&
+   field(w,1,6)==1&&!field(w,7,1)&&!field(w,0,1)&&field(w,16,2)==1&&field(w,14,2)==2&&field(w,19,2)==3;
+}
+static std::vector<uint32_t> uniform_color_shader(){
+ Writer s;auto main=s.id(),vt=s.id(),fn=s.id(),flt=s.id(),vec=s.id(),outp=s.id(),out=s.id();
+ auto block=s.id(),bp=s.id(),uniform=s.id(),vp=s.id(),integer=s.id(),zero=s.id();
+ s.op(17,{1});s.op(14,{0,1});s.op(15,{4,main,0x6e69616d,0,out});s.op(16,{main,7});
+ s.op(71,{out,30,0});s.op(71,{block,2});s.op(72,{block,0,35,64});
+ s.op(19,{vt});s.op(33,{fn,vt});s.op(22,{flt,32});s.op(23,{vec,flt,4});s.op(21,{integer,32,0});s.op(43,{integer,zero,0});
+ s.op(30,{block,vec});s.op(32,{bp,9,block});s.op(32,{vp,9,vec});s.op(32,{outp,3,vec});s.op(59,{bp,uniform,9});s.op(59,{outp,out,3});
+ s.op(54,{vt,main,0,fn});s.op(248,{s.id()});auto ptr=s.id(),value=s.id(),rounded=s.id();
+ s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
+}
 static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
+ if(uniform_color_flow(p))return uniform_color_shader();
  if(auto math=color_math_flow(p))return texture_shader(true,false,math->alpha,math);
  if(auto alpha=alpha_test_flow(p))return texture_shader(true,false,alpha);
  if(texture_fragment(p)){

@@ -71,6 +71,13 @@ int main(int argc,char** argv){
  tint.flags=0x00180809;tint.primary=makeAlpha(0,12,2);
  tint.primary.insert(tint.primary.begin()+1,{nm(1,3,2,0,3,0,2,0,0),nm(1,3,2,1,3,1,2,1,0)});
  auto tintAlphaFs=translate_spirv(tint);if(tintAlphaFs==tintFs||tintAlphaFs==afs)return 31;
+ // A non-textured float4 uniform output fixture. No arbitrary solid color.
+ Program clear{1,5,0x300,0x00180001};clear.defaultUniformWords=clear.defaultContainerWords=4;clear.defaultUniformBase=0;
+ clear.parameters.push_back({"background",1,0,4,14,1,0});clear.interface[10]=1;clear.interface[11]=4;clear.interface[16]=4;
+ uint64_t uniformPack=(8ull<<59)|(1ull<<55)|(6ull<<41)|(5ull<<38)|(15ull<<34)|(2ull<<32)|(3ull<<30)|(3ull<<28)|(3ull<<19)|(1ull<<16)|(2ull<<14)|(1ull<<1);
+ clear.primary={0xfa44070000000000ull,uniformPack};
+ auto clearFs=translate_spirv(clear);if(texture_fragment(clear)||clearFs==fs)return 32;
+ clear.primary[1]^=1ull<<30;try{translate_spirv(clear);return 33;}catch(const std::exception&){}
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
  if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
@@ -89,6 +96,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
