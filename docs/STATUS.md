@@ -1,4 +1,15 @@
 # Pitaya Native — engine status, 2026-12-07
+## PR #8 — module identity and provider selection
+
+Owner's physical f26212a diagnostic: 7 candidates; repeated libc/libm/libstdc++ provider offsets 0x53000 and Fios offsets 0x32000 strongly suggest duplicate modules but do not prove identical bytes. Group audit: 0 function bindings, 8 variable bindings, 192 rejected imports, 6 unavailable exports, 0 planned initializers. Main: 44,822 / 3,582,528 executable bytes (1.25%); 93 HLE, 7 generic stubs, 457 missing, 5 variables unresolved; 3/74 shaders translated. No after-measurement available.
+
+- Shared SHA-256 discovery with candidate basename/source/size/hash/library NIDs, duplicate and same-name collision accounting. Duplicate content mapped only once. Repeated SAF ID distinguished from distinct documents with the same bytes. Actual source of old duplication requires new capture.
+- Documented deterministic first valid compatible provider order in LINK_POLICY.md, with version and kind checking. Exact dynamic load order remains unknown.
+- Identified three libstdc++ lock tag objects from VitaSDK metadata; reclassified exact NIDs in mapped non-executable regions, retaining low address bit. Other invalid exports unavailable.
+- Identified SceLibcParam::__sce_libcparam via public Vita3K NID research, validated main process parameter layout from VitaSDK. No fabricated storage. Audit reports actual validation outcome. Group-order mapping and separate main audit counts.
+- Tests: SHA-256 standard vectors, identical and distinct providers, data relocations, process parameters, invalid layouts and lock-tag classification. Final exact SHA CI required. PR #7 previous Android process-death regression remained red; added explicit reason reporting and retained checkpoint verification.
+- No new real-game coverage, initializer execution, or menu claim. No proprietary input published.
+
 ## PR #7 — export validation (2026-12-08)
 
 Physical diagnostic at 43bf748: main executable 44,822 / 3,582,528 bytes reached (1.25%); 13,860 decoded, 13,859 lifted, one LDREX unsupported and one blocked target. 93 HLE registrations, 7 generic stubs, 457 missing functions, 5 unresolved variables, 0 linked functions. 7 parsed modules, 5 start functions; primary image hash counters zero, but each supplied module has nonzero hash records (3,3,1,1,1,1,1). Shader translation 3/74. Real Adreno 610 offscreen pixel check passed, CPU frame time 8,597 us; not a game frame.

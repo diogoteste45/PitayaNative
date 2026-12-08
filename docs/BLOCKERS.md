@@ -1,5 +1,10 @@
 # Engine blockers and actual attempts
  
+## PR #8 — remaining blockers
+- Original physical duplicate file identity and source not yet measured. Same-name distinct binaries are not discarded. Actual dynamic load order not implemented.
+- __sce_libcparam requires real validated process parameter data; missing/unsupported layouts still reject. Unknown imports, dependency cycles, ISA and GXP remain.
+- Prior Android checkpoint regression still requires final green CI. Partial bindings are not execution. Main coverage remains last measured 1.25%; no new game FPS or menu evidence.
+
 ## PR #7 — export/provider audit
 - Actual invalid exported address not available in old device report. Do not claim root cause fixed for PCSE00640; new report distinguishes non-executable/zero/outside/misaligned/truncated, logs only numeric fields. Invalid entries are unavailable, never blindly executed.
 - MAINEXPORT attribute classification is corrected. The actual failing module and table attributes were not provided in the earlier ZIP; confirm on device.
