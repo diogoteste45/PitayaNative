@@ -5,6 +5,10 @@
 #include <cerrno>
 #include <charconv>
 #include <jni.h>
+#include <vulkan/vulkan.h>
+#include <sstream>
+#include <chrono>
+#include <cstring>
 #include <exception>
 #include <signal.h>
 #include <unistd.h>
@@ -153,4 +157,42 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
     if(!seen||call(0x422A221A,{uint32_t(dir)}))return JNI_FALSE;
     return JNI_TRUE;
   }catch(...){return JNI_FALSE;}
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeVulkanProbe(JNIEnv* e,jobject){
+ // Surface-free system loader probe: no device, swapchain or custom ICD execution.
+ auto started=std::chrono::steady_clock::now();
+ std::ostringstream out;
+ VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};app.pApplicationName="Pitaya diagnostic";app.apiVersion=VK_API_VERSION_1_0;
+ auto enumerateVersion=reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(nullptr,"vkEnumerateInstanceVersion"));
+ uint32_t version=VK_API_VERSION_1_0;
+ if(enumerateVersion&&enumerateVersion(&version)==VK_SUCCESS&&version>=VK_API_VERSION_1_1)app.apiVersion=VK_API_VERSION_1_1;
+ VkInstanceCreateInfo create{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};create.pApplicationInfo=&app;
+ VkInstance instance=VK_NULL_HANDLE;
+ auto status=vkCreateInstance(&create,nullptr,&instance);
+ if(status!=VK_SUCCESS){out<<"[Vulkan] probe_failed create_instance="<<int(status);return e->NewStringUTF(out.str().c_str());}
+ struct Cleanup{VkInstance instance;~Cleanup(){vkDestroyInstance(instance,nullptr);}} cleanup{instance};
+ uint32_t count=0;status=vkEnumeratePhysicalDevices(instance,&count,nullptr);
+ if(status!=VK_SUCCESS||!count||count>32){out<<"[Vulkan] probe_failed enumerate_devices="<<int(status)<<" count="<<count;return e->NewStringUTF(out.str().c_str());}
+ std::vector<VkPhysicalDevice> devices(count);status=vkEnumeratePhysicalDevices(instance,&count,devices.data());
+ if(status!=VK_SUCCESS){out<<"[Vulkan] probe_failed enumerate_devices="<<int(status);return e->NewStringUTF(out.str().c_str());}
+ auto getProps2=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(instance,"vkGetPhysicalDeviceProperties2"));
+ for(uint32_t i=0;i<count;++i){
+  VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(devices[i],&p);
+  out<<"[Vulkan] loader=system probe=surface_free GPU="<<p.deviceName<<" API="<<VK_VERSION_MAJOR(p.apiVersion)<<'.'<<VK_VERSION_MINOR(p.apiVersion)<<'.'<<VK_VERSION_PATCH(p.apiVersion)<<" driverVersion=0x"<<std::hex<<p.driverVersion<<" vendor=0x"<<p.vendorID<<" device=0x"<<p.deviceID<<std::dec<<"\n";
+  uint32_t extCount=0;std::vector<VkExtensionProperties> ext;
+  if(vkEnumerateDeviceExtensionProperties(devices[i],nullptr,&extCount,nullptr)==VK_SUCCESS&&extCount<=4096){
+    ext.resize(extCount);if(vkEnumerateDeviceExtensionProperties(devices[i],nullptr,&extCount,ext.data())!=VK_SUCCESS)ext.clear();else ext.resize(extCount);
+  }
+  auto has=[&](const char* name){return std::any_of(ext.begin(),ext.end(),[&](const auto& x){return std::strcmp(x.extensionName,name)==0;});};
+  if(getProps2&&app.apiVersion>=VK_API_VERSION_1_1&&(p.apiVersion>=VK_API_VERSION_1_2||has("VK_KHR_driver_properties"))){
+   VkPhysicalDeviceDriverProperties d{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};props.pNext=&d;getProps2(devices[i],&props);
+   out<<"[Vulkan] probe_driver device_index="<<i<<" name="<<d.driverName<<" info="<<d.driverInfo<<"\n";
+  }
+  out<<"[Vulkan] probe_extensions device_index="<<i;
+  for(auto name:{"VK_KHR_swapchain","VK_KHR_driver_properties","VK_KHR_synchronization2","VK_KHR_dynamic_rendering","VK_KHR_maintenance1","VK_KHR_maintenance4","VK_EXT_descriptor_indexing","VK_EXT_memory_budget"})out<<' '<<name<<'='<<has(name);
+  out<<"\n";
+ }
+ out<<"[Vulkan] probe_cpu_us="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count()<<" render_test=not_run";
+ return e->NewStringUTF(out.str().c_str());
 }
