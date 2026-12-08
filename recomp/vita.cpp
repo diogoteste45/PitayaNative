@@ -256,7 +256,11 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
        auto lib=r(size==36?12:16),f=size==36?20u:28u;
        symbols(lib,r(f),r(f+4),functions,true,false);symbols(lib,r(f+8),r(f+12),vars,true,true);
      }else{
-       auto vars=r(8);auto tls=r(12);
+       // PRX2 entry table common: nvar/ntlsvar are u16 at +8/+10.
+       // +12..15 are hashinfo/hashinfotls/reserved/nidaltsets, NOT a TLS count.
+       auto vars=r(8)&0xffffu;auto tls=r(8)>>16;auto hash=r(12);
+       if(hash&0xffffu)++result.exportHashRecords;
+       if(hash>>24)++result.exportAlternateSetRecords;
        if(vars>65536||tls>65536-result.tlsExportCount||uint64_t(functions)+vars+tls>65536)throw std::runtime_error("NID table limit");
        result.tlsExportCount+=tls;
        auto lib=r(16),nids=r(24),entries=r(28);
@@ -330,6 +334,7 @@ VitaModule link_modules(std::vector<VitaModule> modules){
    auto& m=modules[i];
    if(m.tlsImportCount)throw std::runtime_error("module #"+std::to_string(i)+": cross-module TLS imports unsupported");
    if(m.tlsExports.size()+m.opaqueTlsExports!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
+   result.exportHashRecords+=m.exportHashRecords;result.exportAlternateSetRecords+=m.exportAlternateSetRecords;
    result.opaqueTlsExports+=m.opaqueTlsExports;result.tlsExportCount+=m.opaqueTlsExports;
    uint32_t tlsOffset=(result.tls.memorySize+15u)&~15u;
    if(m.tls.initial.size()>m.tls.memorySize||uint64_t(tlsOffset)+m.tls.memorySize>1024*1024)throw std::runtime_error("multi-module TLS allocation limit");

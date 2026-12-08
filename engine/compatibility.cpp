@@ -48,7 +48,7 @@ std::string loader_rejection(std::string_view e){
 }
 std::string compatibility_report(VitaModule& module){
  std::ostringstream out;out<<"pitaya-compat-v1\nloader=ok\n";
- out<<"tls_memory_bytes="<<module.tls.memorySize<<"\ntls_export_count="<<module.tlsExportCount<<"\ntls_export_opaque="<<module.opaqueTlsExports<<"\ntls_export_validated="<<module.tlsExports.size()<<"\ntls_import_count="<<module.tlsImportCount<<"\n";
+ out<<"tls_memory_bytes="<<module.tls.memorySize<<"\ntls_export_count="<<module.tlsExportCount<<"\nexport_hash_records="<<module.exportHashRecords<<"\nexport_alternate_set_records="<<module.exportAlternateSetRecords<<"\ntls_export_opaque="<<module.opaqueTlsExports<<"\ntls_export_validated="<<module.tlsExports.size()<<"\ntls_import_count="<<module.tlsImportCount<<"\n";
  try{
    auto baseline=analyze_cfg(module,false);auto a=analyze_cfg(module);
    out<<"baseline_covered_executable_bytes="<<baseline.coveredBytes<<"\nbaseline_executable_bytes="<<baseline.executableBytes<<"\n";
@@ -162,7 +162,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
    unsigned initCount=0,tlsCount=0;for(const auto& m:libraries){if(m.image.entry)++initCount;if(m.tls.memorySize||m.tlsImportCount||m.tlsExportCount)++tlsCount;}
-   for(size_t i=0;i<libraries.size();++i){const auto& m=libraries[i];report+="module_tls ordinal="+std::to_string(i+1)+" bytes="+std::to_string(m.tls.memorySize)+" exports="+std::to_string(m.tlsExportCount)+" opaque="+std::to_string(m.opaqueTlsExports)+" imports="+std::to_string(m.tlsImportCount)+"\n";}
+   for(size_t i=0;i<libraries.size();++i){const auto& m=libraries[i];report+="module_tls ordinal="+std::to_string(i+1)+" bytes="+std::to_string(m.tls.memorySize)+" exports="+std::to_string(m.tlsExportCount)+" opaque="+std::to_string(m.opaqueTlsExports)+" hash_records="+std::to_string(m.exportHashRecords)+" alternate_set_records="+std::to_string(m.exportAlternateSetRecords)+" imports="+std::to_string(m.tlsImportCount)+"\n";}
    report+="module_requires_initializer="+std::to_string(initCount)+"\nmodule_requires_tls="+std::to_string(tlsCount)+"\nmodule_inspection_only=1\n";
    for(auto& [reason,count]:reasons)report+="module_rejected_count="+std::to_string(count)+" reason="+reason+"\n";
    report+=std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n";

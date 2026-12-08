@@ -41,12 +41,15 @@ int main(){
  auto tls=load_vita(elf).tls;if(tls.address!=0x810000a0||tls.memorySize!=16||tls.initial!=std::vector<uint8_t>{0x11,0x22,0x33,0x44})return 4;
  // Original TLS export record, one symbol at offset 4 within the 16-byte template.
  auto tlsSaved=elf;
- w(128+36,176);w(128+40,208);w(128+176,32);w(128+188,1);w(128+192,0x11223344);
+ w(128+36,176);w(128+40,208);w(128+176,32);w(128+184,1u<<16);w(128+188,0x00000101u);w(128+192,0x11223344);
  w(128+208,0x55667788);w(128+212,4);
  w(100,48);w(104,48);
  w(408,2u<<8);w(412,208);w(416,200);w(420,2u<<8);w(424,212);w(428,204);
  auto exported=load_vita(elf);
- if(exported.tlsExportCount!=1||exported.tlsExports.size()!=1||exported.tlsExports[0].library!=0x11223344||exported.tlsExports[0].nid!=0x55667788||exported.tlsExports[0].offset!=4)return 40;
+ if(exported.exportHashRecords!=1||exported.tlsExportCount!=1||exported.tlsExports.size()!=1||exported.tlsExports[0].library!=0x11223344||exported.tlsExports[0].nid!=0x55667788||exported.tlsExports[0].offset!=4)return 40;
+ // Hash metadata with zero TLS symbols must not create fake TLS exports.
+ auto hashFixture=elf;w(128+184,0);auto hashOnly=load_vita(elf);if(hashOnly.tlsExportCount||hashOnly.exportHashRecords!=1)return 43;
+ elf=hashFixture;
  w(128+212,16);try{load_vita(elf);return 41;}catch(const std::exception&){}
  auto inspected=load_vita(elf,0x81000000,false,true);if(inspected.tlsExportCount!=1||!inspected.tlsExports.empty())return 42;
  elf=tlsSaved;

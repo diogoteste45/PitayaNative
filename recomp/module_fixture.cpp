@@ -45,7 +45,7 @@ int main(int argc,char** argv){
  if(!inspected.inspectionOnly||inspected.image.entry!=0x810010e0u||inspected.symbols.size()!=1||inspected.symbols[0].nid!=0x2468)return 7;
  try{link_modules({a,inspected});return 8;}catch(const std::runtime_error&){}
  // Unknown TLS export encoding may be retained as opaque metadata, never bound.
- put(128+68,0);put(128+108,1);
+ put(128+68,0);put(128+104,1u<<16);put(128+108,0x00000001u);
  auto opaque=load_vita(withInit,0x81001000u,true);if(opaque.opaqueTlsExports!=1||!opaque.tlsExports.empty())return 9;
  auto opaqueLinked=link_modules({a,opaque});if(opaqueLinked.opaqueTlsExports!=1||opaqueLinked.tlsExportCount!=1)return 13;
  auto consumer=a;consumer.tlsImportCount=1;try{link_modules({consumer,opaque});return 14;}catch(const std::runtime_error&){}
