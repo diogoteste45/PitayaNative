@@ -200,7 +200,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    if(a.empty()||!patcher||a[0]!=patcher)return 0;
    return int32_t(patcherUser);
  case 0x2B528462:{
-   require(patcher&&a[0]==patcher&&programs.size()<64,"invalid patcher/program limit");mem.view(a[2],4);
+   require(patcher&&a[0]==patcher&&programs.size()<1024,"invalid patcher/program limit");mem.view(a[2],4);
    mem.view(a[1],156);auto size=word(a[1]+8);require(size>=156&&size<=1024*1024,"GXP size");
    auto p=gxm::parse_gxp(mem.view(a[1],size));auto id=handle();programAddresses[a[1]]=id;auto count=word(a[1]+100);require(count<=65536,"GXP uniform count");uniformSizes[id]=count*4;programs.emplace(id,std::move(p));put(a[2],id);return 0;
  }
@@ -218,9 +218,13 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));uniformSizes[id]=uniformSizes.at(a[1]);strides.emplace(id,stride);if(matrix)matrixPrograms.insert(id);put(a[6],id);return 0;
  }
  case 0x4ED2E49D:{
-   require(patcher&&a[0]==patcher&&a[2]==1&&a[3]==0&&a[4]==0&&a[5]==0,"unsupported fragment program configuration");
+   require(patcher&&a[0]==patcher&&a[2]==1&&a[3]==0,"unsupported fragment program configuration");
    auto it=programs.find(a[1]);require(it!=programs.end()&&(it->second.flags&1),"invalid fragment program");mem.view(a[6],4);
-   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
+   if(fragments.size()>=4096)return int32_t(0x805b0002u);
+   if(a[5]){auto vertex=programAddresses.find(a[5]);if(vertex==programAddresses.end()||(programs.at(vertex->second).flags&1))return invalidValue;}
+   gxm::Blend blend{};
+   if(a[4]){auto decoded=gxm::decode_blend(word(a[4]));if(!decoded)return unsupportedValue;blend=*decoded;}
+   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
  }
  case 0x277794C4:{
    auto it=programAddresses.find(a[0]);require(it!=programAddresses.end(),"unregistered GXP parameter lookup");
@@ -326,7 +330,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    require(sampled==(stride==24||stride==20)&&(!sampled||textureBound),"shader interface or texture mismatch");
    auto data=mem.view(stream,size_t(max+1)*stride);std::vector<float> v;v.reserve(size_t(max+1)*stride/4);
    for(size_t i=0;i<data.size();i+=4){uint32_t x=0;for(unsigned j=0;j<4;++j)x|=uint32_t(data[i+j])<<(j*8);float f=std::bit_cast<float>(x);require(std::isfinite(f),"nonfinite vertex");v.push_back(f);}
-   draw={vertices.at(vs),fragments.at(fs),std::move(v),std::move(idx),width,height,false};draw.stride=stride;
+   draw={vertices.at(vs),fragments.at(fs),std::move(v),std::move(idx),width,height,false};draw.stride=stride;draw.blend=fragmentBlends.at(fs);
    if(matrixPrograms.contains(vs)){
     require(defaultUniform,"missing matrix uniform");mem.view(defaultUniform,64);draw.matrixEnabled=true;
     for(unsigned i=0;i<16;++i){auto f=std::bit_cast<float>(word(defaultUniform+i*4));require(std::isfinite(f),"nonfinite matrix");draw.matrix[i]=f;}

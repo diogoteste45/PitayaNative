@@ -363,7 +363,24 @@ struct Triangle::Impl : VulkanDispatch {
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     ds.depthTestEnable=guestDraw.depthEnabled;ds.depthWriteEnable=guestDraw.depthEnabled&&guestDraw.depthWrite;ds.depthCompareOp=VkCompareOp(guestDraw.depthCompare);
-    VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
+    VkPipelineColorBlendAttachmentState blend{};
+    const auto& g=guestDraw.blend;
+    if(g.mask&1)blend.colorWriteMask|=VK_COLOR_COMPONENT_A_BIT;
+    if(g.mask&2)blend.colorWriteMask|=VK_COLOR_COMPONENT_R_BIT;
+    if(g.mask&4)blend.colorWriteMask|=VK_COLOR_COMPONENT_G_BIT;
+    if(g.mask&8)blend.colorWriteMask|=VK_COLOR_COMPONENT_B_BIT;
+    constexpr VkBlendFactor factors[]={VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_SRC_COLOR,VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
+      VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_FACTOR_DST_COLOR,VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,
+      VK_BLEND_FACTOR_DST_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,VK_BLEND_FACTOR_SRC_ALPHA_SATURATE};
+    if(g.mask>15||g.colorFunc>5||g.alphaFunc>5||g.colorSrc>10||g.colorDst>9||g.alphaSrc>9||g.alphaDst>9)throw std::runtime_error("invalid GXM blend state");
+    blend.blendEnable=g.colorFunc||g.alphaFunc;
+    blend.colorBlendOp=g.colorFunc?VkBlendOp(g.colorFunc-1):VK_BLEND_OP_ADD;
+    blend.alphaBlendOp=g.alphaFunc?VkBlendOp(g.alphaFunc-1):VK_BLEND_OP_ADD;
+    blend.srcColorBlendFactor=g.colorFunc?factors[g.colorSrc]:VK_BLEND_FACTOR_ONE;
+    blend.dstColorBlendFactor=g.colorFunc?factors[g.colorDst]:VK_BLEND_FACTOR_ZERO;
+    blend.srcAlphaBlendFactor=g.alphaFunc?factors[g.alphaSrc]:VK_BLEND_FACTOR_ONE;
+    blend.dstAlphaBlendFactor=g.alphaFunc?factors[g.alphaDst]:VK_BLEND_FACTOR_ZERO;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
     if(!guestDraw.queued||sampled())initTexture();
     if(fsr)initFsr(props);
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};if(!guestDraw.queued||sampled()){pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;}VkPushConstantRange matrixRange{VK_SHADER_STAGE_VERTEX_BIT,0,64};if(guestDraw.matrixEnabled){pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&matrixRange;}check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"pipeline layout");

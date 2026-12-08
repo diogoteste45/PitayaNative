@@ -1,4 +1,5 @@
 #include "usse.hpp"
+#include "draw.hpp"
 #include "shader_cache.hpp"
 #include <filesystem>
 #include <fstream>
@@ -54,6 +55,11 @@ int main(int argc,char** argv){
    if(texture_fragment(af))return 23;
    try{translate_spirv(af);return 24;}catch(const std::exception&){}
  }
+ // Independent blend descriptor with separate RGB and alpha equations.
+ auto blend=decode_blend(0x29453207u);
+ if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
+ if(decode_blend(0x00000010u)||decode_blend(0x0000600fu)||decode_blend(0x00b0000fu))return 26;
+ auto opaque=decode_blend(15);if(!opaque||opaque->colorFunc||opaque->alphaFunc)return 27;
  if(vs[0]!=0x07230203||fs[0]!=0x07230203)return 1;
  f.literals[0]=0x3c000000u;if(fs==translate_spirv(f))return 2;
  f.primary[1]|=1ull<<56;try{translate_spirv(f);return 3;}catch(const UsseUnsupported& e){if(e.opcode!=7||e.index!=1||std::string(e.what()).find("0x")!=std::string::npos)return 13;std::cout<<e.what()<<"\n";}
