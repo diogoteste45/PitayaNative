@@ -22,4 +22,14 @@ int main(){
  while(!entered)std::this_thread::yield();
  auto release=call(0x91FA6614,{work,1});waiter.join();
  if(release||!ok||word(work)||call(0x244E76D2,{work}))return 8;
+ auto cond=k.memory.allocate(24,8);auto guard=k.memory.view(cond,24);std::fill(guard.begin(),guard.end(),0xaa);
+ if(call(0xDA6EC8EF,{work,name,2,0,0})||call(0x48C7EAE6,{cond,name,0,work,0})||word(cond+4)!=word(work+16)||word(cond+16)!=0xaaaaaaaau)return 9;
+ if(call(0xE1878282,{cond,0})!=0x80028186u)return 10;
+ if(call(0x46E7BE7B,{work,2,0})||call(0xE1878282,{cond,time})!=0x80028005u||word(work)!=1||word(work+8)!=2||call(0x91FA6614,{work,2}))return 11;
+ entered=false;ok=false;
+ std::thread condWaiter([&]{Kernel::guestThreadId=4;auto locked=call(0x46E7BE7B,{work,2,0});entered=true;
+   if(!locked)ok=call(0xE1878282,{cond,0})==0&&word(work)==4&&word(work+8)==2&&call(0x91FA6614,{work,2})==0;});
+ while(!entered)std::this_thread::yield();
+ auto locked=call(0x46E7BE7B,{work,1,0});auto sig=call(0x3AC63B9A,{cond});auto unlocked=call(0x91FA6614,{work,1});condWaiter.join();
+ if(locked||sig||unlocked||!ok||call(0x721F6CB3,{cond})||call(0x3AC63B9A,{cond})!=0x800281c1u||call(0x244E76D2,{work}))return 12;
 }

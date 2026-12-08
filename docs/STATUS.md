@@ -2,7 +2,7 @@
 ## PR #11 — first real HLE call
 Physical ZIP from e53b9cbc: group linked, 181 function and 19 variable bindings, zero rejected imports. Explicit Thumb starts selected; seven planned initializers (including two export-only Fios starts). First Fios initializer reaches sceKernelCreateLwMutex (SceLibKernel 0xcae9ace6/0xda6ec8ef), status -6, attr 0x2000 and initial count zero. Main static 44,840/3,582,528 bytes, 1.25% rounded; runtime main 0. No starts completed.
 - Implement actual 32-byte aligned guest work area and owner/count/UID/waiter fields, public create aliases, lock, try-lock, unlock aliases and delete; validated fifth AAPCS argument; guest thread identity, recursion, timeout and ownership checks. Host condition-variable scheduling is not Vita priority scheduling; callback lock and inline guest atomic fast paths not implemented. No claims of new physical execution.
-- Original tests cover guest bounds, attributes, recursion, timeout, contention, delete/recreate and invalid handle.
+- Original tests cover guest bounds, attributes, recursion, timeout, contention, delete/recreate and invalid handle. Added a bridge-level fifth-argument regression. The same Fios imports include lightweight condition creation, wait, signal, broadcast and deletion: implemented actual atomic HLE enqueue/release and reacquisition of the original mutex depth. Waits and reacquisition use bounded host deadlines, not exact Vita scheduling; callbacks remain unsupported.
 
 ## PR #10 — first physical initializer
 

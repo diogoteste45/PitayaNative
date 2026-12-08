@@ -23,10 +23,13 @@ void Kernel::bind_lwmutex(){
    if(!work||(work&7)||!name||count>INT32_MAX)return invalid;
    if(attr&~0x2002u)return badAttr;
    if(!(attr&2)&&count>1)return invalid;
-   bool terminated=false;for(unsigned i=0;i<32;++i){if(!memory.view(name+i,1)[0]){terminated=true;break;}}
+   bool terminated=false;for(unsigned i=0;i<32;++i){if(uint64_t(name)+i>UINT32_MAX)return invalid;if(!memory.view(name+i,1)[0]){terminated=true;break;}}
    if(!terminated||(opt&&word(memory,opt)!=4))return invalid;
    auto area=memory.view(work,32);std::unique_lock lock(lwGuard);
    if(lwMutexes.contains(work)||lwMutexes.size()>=4096||nextLwUid>=0x7fffffffu)return invalid;
+   auto overlaps=[](uint32_t a,uint32_t n,uint32_t b,uint32_t size){return uint64_t(a)<uint64_t(b)+size&&uint64_t(b)<uint64_t(a)+n;};
+   for(auto& [_,other]:lwMutexes)if(overlaps(work,32,other->work,32))return invalid;
+   for(auto& [_,other]:lwConds)if(overlaps(work,32,other->work,16))return invalid;
    auto m=std::make_shared<LwMutex>();m->work=work;m->uid=nextLwUid++;m->attr=attr;m->count=count;m->owner=count?guestThreadId:0;
    lwMutexes.emplace(work,m);std::fill(area.begin(),area.end(),0);publish_lwmutex(*m);return 0;
  };
@@ -73,7 +76,63 @@ void Kernel::bind_lwmutex(){
  bind(0x120AFC8C,"sceKernelUnlockLwMutex2",2,unlock);
  bind(0x244E76D2,"sceKernelDeleteLwMutex",1,[this,lookup](auto a)->int32_t{
    std::lock_guard guard(lwGuard);auto m=lookup(a[0]);if(!m)return unknown;
-   m->deleted=true;lwMutexes.erase(m->work);auto area=memory.view(m->work,32);std::fill(area.begin(),area.end(),0);m->cv.notify_all();return 0;
+   m->deleted=true;lwMutexes.erase(m->work);auto area=memory.view(m->work,32);std::fill(area.begin(),area.end(),0);m->cv.notify_all();for(auto& [_,cond]:lwConds)if(cond->mutex==m)cond->cv.notify_all();return 0;
  });
+ // Lightweight conditions share the same synchronization lock with their
+ // mutex so enqueue + releasing the mutex is one indivisible HLE operation.
+ constexpr int32_t unknownCond=error(0x800281c1),deletedCond=error(0x800281c3);
+ auto findCond=[this](uint32_t work)->std::shared_ptr<LwCond>{
+   if(!work||(work&3))return {};auto it=lwConds.find(work);
+   if(it==lwConds.end()||word(memory,work)!=it->second->uid)return {};
+   return it->second;
+ };
+ bind(0x48C7EAE6,"sceKernelCreateLwCond",5,[this,lookup](auto a)->int32_t{
+   if(!a[0]||(a[0]&3)||!a[1]||(a[2]&~0x2000u))return invalid;
+   bool terminated=false;for(unsigned i=0;i<32;++i){if(uint64_t(a[1])+i>UINT32_MAX)return invalid;if(!memory.view(a[1]+i,1)[0]){terminated=true;break;}}
+   if(!terminated||(a[4]&&word(memory,a[4])!=4))return invalid;
+   auto area=memory.view(a[0],16);std::lock_guard lock(lwGuard);auto m=lookup(a[3]);if(!m)return unknown;
+   if(lwConds.contains(a[0])||lwConds.size()>=4096||nextLwUid>=0x7fffffffu)return invalid;
+   // Disallow overlapping live work areas; do not corrupt the mutex UID.
+   auto overlaps=[](uint32_t a,uint32_t n,uint32_t b,uint32_t size){return uint64_t(a)<uint64_t(b)+size&&uint64_t(b)<uint64_t(a)+n;};
+   for(auto& [_,other]:lwMutexes)if(overlaps(a[0],16,other->work,32))return invalid;
+   for(auto& [_,other]:lwConds)if(overlaps(a[0],16,other->work,16))return invalid;
+   auto c=std::make_shared<LwCond>();c->work=a[0];c->uid=nextLwUid++;c->attr=a[2];c->mutex=m;lwConds.emplace(c->work,c);
+   std::fill(area.begin(),area.end(),0);put(memory,c->work,c->uid);put(memory,c->work+4,m->uid);return 0;
+ });
+ bind(0x721F6CB3,"sceKernelDeleteLwCond",1,[this,findCond](auto a)->int32_t{
+   std::lock_guard lock(lwGuard);auto c=findCond(a[0]);if(!c)return unknownCond;
+   c->deleted=true;lwConds.erase(c->work);auto area=memory.view(c->work,16);std::fill(area.begin(),area.end(),0);c->cv.notify_all();return 0;
+ });
+ auto signal=[this,findCond](uint32_t work,bool all,uint32_t target)->int32_t{
+   std::lock_guard lock(lwGuard);auto c=findCond(work);if(!c)return unknownCond;
+   for(auto& waiter:c->waiting){if(waiter->signaled||(target&&waiter->thread!=target))continue;waiter->signaled=true;if(!all)break;}
+   c->cv.notify_all();return 0;
+ };
+ bind(0x3AC63B9A,"sceKernelSignalLwCond",1,[=](auto a){return signal(a[0],false,0);});
+ bind(0xE5241A0C,"sceKernelSignalLwCondAll",1,[=](auto a){return signal(a[0],true,0);});
+ bind(0xE1878282,"sceKernelWaitLwCond",2,[this,findCond](auto a)->int32_t{
+   uint32_t ptr=a[1],us=ptr?word(memory,ptr):5000000;if(us>5000000)return invalid;
+   std::unique_lock lock(lwGuard);auto c=findCond(a[0]);if(!c)return unknownCond;
+   auto m=c->mutex;if(m->deleted)return deleted;
+   if(m->owner!=guestThreadId||!m->count)return notOwner;
+   if(c->waiting.size()>=4096)return invalid;
+   auto waiter=std::make_shared<LwWaiter>();waiter->thread=guestThreadId;c->waiting.push_back(waiter);
+   const auto count=m->count;auto start=std::chrono::steady_clock::now();
+   m->owner=0;m->count=0;publish_lwmutex(*m);m->cv.notify_all();
+   bool ready=c->cv.wait_for(lock,std::chrono::microseconds(us),[&]{return waiter->signaled||c->deleted||m->deleted;});
+   c->waiting.erase(std::find(c->waiting.begin(),c->waiting.end(),waiter));
+   int32_t result=c->deleted?deletedCond:ready?0:timeout;
+   if(ptr){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();put(memory,ptr,elapsed>=us?0:us-uint32_t(elapsed));}
+   if(m->deleted)return deleted;
+   // Reacquire the original mutex depth before returning, including timeout.
+   // The prototype uses a separate bounded host wait to keep boot diagnosable.
+   if(m->owner){++m->waiters;publish_lwmutex(*m);
+     bool acquired=m->cv.wait_for(lock,std::chrono::seconds(5),[&]{return !m->owner||m->deleted;});--m->waiters;
+     if(m->deleted)return deleted;
+     if(!acquired){publish_lwmutex(*m);return timeout;}
+   }
+   m->owner=guestThreadId;m->count=count;publish_lwmutex(*m);return result;
+ });
+
 }
 }
