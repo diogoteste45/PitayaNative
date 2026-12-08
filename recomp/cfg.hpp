@@ -13,7 +13,7 @@ struct CfgAnalysis {
  // Bounded samples: full counts above, no raw opcodes or operands.
  std::map<std::string,std::vector<uint32_t>> unsupportedAddresses;
 };
-CfgAnalysis analyze_cfg(VitaModule& module);
+CfgAnalysis analyze_cfg(VitaModule& module,bool expanded=true);
 std::string lift_cfg(MappedElf& image);
 void generate_module(VitaModule& module,const std::filesystem::path& dir,bool firstBoot=false);
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir);
