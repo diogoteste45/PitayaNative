@@ -39,7 +39,7 @@ uint64_t LocalGuest::covered_main_bytes(){
 namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){localTls=p;}}
 void LocalGuest::attach(Bridge& bridge){
  if(module.stackGuardAddress){std::random_device rng;uint32_t value=(uint32_t(rng())&0xffffff00u)|0x100u;auto offset=module.stackGuardAddress-base;for(unsigned i=0;i<4;++i)memory.at(offset+i)=uint8_t(value>>(8*i));}
- bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;
+ bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;bridge.processParamAddress=module.processParamAddress;
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
 namespace {

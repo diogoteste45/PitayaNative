@@ -50,6 +50,11 @@ int main(){
  m.image.regions.push_back({0xed00,5,{0x70,0x04,0xef,0xe6,0x1e,0xff,0x2f,0xe1}});
  // T16 LSLS #1, LSRS #32, ASRS #32, RORS r0,r1, ADCS r0,r1.
  m.image.regions.push_back({0xee00,5,{0x40,0x00,0x70,0x47,0x00,0x08,0x70,0x47,0x00,0x10,0x70,0x47,0xc8,0x41,0x70,0x47,0x48,0x41,0x70,0x47}});
+ // Original synthetic main process parameter v5 with a distinct libc block.
+ {std::vector<uint8_t> data(128);auto put=[&](unsigned off,uint32_t v){for(unsigned i=0;i<4;++i)data[off+i]=uint8_t(v>>(8*i));};
+ put(0,0x30);put(4,0x32505350);put(8,5);put(44,0xf040);put(64,0x34);
+ m.image.regions.push_back({0xf000,6,std::move(data)});
+ m.symbols.push_back({0,0x70fba1e7,0xf000,false,true});}
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
@@ -114,6 +119,12 @@ int main(){
  {uint32_t regs[16]{};auto invoke=[&](uint32_t lib,uint32_t nid){return Bridge::call(&b,lib,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
  if(invoke(0x859a24b1,0x9dcb4b7a)||regs[0]!=Bridge::guestProcessId||!Bridge::direct_import_status(0x9dcb4b7a))return 26;
  Bridge::currentThread=9;bool ok=!invoke(0x859a24b1,0x9dcb4b7a)&&regs[0]==Bridge::guestProcessId&&!invoke(0,0xcd248267)&&regs[0]==Bridge::guestProcessId;Bridge::currentThread=1;if(!ok)return 27;}
+ // Process parameter must be the main block, not its nested libc pointer.
+ {uint32_t regs[16]{};if(guest.module.processParamAddress!=0xf000||b.processParamAddress!=0xf000)return 47;
+ if(Bridge::call(&b,0x2dd91812,0x2be3e066,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0]!=0xf000||readWord(regs[0]+4)!=0x32505350||readWord(regs[0]+44)!=0xf040)return 48;
+ auto saved=b.processParamAddress;b.processParamAddress=0;
+ if(Bridge::call(&b,0x2dd91812,0x2be3e066,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0])return 49;
+ b.processParamAddress=saved;}
  // Fios list query with six AAPCS words; identity resolve with seven.
  {auto stack=b.kernel.memory.allocate(16,4),count=b.kernel.memory.allocate(4,4),ids=b.kernel.memory.allocate(8,4),in=b.kernel.memory.allocate(32,4),out=b.kernel.memory.allocate(32,4);
  auto put=[&](uint32_t at,uint32_t v){auto bytes=b.kernel.memory.view(at,4);for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(v>>(8*i));};

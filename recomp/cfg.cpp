@@ -748,6 +748,7 @@ void generate_module(VitaModule& module,const std::filesystem::path& dir,bool fi
     }
   }
   code+="return true;}\n";
+  code+=fmt::format("extern \"C\" uint32_t pitaya_guest_process_param(){{return {}u;}}\n",module.processParamAddress);
   code+=fmt::format("extern \"C\" size_t pitaya_guest_tls_size(){{return {}u;}}\n",module.tls.memorySize);
   code+="extern \"C\" bool pitaya_guest_tls_init(uint8_t* mem,size_t size){if(size!=pitaya_guest_tls_size()||(size&&!mem))return false;if(size)std::memset(mem,0,size);";
   if(!module.tls.initial.empty()){

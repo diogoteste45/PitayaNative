@@ -216,6 +216,11 @@ std::string boot_guest(const std::filesystem::path& app,const std::filesystem::p
   if(!init(memory.data(),size))return "ERROR: falha ao mapear guest";
   Bridge bridge([](const std::string& s){log(s);});
   bridge.attach(memory.data(),base,size,heap);bridge.run=entry;bridge.strictImports=true;
+  if(auto paramFn=reinterpret_cast<uint32_t(*)()>(dlsym(handle,"pitaya_guest_process_param"))){
+    auto addr=paramFn();
+    if(addr&&(addr<base||uint64_t(addr)-base+48>heap||(addr&3u)))return "ERROR: parâmetros de processo inválidos";
+    bridge.processParamAddress=addr;
+  }
   bridge.kernel.mount(app,save,title,source);
   bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
   bridge.fault=[](const std::string& s){diagnostics.fault(s);};
