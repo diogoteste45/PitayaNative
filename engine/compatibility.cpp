@@ -224,6 +224,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    try{
      auto linked=load_module_group(input,moduleDirectory,&audit);
      report=compatibility_report(module,&audit)+inventory+"runtime_link_status=linked\nimport_report_image=main_with_group_audit\n";
+     for(size_t i=0;i<linked.initializers.size();++i)report+="planned_initializer index="+std::to_string(i)+" module="+std::to_string(linked.initializerModules.at(i))+" address="+hex(linked.initializers[i])+"\n";
    }catch(const std::exception& e){
      report=compatibility_report(module,&audit)+inventory+"import_report_image=main_with_partial_audit\nruntime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }

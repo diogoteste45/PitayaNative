@@ -127,9 +127,9 @@ int main(int argc,char** argv){
  y.symbols={{2,2,0x4000,false,false},{1,1,0x4004,true,false}};
  x.image.entry=0x3008;
  LinkAudit initAudit;auto order=link_modules({root,x,y},&initAudit);
- if(order.initializers!=std::vector<uint32_t>{0x3008}||initAudit.plannedInitializers!=1||initAudit.functionBindings!=2)return 37;
+ if(order.initializers!=std::vector<uint32_t>{0x3008}||order.initializerModules!=std::vector<uint32_t>{1}||initAudit.plannedInitializers!=1||initAudit.functionBindings!=2)return 37;
  y.image.entry=0x4008;try{link_modules({root,x,y});return 38;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic module initialization dependencies")==std::string::npos)return 39;}
- x.symbols.pop_back();auto acyclic=link_modules({root,y,x});if(acyclic.initializers!=std::vector<uint32_t>{0x3008,0x4008})return 40;
+ x.symbols.pop_back();auto acyclic=link_modules({root,y,x});if((acyclic.initializers!=std::vector<uint32_t>{0x3008,0x4008}||acyclic.initializerModules!=std::vector<uint32_t>{2,1}))return 40;
  // MAINEXPORT is metadata/lifecycle, not a normal library provider.
  auto mainExport=split_exports();mainExport[160+100]=0;mainExport[160+101]=0x80;
  auto mainMeta=load_vita(mainExport,0x81001000u,true);

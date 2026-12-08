@@ -42,8 +42,9 @@ int main(){
    int status=b.execute(r,&f,64,start);
    if(status!=expected||r[0]!=value||(fault&&r[15]!=fault)){std::cerr<<"start="<<std::hex<<start<<" status="<<std::dec<<status<<" r0="<<r[0]<<" pc="<<std::hex<<r[15]<<"\n";return false;}return true;
  };
- if(!run(0,0,42))return 1;
- if(!run(0x2001,0,12))return 2;
+ if(!run(0,0,42)||guest.covered_main_bytes()!=16)return 1;
+ if(!run(0,0,42)||guest.covered_main_bytes()!=16)return 21;
+ if(!run(0x2001,0,12)||guest.covered_main_bytes()!=22)return 2;
  if(!run(0x3000,0,0x1234))return 3;
  if(!run(0x4000,-7,0,0x4000))return 4;
  if(!run(0x5000,-6,0,0x5000))return 5;

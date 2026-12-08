@@ -369,7 +369,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
  if(audit)*audit={};
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
- if(modules.size()==1&&modules[0].symbols.empty())return std::move(modules.front());
+ if(modules.size()==1&&modules[0].symbols.empty()){for(const auto& region:modules[0].image.regions)if(region.flags&1)modules[0].mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});return std::move(modules.front());}
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::tuple<uint32_t,uint32_t,bool>;
  struct Export {uint32_t address;size_t owner;uint16_t version;std::string issue;};
@@ -411,6 +411,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
    for(auto& region:m.image.regions){
      uint64_t end=uint64_t(region.base)+region.data.size();
      for(auto& old:result.image.regions)if(uint64_t(region.base)<uint64_t(old.base)+old.data.size()&&uint64_t(old.base)<end)throw std::runtime_error("module regions overlap");
+     if(i==0&&(region.flags&1))result.mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});
      if(region.flags&1)result.tlsRanges.push_back({region.base,uint32_t(region.data.size()),tlsOffset,m.tls.memorySize!=0});
      result.image.regions.push_back(std::move(region));
    }
@@ -542,13 +543,13 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
    if(visit[group]==2)return;
    if(visit[group]==1)throw std::runtime_error("cyclic module initialization dependencies");
    visit[group]=1;
-   uint32_t entry=0;unsigned starts=0;
+   uint32_t entry=0,owner=0;unsigned starts=0;
    for(auto i:members[group]){
-     if(modules[i].image.entry){entry=modules[i].image.entry;++starts;}
+     if(modules[i].image.entry){entry=modules[i].image.entry;owner=uint32_t(i);++starts;}
      for(auto dep:dependencies[i])if(dep&&component[dep]!=group)self(self,component[dep]);
    }
    if(starts>1)throw std::runtime_error("cyclic module initialization dependencies");
-   if(entry)result.initializers.push_back(entry);
+   if(entry){result.initializers.push_back(entry);result.initializerModules.push_back(owner);}
    visit[group]=2;
  };
  for(size_t i=0;i<members.size();++i)order(order,i);
