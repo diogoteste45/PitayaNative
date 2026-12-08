@@ -24,6 +24,20 @@ static std::vector<uint8_t> fixture(bool library){
  for(unsigned i=0;i<3;++i){w(384+12*i,2u<<8);w(388+12*i,addends[i]);w(392+12*i,offsets[i]);}
  return b;
 }
+// Original PRX2 format fixture with code and data in separate PT_LOADs.
+// Nonzero hash metadata is deliberately independent of function/data counts.
+static std::vector<uint8_t> split_exports(){
+ std::vector<uint8_t> b(640);auto w=[&](size_t p,uint32_t v,unsigned n=4){for(unsigned i=0;i<n;++i)b.at(p+i)=uint8_t(v>>(8*i));};
+ w(0,0x464c457f);b[4]=b[5]=b[6]=1;w(16,0xfe04,2);w(18,40,2);w(20,1);w(28,52);w(40,52,2);w(42,32,2);w(44,3,2);
+ auto segment=[&](size_t at,uint32_t type,uint32_t offset,uint32_t size,uint32_t flags){w(at,type);w(at+4,offset);w(at+16,size);w(at+20,size);w(at+24,flags);};
+ segment(52,1,160,256,5);segment(84,1,416,64,6);segment(116,0x60000000,480,48,0);
+ const size_t p=160;w(p+36,96);w(p+40,128);w(p+44,128);w(p+48,128);
+ w(p+96,0x00010020);w(p+100,0x00010001);w(p+104,1);w(p+108,0x11);w(p+112,0x1357);
+ w(p+140,0x2468);w(p+144,0x4567);w(p+224,0x4770202a);w(416+4,0x11223344);
+ const unsigned offs[]={120,124,148,152},addends[]={140,148,225,4};
+ for(unsigned i=0;i<4;++i){w(480+12*i,(2u<<8)|(i==3?1u<<4:0));w(484+12*i,addends[i]);w(488+12*i,offs[i]);}
+ return b;
+}
 int main(int argc,char** argv){
  if(argc==3&&std::string_view(argv[1])=="--inputs"){
    std::filesystem::path root=argv[2];std::filesystem::create_directories(root/"sce_module");
@@ -107,6 +121,12 @@ int main(int argc,char** argv){
  if(order.initializers!=std::vector<uint32_t>{0x3008}||initAudit.plannedInitializers!=1||initAudit.functionBindings!=2)return 37;
  y.image.entry=0x4008;try{link_modules({root,x,y});return 38;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic module initialization dependencies")==std::string::npos)return 39;}
  x.symbols.pop_back();auto acyclic=link_modules({root,y,x});if(acyclic.initializers!=std::vector<uint32_t>{0x3008,0x4008})return 40;
+ auto split=load_vita(split_exports(),0x81001000u,true);
+ if(split.symbols.size()!=2||split.symbols[0].variable||!split.symbols[1].variable||split.symbols[0].address!=0x810010e1u||split.symbols[1].address!=0x81002004u||split.exportHashRecords!=1)return 41;
+ if(split.symbols[0].entrySlot!=0x81001094u||split.symbols[1].exportIndex!=1||split.image.regions[1].segmentIndex!=1)return 42;
+ if(!export_issue(split,split.symbols[0],1,0).empty()||!export_issue(split,split.symbols[1],1,1).empty())return 43;
+ auto mixed=a;mixed.image.regions.push_back({0x81004000,6,std::vector<uint8_t>(4)});Nid dataRef{0x1357,0x4567,0x81004000,true,true};dataRef.dataRefsValid=true;dataRef.dataRefs={{0x81004000,2,0}};mixed.symbols.push_back(dataRef);
+ auto both=link_modules({mixed,split});if(both.symbols[0].target!=0x810010e1u||both.image.read32(0x81004000)!=0x81002004u||both.image.read32(0x81002004u)!=0x11223344u)return 44;
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);
