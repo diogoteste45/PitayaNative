@@ -224,7 +224,9 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    if(a[5]){auto vertex=programAddresses.find(a[5]);if(vertex==programAddresses.end()||(programs.at(vertex->second).flags&1))return invalidValue;}
    gxm::Blend blend{};
    if(a[4]){auto decoded=gxm::decode_blend(word(a[4]));if(!decoded)return unsupportedValue;blend=*decoded;}
-   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
+   std::optional<gxm::SecondaryUniformPlan> secondary;
+    if(!it->second.secondary.empty())secondary=gxm::prepare_secondary_uniforms(it->second);
+    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();if(secondary)fragmentSecondary.emplace(id,std::move(*secondary));fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
  }
  case 0x277794C4:{
    auto it=programAddresses.find(a[0]);require(it!=programAddresses.end(),"unregistered GXP parameter lookup");
@@ -344,6 +346,10 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
      require((bytes==16||bytes==32)&&fragmentUniform,"missing or unsupported fragment uniform");mem.view(fragmentUniform,bytes);
      draw.fragmentUniformBytes=bytes;
      for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=std::bit_cast<float>(word(fragmentUniform+4*i));
+      if(auto it=fragmentSecondary.find(fs);it!=fragmentSecondary.end()){
+        auto sa=gxm::run_secondary_uniforms(it->second,std::span<const float>(draw.fragmentUniform).first(bytes/4));
+        for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=sa[i];
+      }
    }
    if(sceneDepth){draw.depthEnabled=true;draw.depthCompare=depthCompare;draw.depthWrite=depthWrite;draw.clearDepth=depthSurfaces.at(sceneDepth).clear;}
    if(sampled){
