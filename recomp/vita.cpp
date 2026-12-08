@@ -321,21 +321,12 @@ VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBas
 VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory,LinkAudit* audit){
  std::vector<VitaModule> modules;
  try{modules.push_back(load_guest_file(input));}catch(const std::exception& e){throw std::runtime_error("module #0: "+std::string(e.what()));}
- std::vector<std::filesystem::path> files;
- if(!directory.empty()&&std::filesystem::is_directory(directory)){
-   for(const auto& e:std::filesystem::directory_iterator(directory)){
-     if(e.is_symlink()||!e.is_regular_file())continue;
-     auto ext=e.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
-     if(ext==".suprx"){if(files.size()>=7)throw std::runtime_error("module count limit");files.push_back(e.path());}
-   }
- }
- std::sort(files.begin(),files.end());uint64_t total=0,mapped=0;
+ auto files=discover_modules(directory);uint64_t mapped=0;
  for(const auto& region:modules.front().image.regions)mapped+=region.data.size();
- for(const auto& file:files){
+ for(const auto& candidate:files){
+   if(candidate.duplicateOf)continue;
+   const auto& file=candidate.path;
    try{
-     auto bytes=std::filesystem::file_size(file);
-     if(bytes>64u*1024*1024||total+bytes>64u*1024*1024)throw std::runtime_error("guest file size limit");
-     total+=bytes;
      uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
      next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
      auto module=load_guest_file(file,uint32_t(next),true);

@@ -65,7 +65,7 @@ class SafGameAccess(context:Context,private val tree:Uri,private val root:String
     }.getOrDefault(emptyMap())
     fun modules():List<Node>{
         val dir=find("sce_module")?.takeIf{it.directory}?:return emptyList()
-        return children(dir.id).filter{!it.directory&&it.name.endsWith(".suprx",true)}.sortedBy{it.name}.also{require(it.size<=7){"Limite de módulos: 7"}}
+        return children(dir.id).filter{!it.directory&&it.name.endsWith(".suprx",true)}.sortedBy{it.name}.also{require(it.size<=32){"Limite de candidatos: 32"}}
     }
     fun sampleAssets():AssetSample{
         val sample=AssetSample();var dirs=0

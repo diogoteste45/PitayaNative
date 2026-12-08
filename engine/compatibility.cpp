@@ -5,6 +5,7 @@
 #include "../gxm_vk/usse.hpp"
 #include <algorithm>
 #include <map>
+#include <set>
 #include <sstream>
 #include <iomanip>
 #include <string_view>
@@ -29,7 +30,7 @@ std::string safe_relocation_fields(std::string_view e){
 }
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
- for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","invalid data export","duplicate library/NID export","ambiguous library/NID export","cyclic function re-export","ambiguous import address","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported","variable import unresolved","invalid variable reference table header","unsupported variable reference record","invalid variable reference form 2","variable reference outside segment","unsupported variable relocation code","variable storage overflow"})
+ for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","invalid data export","duplicate library/NID export","ambiguous library/NID export","cyclic function re-export","ambiguous import address","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module candidate limit","module count or unique bytes limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported","variable import unresolved","invalid variable reference table header","unsupported variable reference record","invalid variable reference form 2","variable reference outside segment","unsupported variable relocation code","variable storage overflow"})
    if(e.find(label)!=std::string_view::npos)return label;
  return "invalid or unsupported ELF/SELF layout";
 }
@@ -168,24 +169,22 @@ std::string module_inventory(const VitaModule& main,const std::vector<VitaModule
 std::string compatibility_file(const std::filesystem::path& input,const std::filesystem::path& moduleDirectory){
  try{
    auto module=load_guest_file(input,0x81000000u,false,true);std::vector<VitaModule> libraries;std::vector<unsigned> libraryOrdinals;
-   unsigned candidates=0,rejected=0;std::map<std::string,unsigned> reasons;
-   if(!moduleDirectory.empty()&&std::filesystem::is_directory(moduleDirectory)){
-     std::vector<std::filesystem::path> paths;
-     for(auto& entry:std::filesystem::directory_iterator(moduleDirectory)){
-       if(entry.is_symlink()||!entry.is_regular_file())continue;
-       auto ext=entry.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
-       if(ext==".suprx"){if(paths.size()>=7)throw std::runtime_error("module count limit");paths.push_back(entry.path());}
-     }
-     std::sort(paths.begin(),paths.end());uint64_t total=0,mappedTotal=0;
-     for(auto& p:paths){
-       ++candidates;
-       try{
-         auto size=std::filesystem::file_size(p);if(size>64*1024*1024||total+size>64*1024*1024)throw std::runtime_error("guest file size limit");total+=size;
-         auto m=load_guest_file(p,0x85000000u,true,true);uint64_t mapped=0;for(auto& r:m.image.regions)mapped+=r.data.size();
-         if(mapped>64*1024*1024||mappedTotal+mapped>64*1024*1024)throw std::runtime_error("guest file size limit");mappedTotal+=mapped;
-         libraries.push_back(std::move(m));libraryOrdinals.push_back(candidates);
-       }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
-     }
+   unsigned candidates=0,rejected=0,duplicates=0,nameCollisions=0;std::map<std::string,unsigned> reasons;
+   auto files=discover_modules(moduleDirectory);std::ostringstream discovery;std::map<std::string,unsigned> names;
+   std::map<unsigned,std::string> exportedLibraries;
+   uint64_t mappedTotal=0;
+   for(const auto& item:files){
+     ++candidates;discovery<<"module_candidate="<<item.ordinal<<" basename="<<item.basename<<" source="<<item.source<<" size="<<item.size<<" sha256="<<item.digest;
+     if(item.duplicateOf){++duplicates;discovery<<" duplicate_of="<<item.duplicateOf<<" libraries="<<exportedLibraries[item.duplicateOf]<<"\n";continue;}
+     try{
+       auto m=load_guest_file(item.path,0x85000000u,true,true);uint64_t mapped=0;for(auto& region:m.image.regions)mapped+=region.data.size();
+       if(mapped>64*1024*1024||mappedTotal+mapped>64*1024*1024)throw std::runtime_error("guest file size limit");mappedTotal+=mapped;
+       if(!m.name.empty()){auto [it,fresh]=names.emplace(m.name,item.ordinal);if(!fresh){++nameCollisions;discovery<<" same_module_name_as="<<it->second;}}
+       std::set<uint32_t> ids;for(const auto& n:m.symbols)if(!n.imported&&!n.main_export())ids.insert(n.library);
+       std::string libs;for(auto id:ids){if(!libs.empty())libs+=",";libs+=hex(id);}exportedLibraries[item.ordinal]=libs;
+       discovery<<" runtime_index="<<libraries.size()+1<<" libraries="<<libs<<"\n";
+       libraries.push_back(std::move(m));libraryOrdinals.push_back(item.ordinal);
+     }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];discovery<<" rejected="<<loader_error(e.what())<<"\n";}
    }
    // Compare the same main image even when the group eventually links.
    std::string mainCoverage;
@@ -208,6 +207,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    report+="link_audit_scope=checked partial bindings; not a successful group or executed imports\nlink_audit_function_bindings="+std::to_string(audit.functionBindings)+"\nlink_audit_variable_bindings="+std::to_string(audit.variableBindings)+"\nlink_audit_rejected_imports="+std::to_string(audit.rejectedImports)+"\nlink_audit_unavailable_exports="+std::to_string(audit.unavailableExports)+"\nlink_audit_planned_initializers="+std::to_string(audit.plannedInitializers)+"\n";
    for(const auto& issue:audit.issues)report+="link_audit_issue="+loader_rejection(issue)+"\n";
    report+=mainCoverage;
+   report+=discovery.str()+"module_duplicates="+std::to_string(duplicates)+"\nmodule_name_collisions="+std::to_string(nameCollisions)+"\n";
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
    unsigned initCount=0,tlsCount=0;for(const auto& m:libraries){if(m.image.entry)++initCount;if(m.tls.memorySize||m.tlsImportCount||m.tlsExportCount)++tlsCount;}
    for(size_t i=0;i<libraries.size();++i){const auto& m=libraries[i];report+="module_tls ordinal="+std::to_string(i+1)+" bytes="+std::to_string(m.tls.memorySize)+" exports="+std::to_string(m.tlsExportCount)+" opaque="+std::to_string(m.opaqueTlsExports)+" hash_records="+std::to_string(m.exportHashRecords)+" alternate_set_records="+std::to_string(m.exportAlternateSetRecords)+" imports="+std::to_string(m.tlsImportCount)+"\n";}

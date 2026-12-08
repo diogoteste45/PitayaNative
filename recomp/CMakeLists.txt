@@ -1,4 +1,4 @@
-add_library(pitaya_recomp STATIC recomp.cpp mapped.cpp cfg.cpp vita.cpp)
+add_library(pitaya_recomp STATIC recomp.cpp mapped.cpp cfg.cpp vita.cpp module_discovery.cpp)
 target_include_directories(pitaya_recomp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(pitaya_recomp PRIVATE capstone fmt::fmt)
 if(ANDROID)
