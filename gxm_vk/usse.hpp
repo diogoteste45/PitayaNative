@@ -21,6 +21,8 @@ struct UsseContextUnsupported:std::runtime_error{
 // Deliberately bounded shader subset: unpredicated identity VMOV to position
 // or literal-backed fragment RGBA; all other opcodes/modes are explicit errors.
 bool matrix_vertex(const Program& program);
+bool color_matrix_vertex(const Program& program);
+bool color_fragment(const Program& program);
 bool position3_vertex(const Program& program);
 bool texture_vertex(const Program& program);
 bool texture_fragment(const Program& program);
