@@ -355,7 +355,7 @@ struct Triangle::Impl : VulkanDispatch {
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkVertexInputBindingDescription binding{0,guestDraw.stride,VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attribute[]={{0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0},{1,0,VK_FORMAT_R32G32_SFLOAT,16}};
-    if(guestDraw.matrixEnabled){attribute[0].format=VK_FORMAT_R32G32B32_SFLOAT;if(guestDraw.stride==20)attribute[1].offset=12;}
+    if(guestDraw.matrixEnabled||guestDraw.stride==20){attribute[0].format=VK_FORMAT_R32G32B32_SFLOAT;if(guestDraw.stride==20)attribute[1].offset=12;}
     if(guestDraw.queued){vertex.vertexBindingDescriptionCount=1;vertex.pVertexBindingDescriptions=&binding;vertex.vertexAttributeDescriptionCount=guestDraw.stride>=20?2:1;vertex.pVertexAttributeDescriptions=attribute;}
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     auto re=renderExtent();VkViewport viewport{0,0,float(re.width),float(re.height),0,1};VkRect2D rect{{0,0},re};VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=vp.scissorCount=1;vp.pViewports=&viewport;vp.pScissors=&rect;
@@ -464,9 +464,9 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t 
  p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;s.framebufferReadback=diagnostic;s.fsr=fsr;s.texWidth=width;s.texHeight=height;if(preserve)s.guestPixels=pixels;else s.guestPixels=std::move(pixels);});
 }
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver,bool fsr){
- if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24&&!(draw.matrixEnabled&&draw.stride==20))||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
+ if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24&&draw.stride!=20)||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
  if(draw.fragmentUniformBytes!=0&&draw.fragmentUniformBytes!=16&&draw.fragmentUniformBytes!=32)throw std::runtime_error("invalid fragment uniform size");
- if(!draw.texRgba.empty()&&((draw.stride!=24&&!(draw.matrixEnabled&&draw.stride==20))||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
+ if(!draw.texRgba.empty()&&((draw.stride!=24&&draw.stride!=20)||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
  p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;s.fsr=fsr;if(preserve)s.guestDraw=draw;else s.guestDraw=std::move(draw);if(!s.guestDraw.texRgba.empty()){s.texWidth=s.guestDraw.texWidth;s.texHeight=s.guestDraw.texHeight;s.guestPixels=s.guestDraw.texRgba;}});
 }
 Triangle::~Triangle()=default;
