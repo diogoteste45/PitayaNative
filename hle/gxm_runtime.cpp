@@ -92,7 +92,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0xB627DE66:
    if(context||target||patcher||!syncs.empty()||scene||ended)return unsupportedValue;
    for(auto& table:mappings)if(!table.empty())return unsupportedValue;
-   init={};initialized=false;nextUsseOffset={0,4096,4096};return 0;
+   init={};colorSurfaces.clear();surface=0;initialized=false;nextUsseOffset={0,4096,4096};return 0;
  case 0xE84CE5B4: {
    require(!context,"one context supported");mem.view(a[0],44);mem.view(a[1],4);
    for(unsigned i=0;i<5;++i){auto p=word(a[0]+i*8),size=word(a[0]+i*8+4);require(p&&size>=2048&&size<=16*1024*1024,"invalid context buffer");mem.view(p,size);}
@@ -146,8 +146,31 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  case 0xC697CAE5:require(context&&a[0]==context,"invalid default uniform context");mem.view(a[1],64);defaultUniform=a[1];return 0;
  case 0xED0F6E25:{
-   require(target&&a[1]==0&&a[2]==0&&a[3]==0&&a[4]==0&&a[5]==width&&a[6]==height&&a[7]==width,"unsupported color surface");
-   mem.view(a[8],size_t(width)*height*4);auto b=mem.view(a[0],48);std::fill(b.begin(),b.end(),0);surface=a[0];return 0;
+   if(a.size()<9||!a[0]||!a[8])return invalidPointer;
+   // Linear RGBA8888, 32-bit output, without MSAA scaling. Preserve
+   // independent surface descriptors and row pitch (including padded rows).
+   if(a[1]||a[2]||a[3]||a[4])return unsupportedValue;
+   uint32_t w=a[5],h=a[6],pitch=a[7];
+   if(!w||!h||w>960||h>544||pitch<w||pitch>4096)return invalidValue;
+   if((a[0]&3)||(a[8]&3)||(pitch&7))return invalidAlignment;
+   if(colorSurfaces.size()>=64&&!colorSurfaces.contains(a[0]))return int32_t(0x805b0002u);
+   if((scene||ended)&&surface==a[0])return int32_t(0x805b0007u);
+   try{
+     size_t size=size_t(pitch)*h*4;
+     mem.view(a[8],size);
+     if(!mappings[0].empty()){
+       auto it=mappings[0].upper_bound(a[8]);
+       if(it==mappings[0].begin())return invalidPointer;--it;
+       if(!(it->second.attributes&2)||uint64_t(a[8])+size>uint64_t(it->first)+it->second.size||
+          !mem.allocation_contains(a[8],size))return invalidPointer;
+     }
+     auto b=mem.view(a[0],48);
+     // Opaque hardware PBE words are not interpreted in the host backend.
+     // Track the real address, dimensions and pitch in the surface registry.
+     colorSurfaces[a[0]]={a[8],w,h,pitch};
+     std::fill(b.begin(),b.end(),0);
+     return 0;
+   }catch(const std::out_of_range&){return invalidPointer;}
  }
  // Public ABI and enums: VitaSDK include/psp2/gxm.h, db/360/SceGxm.yml.
  case 0xCA9D41D1:{
@@ -175,7 +198,12 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  case 0x895DF2E9:require(context&&a[0]==context&&a[1]==0,"invalid vertex stream");mem.view(a[2],16);stream=a[2];return 0;
  case 0x8734FF4E:case 0xDBA33160:
-   require(context&&a[0]==context&&!scene&&!ended&&a[1]==0&&target&&a[2]==target&&a[3]==0&&a[4]==0&&syncs.contains(a[5])&&surface&&a[6]==surface,"unsupported scene");
+   require(context&&a[0]==context&&!scene&&!ended&&a[1]==0&&target&&a[2]==target&&a[3]==0&&a[4]==0&&syncs.contains(a[5]),"unsupported scene");
+   {auto it=colorSurfaces.find(a[6]);require(it!=colorSurfaces.end()&&it->second.width==width&&it->second.height==height,"invalid scene color surface");
+    auto& color=it->second;size_t length=size_t(color.stride)*color.height*4;mem.view(color.address,length);
+    if(!mappings[0].empty()){auto region=mappings[0].upper_bound(color.address);require(region!=mappings[0].begin(),"unmapped scene color surface");--region;
+      require((region->second.attributes&2)&&uint64_t(color.address)+length<=uint64_t(region->first)+region->second.size&&mem.allocation_contains(color.address,length),"invalid color surface mapping");}}
+   surface=a[6];
    if(a[7]){auto it=depthSurfaces.find(a[7]);require(it!=depthSurfaces.end()&&it->second.stride>=width,"invalid depth surface");mem.view(it->second.address,size_t(it->second.stride)*height*4);}
    sceneDepth=a[7];scene=true;sceneSync=a[5];draw={};return 0;
  case 0xBC059AFC:{

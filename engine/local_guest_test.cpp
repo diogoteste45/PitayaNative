@@ -228,6 +228,23 @@ int main(){
  if(invoke(0xb627de66,{}))return 102;kernel.memory.release(data);
  put(params+4,16);put(params+12,64);if(invoke(0xb0f1e4ec,{params,0,0,0})!=0x805b0003u)return 103;
  }
+ // Two padded 960x544 color surfaces with distinct GPU memory, no fake frame.
+ {auto& k=b.kernel;auto params=k.memory.allocate(20,4),s0=k.memory.allocate(48,4),s1=k.memory.allocate(48,4);
+ constexpr unsigned stride=1024,height=544,bytes=stride*height*4;
+ auto p0=k.memory.allocate(bytes,4096),p1=k.memory.allocate(bytes,4096);
+ auto put=[&](uint32_t p,uint32_t v){auto dst=k.memory.view(p,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,9> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(params+4,2);put(params+16,0x1000000);
+ if(invoke(0xb0f1e4ec,{params}))return 104;
+ if(invoke(0xc61e34fc,{p0,bytes,3})||invoke(0xc61e34fc,{p1,bytes,3}))return 105;
+ auto create=[&](uint32_t s,uint32_t p,uint32_t pitch){return invoke(0xed0f6e25,{s,0,0,0,0,960,544,pitch,p});};
+ if(create(s0,p0,stride)||create(s1,p1,stride))return 106;
+ if(create(s0,p0,952)!=0x805b0003u||create(s0,p0,1023)!=0x805b0005u||
+    create(s0,p0+4096,stride)!=0x805b0004u)return 107;
+ if(k.display.frames.load()!=0)return 108;
+ if(invoke(0x828c68e8,{p0})||invoke(0x828c68e8,{p1})||invoke(0xb627de66,{}))return 109;
+ k.memory.release(p0);k.memory.release(p1);
+ }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;
