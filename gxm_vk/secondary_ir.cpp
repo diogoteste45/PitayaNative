@@ -55,7 +55,7 @@ SecondaryIR decode_secondary(std::span<const uint64_t> words){
      unsigned dest=bits(w,22,6),s1=bits(w,6,6),s2=bits(w,0,6),mask=bits(w,39,4),op=bits(w,12,3);
      // All normal non-indexed banks are SA in the secondary phase.
      // High TEMP numbers may alias GPI; reject them instead of folding them into SA.
-     if((w&~allowed)||bits(w,32,2)==3||bits(w,30,2)==0||bits(w,28,2)==0||
+     if((w&~allowed)||bits(w,32,2)==3||(bits(w,30,2)==0&&s1>=60)||(bits(w,28,2)==0&&s2>=60)||
         (bits(w,32,2)==0&&dest>=60)||!mask||(mask&12)||op>1)reject("secondary VNMAD fields");
      unsigned full=bits(w,15,7)|(bits(w,34,2)<<7)|(bits(w,50,1)<<9)|(bits(w,53,2)<<10);
      auto tab=swizzle[bits(w,44,4)];std::array<uint32_t,4> result{};
@@ -68,7 +68,7 @@ SecondaryIR decode_secondary(std::span<const uint64_t> words){
    }else if(group==6){
      constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<50)|(1ull<<43)|(3ull<<41)|(3ull<<37)|(3ull<<35)|(3ull<<32)|(3ull<<30)|(127ull<<21)|(127ull<<7)|15ull;
      unsigned dest=bits(w,21,7),src=bits(w,7,7),mask=bits(w,0,4),op=bits(w,41,2);
-     if((w&~allowed)||bits(w,32,2)==3||bits(w,30,2)==0||(bits(w,32,2)==0&&dest>=124)||
+     if((w&~allowed)||bits(w,32,2)==3||(bits(w,30,2)==0&&src>=124)||(bits(w,32,2)==0&&dest>=124)||
         !mask||(mask&12)||op>1||dest>=127||src>=127)reject("secondary VCOMP fields");
      auto value=b.modify(b.read(2*src+bits(w,35,2)),bits(w,37,2));
      auto result=b.node(op?SecondaryOp::Rsqrt:SecondaryOp::Reciprocal,value);
