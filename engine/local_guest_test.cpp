@@ -90,6 +90,20 @@ int main(){
  auto guardAddr=guest.module.stackGuardAddress;if(!guardAddr||guest.module.image.read32(0xc000)!=guardAddr)return 18;
  auto value=b.kernel.memory.view(guardAddr,4);if(!(value[0]|value[1]|value[2]|value[3]))return 19;
  auto readWord=[&](uint32_t p){auto bytes=b.kernel.memory.view(p,4);uint32_t word=0;for(unsigned i=0;i<4;++i)word|=uint32_t(bytes[i])<<(8*i);return word;};
+ // Real 128 MiB game-sized kernel memblock, including alignment, writable
+ // first/last bytes, release, and zeroed reallocation.
+ {constexpr uint32_t size=128u*1024*1024;
+ auto output=b.kernel.memory.allocate(4,4);uint32_t regs[16]{};
+ auto invoke=[&](uint32_t nid){return Bridge::call(&b,0x37fe725a,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
+ auto alloc=[&](){regs[0]=0;regs[1]=0x0c20d060;regs[2]=size;regs[3]=0;if(invoke(0xb9d5ebde)||int32_t(regs[0])<=0)return uint32_t(0);return regs[0];};
+ auto address=[&](uint32_t uid){regs[0]=uid;regs[1]=output;if(invoke(0xb8ef5818)||regs[0])return uint32_t(0);return readWord(output);};
+ auto uid=alloc(),addr=address(uid);if(!uid||!addr||addr%4096)return 70;
+ auto mem=b.kernel.memory.view(addr,size);if(mem.front()||mem.back())return 71;mem.front()=0xa5;mem.back()=0x5a;
+ regs[0]=uid;if(invoke(0xa91e15ee)||regs[0])return 72;
+ uid=alloc();auto next=address(uid);if(!uid||next!=addr)return 73;
+ auto zero=b.kernel.memory.view(next,size);if(zero.front()||zero.back())return 74;
+ regs[0]=uid;if(invoke(0xa91e15ee)||regs[0])return 75;
+ }
  if(readWord(0xd000)!=guest.module.perfCapturePointer||readWord(readWord(0xd000))!=guest.module.perfCapturePointer+4||readWord(readWord(readWord(0xd000)))!=0)return 20;
  auto run=[&](uint32_t start,int expected,uint32_t value,uint32_t fault=0,uint32_t arg=0){
    uint32_t r[16]{},f=0;r[0]=arg;r[13]=guest.base+uint32_t(guest.memory.size())-16;r[14]=0xffffffffu;

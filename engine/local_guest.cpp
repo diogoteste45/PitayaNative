@@ -15,14 +15,23 @@
 #include <chrono>
 #include <sstream>
 #include <string_view>
+#include <new>
+#include <sys/mman.h>
 namespace pitaya::engine {
+GuestAddressSpace::~GuestAddressSpace(){if(ptr)munmap(ptr,bytes);}
+void GuestAddressSpace::resize(size_t n){
+ if(ptr||!n)throw std::runtime_error("guest address space size");
+ void* region=mmap(nullptr,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ if(region==MAP_FAILED)throw std::bad_alloc();
+ ptr=static_cast<uint8_t*>(region);bytes=n;
+}
 VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){return load_module_group(input,directory);}
 LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
  uint64_t low=UINT32_MAX,high=0;
  for(auto& region:module.image.regions){low=std::min(low,uint64_t(region.base));high=std::max(high,uint64_t(region.base)+region.data.size());}
  high=(high+4095)&~4095ULL;
- if(high<=low||high-low>64u*1024*1024||high+64u*1024*1024>UINT32_MAX)throw std::runtime_error("local guest memory layout");
- base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+64u*1024*1024);
+ if(high<=low||high-low>64u*1024*1024||high+heapCapacity>UINT32_MAX)throw std::runtime_error("local guest memory layout");
+ base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+heapCapacity);
  for(auto& region:module.image.regions)std::copy(region.data.begin(),region.data.end(),memory.begin()+(region.base-base));
  for(auto range:module.mainExecutableRanges){if(!range.size)continue;mainRanges.push_back({range.base,range.size,size_t(mainExecutableBytes)});mainExecutableBytes+=range.size;}
  mainCoverage.resize((mainExecutableBytes+63)/64);
