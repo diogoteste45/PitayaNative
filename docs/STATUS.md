@@ -1,5 +1,13 @@
 # Pitaya Native — engine status, 2026-12-07
 
+## Device-reported TLS rejection — follow-up to 9698827 (2026-12-08)
+
+User-supplied text diagnostic: Android 16, Xiaomi 25062RN2DL; AOT and import fixtures loaded/executed, local loader rejected TLS exports before guest entry. No Vulkan test or guest fault in that capture. No commercial executable bytes in the supplied ZIP.
+- Bounded TLS export table parsing, normalized template offsets, packed 16-byte-aligned per-module TLS, independent worker initialization and zero-fill. Original fixtures check table bounds, two workers with distinct writes to one provider module's TLS, main template isolation, and separate kernel TLS slots. Cross-module TLS imports/relocations and unknown export encodings remain explicit rejections.
+- Static report now precedes strict runtime loading, including on import. Report includes CFG counts, instruction frequencies, NID classes, GXP results when parsable; if structurally unreadable it records unavailable categories instead of invented counts. Strict link result is separate from static inspection. Rejection identifies module ordinal (0 main, 1..7 sorted libraries), segment ordinal and supported relocation fields, without paths or module names.
+- Vulkan system probe requires no surface and records GPU/API/driver/extensions. Last real renderer frame counters and measured acquire-to-readback CPU elapsed time persist separately from rotating logs. A probe alone does not claim renderer timing or GPU performance.
+- Intermediate code 69c8c214: [desktop](https://github.com/diogoteste45/PitayaNative/actions/runs/48028906514/job/147348542204), [Android packaging](https://github.com/diogoteste45/PitayaNative/actions/runs/48028906514/job/147348542489), [pipeline fixture](https://github.com/diogoteste45/PitayaNative/actions/runs/48028906636/job/147348542063), [coverage](https://github.com/diogoteste45/PitayaNative/actions/runs/48028906636/job/147348542740) passed. Stronger multi-module/two-thread fixture at dafdffd: [desktop](https://github.com/diogoteste45/PitayaNative/actions/runs/48029242495/job/147349674132) passed. Final PR #4 has additional tests and all four workflow families enabled. Exact final SHA results must be checked before merge/release; no physical-device validation of this fix yet.
+
 No commercial game or dump used. Native Linux ARM64 CTest, Android ARM64 packaging and x86_64 Android emulator execution are separate evidence. No physical Adreno 610 measurement.
 
 ## Folder and module continuation from 624e128 — 2026-12-07

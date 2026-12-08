@@ -56,3 +56,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - Vita3K Android archive installer (https://github.com/Vita3K/Vita3K/blob/master/vita3k/android/jni/native_install.cpp): reference only for package-install workflow. Independent ZIP/VPK/7z import, Apache Commons Compress 1.28.0 and XZ for Java 1.10. No Vita3K GPL source copied, no license handling or protected-content decryption implemented.
 
 - ARM ARMv7-A/R instruction reference, VMOV immediate and Thumb modified immediates: https://support.arm.com/documentation/ddi0406/c/ . Original Thumb fixture assembled independently; no retail instructions or source copied.
+
+- TLS export record field widths and layout consulted as format documentation only: [PS Vita module info](https://reverseengineering.wiki/index.php/Format%3APS_Vita_module_info), [PRX File Format](https://www.psdevwiki.com/vita/PRX_File_Format). Original implementation and fixtures; no third-party source copied. Exact cross-module TLS import ABI remains unverified.

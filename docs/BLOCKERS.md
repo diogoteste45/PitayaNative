@@ -1,5 +1,12 @@
 # Engine blockers and actual attempts
 
+## Local TLS / device follow-up (2026-12-08)
+
+- Physical log at 9698827 stops at TLS exports. New parser accepts validated in-template offsets/addresses; arbitrary TLS export descriptor layouts, cross-module TLS imports, variable import relocation semantics, unsupported relocation encodings and cyclic initializers remain explicit blockers. The actual PCSE00640 executable was not supplied with this diagnostic, so its next loader failure is unknown. Retest on the device with the new APK only after CI.
+- Static analysis is best effort: if the underlying ELF/SELF cannot be safely mapped, CFG/NID/GXP results are unavailable, not zero. Strict link rejections are recorded even if inspection succeeds.
+- Surface-free Vulkan probe measures discovery only. Draws/uploads/barriers/frame times are unavailable until an actual renderer diagnostic; no invented Adreno 610 results.
+- Local ARM/Thumb interpreter still bounded; incomplete ISA, HLE, USSE/GXP and continuous Vulkan presentation. No commercial-game playability claim.
+
 ## Folder import and module inventory
 
 - User folder imports now reference the SAF tree, preserving original data. Metadata is local only; app analysis copies only bounded executable and optional module files to temporary cache. A revoked grant must be restored by reselecting the folder. Existing VPK copies are not migrated automatically.
