@@ -6,6 +6,8 @@
 #include <map>
 #include <stdexcept>
 #include <chrono>
+#include <sstream>
+#include <string_view>
 namespace pitaya::engine {
 VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){return load_module_group(input,directory);}
 LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
@@ -41,6 +43,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  uint32_t pc=start?start:module.image.entry;
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  unsigned itstate=0;
+ std::string mnemonic="decode";
+ auto unsupported=[&](){std::ostringstream out;out<<"[LOCAL] unsupported at "<<std::hex<<pc<<": "<<mnemonic;bridge.record(out.str());return -7;};
  bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
  auto finish=[&](int code){r[15]=pc;*flags=(*flags&0x0fffffffu)|(uint32_t(n)<<31)|(uint32_t(z)<<30)|(uint32_t(c)<<29)|(uint32_t(v)<<28);return code;};
  auto nz=[&](uint32_t x){n=x>>31;z=x==0;};
@@ -53,7 +57,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  try{
  for(uint32_t ticks=0;ticks<budget;++ticks){
   if(pc==0xffffffffu)return finish(0);
-  r[15]=pc;
+  r[15]=pc;mnemonic="decode";
   if(bridge.exited)return finish(1);
   if(!(ticks&1023)&&std::chrono::steady_clock::now()>=deadline)return finish(-5);
   if(auto it=imports.find(pc);it!=imports.end()){
@@ -65,8 +69,9 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   size_t bytes=0;for(auto& region:module.image.regions)if((region.flags&1)&&addr>=region.base&&uint64_t(addr)-region.base<region.data.size()){bytes=std::min<size_t>(4,region.data.size()-(addr-region.base));break;}
   if(bytes<(thumb?2u:4u))return finish(-3);
   const uint8_t* data=checked(addr,unsigned(bytes));uint64_t loc=addr;auto& decoder=thumb?thumbDecoder:arm;
-  if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(-7);
+  if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(unsupported());
   auto& ins=*decoder.ins;auto& a=ins.detail->arm;auto id=ins.id;
+  std::string_view name=ins.mnemonic;if(!name.empty()&&name.size()<=40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")==std::string_view::npos)mnemonic=name;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
   if(id==ARM_INS_IT){
    if(!thumb||itstate||ins.size!=2)throw Unsupported{};
@@ -147,11 +152,11 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(d==15&&(store||width!=4))throw Unsupported{};
     if(store)write(at,width,r[d]);else{auto x=read(at,width);if(id==ARM_INS_LDRSB)x=uint32_t(int32_t(int8_t(x)));if(id==ARM_INS_LDRSH)x=uint32_t(int32_t(int16_t(x)));set(d,x);}
     if(a.writeback)r[b]=wb;break;}
-   default:return finish(-7);
+   default:return finish(unsupported());
   }
   pc=next;
  }
  return finish(pc==0xffffffffu?0:-1);
- }catch(const MemoryFault&){return finish(-2);}catch(...){return finish(-7);}
+ }catch(const MemoryFault&){return finish(-2);}catch(...){return finish(unsupported());}
 }
 }
