@@ -275,6 +275,16 @@ int main(){
  if(invoke(0xeaa5b100,{obj})!=0x805b0004u||invoke(0xb627de66,{}))return 118;
  k.memory.release(data);k.memory.release(obj);
  }
+ // GXP metadata accepts a bounded original container, rejects malformed
+ // headers, and reports the actual default uniform count, not shader support.
+ {auto& k=b.kernel;auto p=k.memory.allocate(156,4);
+ auto put=[&](uint32_t at,uint32_t v){auto dst=k.memory.view(at,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(p,0x00505847);put(p+4,0x0501);put(p+8,156);put(p+100,16);
+ if(invoke(0xed8b6c69,{p})||invoke(0x8fa3f9c3,{p})!=64)return 119;
+ put(p+8,32);if(invoke(0xed8b6c69,{p})!=0x805b0008u||invoke(0x8fa3f9c3,{p}))return 120;
+ if(invoke(0xed8b6c69,{0})!=0x805b0004u)return 121;
+ }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

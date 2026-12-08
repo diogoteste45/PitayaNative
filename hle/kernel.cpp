@@ -240,6 +240,15 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0xBACA6891,"sceKernelGetThreadTLSAddr");
   imports.name(0xB295EB61,"sceKernelGetTLSAddr");
   bind(0xB0F1E4EC,"sceGxmInitialize",1,[this](auto a){return gxm.invoke(0xB0F1E4EC,a);});
+  bind(0xED8B6C69,"sceGxmProgramCheck",1,[this](auto a){return gxm.invoke(0xED8B6C69,a);});
+  bind(0x8FA3F9C3,"sceGxmProgramGetDefaultUniformBufferSize",1,[this](auto a){return gxm.invoke(0x8FA3F9C3,a);});
+  bind(0x0B94C50A,"sceGxmDestroyRenderTarget",1,[this](auto a){return gxm.invoke(0x0B94C50A,a);});
+  bind(0x3D25FCE9,"sceGxmPadHeartbeat",2,[this](auto a){return gxm.invoke(0x3D25FCE9,a);});
+  bind(0xE1CA72AE,"sceGxmSetCullMode",2,[this](auto a){return gxm.invoke(0xE1CA72AE,a);});
+  bind(0x8FA6FE44,"sceGxmSetFrontStencilRef",2,[this](auto a){return gxm.invoke(0x8FA6FE44,a);});
+  bind(0xB8645A9A,"sceGxmSetFrontStencilFunc",7,[this](auto a){return gxm.invoke(0xB8645A9A,a);});
+  bind(0x97118913,"sceGxmReserveVertexDefaultUniformBuffer",2,[this](auto a){return gxm.invoke(0x97118913,a);});
+  bind(0x7B1FABB6,"sceGxmReserveFragmentDefaultUniformBuffer",2,[this](auto a){return gxm.invoke(0x7B1FABB6,a);});
   bind(0xC61E34FC,"sceGxmMapMemory",3,[this](auto a){return gxm.invoke(0xC61E34FC,a);});
   bind(0xFA437510,"sceGxmMapVertexUsseMemory",3,[this](auto a){return gxm.invoke(0xFA437510,a);});
   bind(0x008402C6,"sceGxmMapFragmentUsseMemory",3,[this](auto a){return gxm.invoke(0x008402C6,a);});

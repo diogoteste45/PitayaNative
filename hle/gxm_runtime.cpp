@@ -38,6 +38,17 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  // Public metadata queries work before context creation. Return guest
  // addresses only after validating the original GXP table.
+ if(n==0xED8B6C69||n==0x8FA3F9C3){
+   if(a.empty()||!a[0])return n==0xED8B6C69?invalidPointer:0;
+   try{
+     mem.view(a[0],152);auto length=word(a[0]+8);
+     if(length<152||length>16u*1024*1024||uint64_t(a[0])+length>UINT32_MAX)return n==0xED8B6C69?int32_t(0x805b0008u):0;
+     auto program=gxm::parse_gxp(mem.view(a[0],length));
+     auto count=word(a[0]+100);
+     if(count>65536)return n==0xED8B6C69?invalidValue:0;
+     return n==0xED8B6C69?0:int32_t(count*4);
+   }catch(const std::exception&){return n==0xED8B6C69?int32_t(0x805b0008u):0;}
+ }
  if(n==0xD5D5FCCD||n==0x06FF9151){
    require(a[0]&&uint64_t(a[0])+152<=UINT32_MAX,"invalid GXP pointer");
    mem.view(a[0],152);auto size=word(a[0]+8);
@@ -97,6 +108,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0xE84CE5B4: {
    require(!context,"one context supported");mem.view(a[0],44);mem.view(a[1],4);
    for(unsigned i=0;i<5;++i){auto p=word(a[0]+i*8),size=word(a[0]+i*8+4);require(p&&size>=2048&&size<=16*1024*1024,"invalid context buffer");mem.view(p,size);}
+   uniformRings={Ring{word(a[0]+16),word(a[0]+20),0},Ring{word(a[0]+24),word(a[0]+28),0}};
    context=handle();put(a[1],context);return 0;
  }
  case 0x207AF96B:{
@@ -104,6 +116,39 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    auto wh=word(a[0]+4),mode=word(a[0]+8);
    require(word(a[0])==0&&mode==1&&word(a[0]+12)==0&&word(a[0]+16)==0xffffffffu,"unsupported render target parameters");
    width=wh&65535;height=wh>>16;require(width&&height&&width<=960&&height<=544,"render target dimensions");target=handle();put(a[1],target);return 0;
+ }
+ case 0x0B94C50A:
+   if(a.empty()||!target||a[0]!=target)return invalidPointer;
+   if(scene||ended)return int32_t(0x805b0007u);
+   target=width=height=surface=0;return 0;
+ case 0x3D25FCE9:
+   if(a.size()<2||!colorSurfaces.contains(a[0])||!syncs.contains(a[1]))return invalidPointer;
+   ++heartbeatCount;return 0; // record heartbeat, not a draw or swap
+ case 0xE1CA72AE:
+   if(a.size()<2||!context||a[0]!=context)return invalidPointer;
+   if(a[1]>2)return invalidValue;
+   cullMode=a[1];return 0;
+ case 0x8FA6FE44:
+   if(a.size()<2||!context||a[0]!=context)return invalidPointer;
+   if(a[1]>255)return invalidValue;
+   stencilRef=a[1];return 0;
+ case 0xB8645A9A:
+   if(a.size()<7||!context||a[0]!=context)return invalidPointer;
+   if((a[1]&~0x0e000000u)||a[2]>7||a[3]>7||a[4]>7||a[5]>255||a[6]>255)return invalidValue;
+   std::copy_n(a.begin()+1,6,stencil.begin());return 0;
+ case 0x97118913:case 0x7B1FABB6:{
+   if(a.size()<2||!context||a[0]!=context||!a[1])return invalidPointer;
+   if(!scene)return int32_t(0x805b0006u);
+   unsigned stage=n==0x97118913?0:1;auto shader=stage?fs:vs;
+   auto it=uniformSizes.find(shader);if(!shader||it==uniformSizes.end())return int32_t(0x805b0008u);
+   auto& ring=uniformRings[stage];uint32_t size=it->second;
+   mem.view(a[1],4);
+   if(size>ring.size-ring.used)return int32_t(0x805b000bu);
+   uint32_t ptr=size?ring.address+ring.used:0;
+   if(size)mem.view(ptr,size);
+   ring.used+=size;put(a[1],ptr);
+   if(stage)fragmentUniform=ptr;else defaultUniform=ptr;
+   return 0;
  }
  case 0x05032658:{
    if(patcher)return unsupportedValue;
@@ -157,7 +202,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0x2B528462:{
    require(patcher&&a[0]==patcher&&programs.size()<64,"invalid patcher/program limit");mem.view(a[2],4);
    mem.view(a[1],156);auto size=word(a[1]+8);require(size>=156&&size<=1024*1024,"GXP size");
-   auto p=gxm::parse_gxp(mem.view(a[1],size));auto id=handle();programAddresses[a[1]]=id;programs.emplace(id,std::move(p));put(a[2],id);return 0;
+   auto p=gxm::parse_gxp(mem.view(a[1],size));auto id=handle();programAddresses[a[1]]=id;auto count=word(a[1]+100);require(count<=65536,"GXP uniform count");uniformSizes[id]=count*4;programs.emplace(id,std::move(p));put(a[2],id);return 0;
  }
  case 0xB7BBA6D5:{
    require(patcher&&a[0]==patcher&&(a[3]==1||a[3]==2)&&a[5]==1,"unsupported vertex program layout");
@@ -167,12 +212,12 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    mem.view(a[2],size_t(a[3])*8);mem.view(a[4],4);mem.view(a[6],4);
    require(word(a[2])==0&&word(a[2]+4)==(matrix?0x309u:0x409u)&&word(a[4])==stride,"unsupported stream0 position");
    if(uv)require(word(a[2]+8)==0x00100000&&word(a[2]+12)==0x00040209,"unsupported TEXCOORD layout");
-   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));strides.emplace(id,stride);if(matrix)matrixPrograms.insert(id);put(a[6],id);return 0;
+   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));uniformSizes[id]=uniformSizes.at(a[1]);strides.emplace(id,stride);if(matrix)matrixPrograms.insert(id);put(a[6],id);return 0;
  }
  case 0x4ED2E49D:{
    require(patcher&&a[0]==patcher&&a[2]==1&&a[3]==0&&a[4]==0&&a[5]==0,"unsupported fragment program configuration");
    auto it=programs.find(a[1]);require(it!=programs.end()&&(it->second.flags&1),"invalid fragment program");mem.view(a[6],4);
-   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
+   bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();fragments.emplace(id,std::move(code));uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);put(a[6],id);return 0;
  }
  case 0x277794C4:{
    auto it=programAddresses.find(a[0]);require(it!=programAddresses.end(),"unregistered GXP parameter lookup");
@@ -268,8 +313,9 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
        require((region->second.attributes&2)&&uint64_t(d.address)+bytes<=uint64_t(region->first)+region->second.size&&mem.allocation_contains(d.address,bytes),"invalid depth mapping");}
      if(d.format!=0x00044000u||d.layout)return unsupportedValue; // packed/tiled rendering not implemented
    }
-   sceneDepth=a[7];scene=true;sceneSync=a[5];draw={};return 0;
+   sceneDepth=a[7];scene=true;sceneSync=a[5];for(auto& ring:uniformRings)ring.used=0;fragmentUniform=0;draw={};return 0;
  case 0xBC059AFC:{
+   if(cullMode||stencil[0]!=0x0e000000u||stencil[1]||stencil[2]||stencil[3])return unsupportedValue; // renderer must consume state before drawing
    require(scene&&a[0]==context&&a[1]==0&&a[2]==0&&a[4]>=3&&a[4]<=65535&&a[4]%3==0&&vs&&fs&&stream&&draw.indices.empty(),"unsupported indexed draw");
    auto b=mem.view(a[3],size_t(a[4])*2);std::vector<uint16_t> idx;idx.reserve(a[4]);uint16_t max=0;
    for(unsigned i=0;i<a[4];++i){uint16_t k=uint16_t(b[2*i])|uint16_t(b[2*i+1])<<8;require(k<64000,"vertex index range");idx.push_back(k);max=std::max(max,k);}

@@ -32,7 +32,12 @@ class Gxm {
  std::map<uint32_t,uint32_t> programAddresses;
  std::map<uint32_t,gxm::Parameter> uniformParameters;
  std::set<uint32_t> matrixPrograms;
- uint32_t defaultUniform=0;
+ uint32_t defaultUniform=0,fragmentUniform=0,cullMode=0,stencilRef=0;
+ std::array<uint32_t,6> stencil{0x0e000000,0,0,0,255,255};
+ struct Ring {uint32_t address=0,size=0,used=0;};
+ std::array<Ring,2> uniformRings;
+ std::map<uint32_t,uint32_t> uniformSizes;
+ uint64_t heartbeatCount=0;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
  std::set<uint32_t> syncs,texturedFragments;
  std::map<uint32_t,uint32_t> strides;
