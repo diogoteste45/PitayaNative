@@ -31,6 +31,15 @@ Program parse_gxp(std::span<const uint8_t> b){
      }
    }
  }
+ if(auto count=u(128);count){
+   uint64_t start=132ull+u(132);
+   if(dataBase==UINT32_MAX||count>128||start<prefix||start+uint64_t(count)*4>b.size())throw std::runtime_error("GXP dependent sampler table out of range");
+   for(unsigned i=0;i<count;++i){
+     auto p=start+i*4;unsigned resource=read(b,p,2),offset=read(b,p+2,2);
+     if(resource>=128||offset>=dataWords||dataBase+offset>=256)throw std::runtime_error("GXP dependent sampler entry out of range");
+     if(!result.dependentSamplers.emplace(dataBase+offset,resource).second)throw std::runtime_error("duplicate dependent sampler SA word");
+   }
+ }
  if(result.literalBase==UINT32_MAX){result.literalBase=dataBase;result.literalContainerWords=dataWords;}
  auto table=[&](size_t offset,std::array<uint8_t,32>& out){
    if(!u(offset))return;auto start=uint64_t(offset)+u(offset);
