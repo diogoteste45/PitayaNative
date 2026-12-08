@@ -196,6 +196,11 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     uint32_t addr;try{addr=memory.allocate(a[2],align);}catch(const std::bad_alloc&){return int32_t(0x8002710Bu);}
     try{return int32_t(insert(blocks,std::make_shared<MemBlock>(MemBlock{addr,a[2],a[1]})));}catch(...){memory.release(addr);throw;}
   });
+  bind(0xA33B99D1,"sceKernelFindMemBlockByAddr",2,[this](auto a)->int32_t{
+    std::lock_guard g(guard);
+    for(auto& [id,b]:blocks)if(a[0]>=b->address&&uint64_t(a[0])-b->address<b->size&&uint64_t(a[0])-b->address+a[1]<=b->size)return int32_t(id);
+    return unknownUid;
+  });
   bind(0xB8EF5818,"sceKernelGetMemBlockBase",2,[this](auto a)->int32_t{
     std::lock_guard g(guard);auto it=blocks.find(a[0]);if(it==blocks.end())return unknownUid;
     if(!a[1])return invalid;putword(memory,a[1],it->second->address);return 0;
@@ -346,11 +351,62 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     write_le(memory.view(a[0],8),0,uint64_t(now+62135596800000000LL),8);return 0;
   });
+  // Public RTC aliases, Gregorian date conversion without host struct layout.
+  bind(0x23F79274,"sceRtcGetCurrentTick",1,[this](auto a)->int32_t{
+    auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    write_le(memory.view(a[0],8),0,uint64_t(now+62135596800000000LL),8);return 0;
+  });
+  bind(0x811313B3,"sceRtcGetTickResolution",0,[](auto){return 1000000;});
+  auto rtcDate=[this](uint32_t ptr,int64_t sec,uint32_t us)->int32_t{
+    if(sec< -62135596800LL||sec>253402300799LL||us>=1000000)return invalid;
+    std::time_t t=std::time_t(sec);if(int64_t(t)!=sec)return invalid;
+    std::tm tm{};if(!gmtime_r(&t,&tm))return invalid;
+    auto out=memory.view(ptr,16);date(out,0,t);write_le(out,12,us,4);return 0;
+  };
+  bind(0x70FDE8F1,"sceRtcGetCurrentClock",2,[rtcDate](auto a)->int32_t{
+    auto tz=int32_t(a[1]);if(tz< -1440||tz>1440)return invalid;
+    auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return rtcDate(a[0],us/1000000+int64_t(tz)*60,uint32_t(us%1000000));
+  });
+  bind(0xA6C36B6A,"sceRtcSetTime64_t",4,[rtcDate](auto a)->int32_t{
+    uint64_t sec=uint64_t(a[2])|(uint64_t(a[3])<<32);if(sec>253402300799ULL)return invalid;
+    return rtcDate(a[0],int64_t(sec),0);
+  });
+  bind(0xC995DE02,"sceRtcGetTime64_t",2,[this](auto a)->int32_t{
+    auto in=memory.view(a[0],16);auto u16=[&](unsigned i){return unsigned(in[i])|(unsigned(in[i+1])<<8);};
+    using namespace std::chrono;
+    auto y=u16(0),m=u16(2),d=u16(4),h=u16(6),min=u16(8),s=u16(10);
+    if(y<1||y>9999||h>23||min>59||s>59||getword(memory,a[0]+12)>=1000000)return invalid;
+    year_month_day ymd{year(int(y)),month(m),day(d)};if(!ymd.ok())return invalid;
+    auto sec=duration_cast<seconds>(sys_days(ymd).time_since_epoch()).count()+h*3600+min*60+s;
+    if(sec<0)return invalid;
+    write_le(memory.view(a[1],8),0,uint64_t(sec),8);return 0;
+  });
+  bind(0x0039BE45,"sceKernelLibcTime",1,[this](auto a)->int32_t{
+    auto t=std::time(nullptr);if(t<0||uint64_t(t)>UINT32_MAX)return -1;
+    if(a[0])putword(memory,a[0],uint32_t(t));return int32_t(uint32_t(t));
+  });
+  bind(0x4B879059,"sceKernelLibcGettimeofday",2,[this](auto a)->int32_t{
+    auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if(us<0||us/1000000>INT32_MAX)return invalid;
+    // UTC guest policy; validate both outputs before writing.
+    if(a[0])memory.view(a[0],8);if(a[1])memory.view(a[1],8);
+    if(a[0]){auto b=memory.view(a[0],8);write_le(b,0,uint32_t(us/1000000),4);write_le(b,4,uint32_t(us%1000000),4);}
+    if(a[1]){auto b=memory.view(a[1],8);std::fill(b.begin(),b.end(),0);}
+    return 0;
+  });
   auto copy=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]),src=memory.view(a[1],a[2]);std::memmove(dst.data(),src.data(),src.size());return int32_t(a[0]);};
   auto set=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]);std::fill(dst.begin(),dst.end(),uint8_t(a[1]));return int32_t(a[0]);};
   auto absolute=[](auto a)->int32_t{return int32_t(a[0]&0x80000000u?0u-a[0]:a[0]);};
   bind(0x8E5A06C5,"abs",1,absolute);bind(0xBCEA304B,"labs",1,absolute);
   bind(0x7205BFDB,"memcpy",3,copy);bind(0x14E9DBD7,"sceClibMemcpy",3,copy);bind(0x736753C8,"sceClibMemmove",3,copy);
+  bind(0x2E3B02A1,"sceClibMemcpy_safe",3,copy);
+  bind(0xC458D60A,"sceClibStrncpy",3,[this](auto a)->int32_t{
+    if(a[2]>16*1024*1024)return invalid;if(!a[2])return int32_t(a[0]);
+    auto dst=memory.view(a[0],a[2]);std::vector<uint8_t> tmp(a[2],0);
+    for(uint32_t i=0;i<a[2];++i){if(uint64_t(a[1])+i>UINT32_MAX)return invalid;auto c=memory.view(a[1]+i,1)[0];if(!c)break;tmp[i]=c;}
+    std::copy(tmp.begin(),tmp.end(),dst.begin());return int32_t(a[0]);
+  });
   // Bounded guest implementation of memcpy_s; no host pointer exposure.
   bind(0x64B34449,"memcpy_s",4,[this](auto a)->int32_t{
     auto d=a[0],capacity=a[1],s=a[2],n=a[3];

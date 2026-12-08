@@ -134,7 +134,7 @@ const char* Bridge::direct_import_status(uint32_t nid){
  switch(nid){
  case 0x37691BF8:return "hle"; // stack canary failure is a non-returning guest fault
  case 0xBD0139F2:return "stub"; // explicitly rejects priority change
- case 0x2BE3E066:case 0x1DD808D1:case 0x61C4AAC4:
+ case 0x9E45DA09:case 0x2BE3E066:case 0x1DD808D1:case 0x61C4AAC4:
  case 0x9DCB4B7A:case 0xCD248267:case 0xB110C123:case 0x4C4672BF:case 0xE9F973B1:case 0xD5DC26C4:
  case 0xA604764A:case 0x99BA173E:case 0xF4EE4FA9:case 0x7595D9AA:case 0xC053DC6B:case 0x0C8A38E1:
  case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:return "hle";
@@ -184,6 +184,11 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
       }
     }catch(const std::exception&){return fail();}
     r[0]=0;return 0;
+  }
+  if(library==0x2dd91812u&&nid==0x9e45da09u){
+    self.record("[HLE] call sceKernelLibcClock");
+    auto ticks=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-self.started).count());
+    r[0]=uint32_t(ticks);r[1]=uint32_t(ticks>>32);return 0;
   }
   if(library==0x2dd91812u&&nid==0x2be3e066u){
     self.record("[HLE] call sceKernelGetProcessParam");

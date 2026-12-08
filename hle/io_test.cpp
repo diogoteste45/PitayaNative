@@ -12,6 +12,16 @@ int main(){
  auto put=[&](std::string s){auto a=k.memory.allocate(s.size()+1,4);auto b=k.memory.view(a,s.size()+1);std::copy(s.begin(),s.end(),b.begin());b.back()=0;return a;};
  auto call=[&](uint32_t nid,std::initializer_list<uint32_t> a){return k.imports.invoke(nid,{a.begin(),a.size()});};
  auto path=put("ux0:/app/hello.txt"),buf=k.memory.allocate(16,4);
+ // RTC date conversion and clock API regressions.
+ auto dt=k.memory.allocate(16,4),ticks=k.memory.allocate(8,8);
+ auto read32=[&](uint32_t p){auto v=k.memory.view(p,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(v[i])<<(8*i);return x;};
+ if(call(0x811313B3,{})!=1000000||call(0x23F79274,{ticks})||!read32(ticks+4))return 60;
+ if(call(0xA6C36B6A,{dt,0,0,0})||read32(dt)!=0x000107b2u||call(0xC995DE02,{dt,ticks})||read32(ticks)||read32(ticks+4))return 61;
+ if(call(0xA6C36B6A,{dt,0,951782400,0})||call(0xC995DE02,{dt,ticks})||read32(ticks)!=951782400)return 62;
+ if(call(0x70FDE8F1,{dt,0})||call(0x4B879059,{ticks,0})||read32(ticks+4)>=1000000)return 63;
+ auto now=call(0x0039BE45,{ticks});if(now<=0||uint32_t(now)!=read32(ticks))return 64;
+ auto src=put("abc");if(uint32_t(call(0xC458D60A,{buf,src,8}))!=buf||read32(buf)!=0x00636261u||read32(buf+4))return 65;
+ if(uint32_t(call(0x2E3B02A1,{buf,src,3}))!=buf||read32(buf)!=0x00636261u)return 66;
  auto fd=call(0x6C60AC61,{path,1,0});if(fd<1)return 1;
  if(call(0xFDB32293,{uint32_t(fd),buf,16})!=6)return 2;
  auto b=k.memory.view(buf,6);if(std::string(b.begin(),b.end())!="pitaya")return 3;

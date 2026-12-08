@@ -125,6 +125,7 @@ int main(){
  auto saved=b.processParamAddress;b.processParamAddress=0;
  if(Bridge::call(&b,0x2dd91812,0x2be3e066,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0])return 49;
  b.processParamAddress=saved;}
+ {uint32_t regs[16]{};if(Bridge::call(&b,0x2dd91812,0x9e45da09,regs,guest.memory.data(),guest.base,guest.memory.size()))return 50;}
  // Fios list query with six AAPCS words; identity resolve with seven.
  {auto stack=b.kernel.memory.allocate(16,4),count=b.kernel.memory.allocate(4,4),ids=b.kernel.memory.allocate(8,4),in=b.kernel.memory.allocate(32,4),out=b.kernel.memory.allocate(32,4);
  auto put=[&](uint32_t at,uint32_t v){auto bytes=b.kernel.memory.view(at,4);for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(v>>(8*i));};
