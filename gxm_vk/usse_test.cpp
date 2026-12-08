@@ -1,4 +1,5 @@
 #include "usse.hpp"
+#include "sample_ir.hpp"
 #include "draw.hpp"
 #include "shader_cache.hpp"
 #include <filesystem>
@@ -131,6 +132,19 @@ int main(int argc,char** argv){
  if(!cfKill||cfSample)return 49;
  cf.primary[2]^=1ull<<41;if(color_fragment(cf))return 50;
  try{translate_spirv(cf);return 51;}catch(const std::exception&){}
+ // Original dependent texture pair; sample0.xy supplies unit1 coordinates.
+ Program dual=af;dual.flags=0x00180805;dual.texunits=33;dual.samplerQuery[2]=1;dual.samplerQuery[3]=3;
+ dual.parameters.push_back({"dependent",2,0,4,0,1,1});for(unsigned i=0;i<4;++i)dual.dependentSamplers.emplace(8+i,4+i);
+ uint64_t smp=(28ull<<59)|(1ull<<55)|(3ull<<46)|(1ull<<42)|(1ull<<39)|(1ull<<34)|(3ull<<30)|(4ull<<7);
+ dual.primary={0xfa44070000000000ull,smp,makeAlpha(0,0,2).back()};
+ auto decoded=decode_dependent_sample(dual,smp);if(!decoded||decoded->unit!=1||decoded->coordinate.bank!=SampleBank::Primary||decoded->coordinate.word||decoded->lodMode)return 52;
+ if(!dual_texture_fragment(dual)||!texture_fragment(dual))return 53;
+ auto dualSpv=translate_spirv(dual);unsigned samples=0;bool binding1=false;
+ for(size_t i=5;i<dualSpv.size();i+=dualSpv[i]>>16){unsigned op=dualSpv[i]&65535;samples+=op==87;binding1|=op==71&&(dualSpv[i]>>16)==4&&dualSpv[i+2]==33&&dualSpv[i+3]==1;}
+ if(samples!=2||!binding1)return 54;
+ auto grad=decode_dependent_sample(dual,smp|(3ull<<40)|(1ull<<28)|(2ull<<0));if(!grad||grad->lodMode!=3||grad->gradient.word!=4||grad->gradient.bank!=SampleBank::Output)return 55;
+ dual.dependentSamplers.erase(9);if(dual_texture_fragment(dual)||decode_dependent_sample(dual,smp))return 56;
+ try{translate_spirv(dual);return 57;}catch(const std::exception&){}
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
  if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
@@ -149,6 +163,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"dual-sample.frag.spv",&dualSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
