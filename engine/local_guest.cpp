@@ -76,6 +76,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   auto& ins=*decoder.ins;auto& a=ins.detail->arm;auto id=ins.id;
   std::string_view name=ins.mnemonic;if(!name.empty()&&name.size()<=40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")==std::string_view::npos)mnemonic=name;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
+  // Capstone may expose NOP as HINT instead of ARM_INS_NOP. Match only real NOP encodings.
+  if(thumb&&((ins.size==2&&ins.bytes[0]==0x00&&ins.bytes[1]==0xbf)||(ins.size==4&&ins.bytes[0]==0xaf&&ins.bytes[1]==0xf3&&ins.bytes[2]==0x00&&ins.bytes[3]==0x80)))id=ARM_INS_NOP;
   if(id==ARM_INS_IT){
    if(!thumb||itstate||ins.size!=2)throw Unsupported{};
    unsigned mask=ins.bytes[0]&15,cc=ins.bytes[0]>>4;
