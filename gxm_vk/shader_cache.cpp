@@ -61,4 +61,33 @@ std::vector<uint32_t> cached_spirv(const Program& p,const std::filesystem::path&
  }catch(const std::exception&){}
  return out;
 }
+ShaderWarmup warm_shader_cache(std::span<const uint8_t> bytes,const std::filesystem::path& dir){
+ ShaderWarmup result;
+ if(dir.empty())return result;
+ constexpr size_t maxScan=128*1024*1024,maxCandidates=1024;
+ if(bytes.size()>maxScan){result.limited=true;return result;}
+ for(size_t i=0;i+152<=bytes.size();++i){
+   if(bytes[i]!='G'||bytes[i+1]!='X'||bytes[i+2]!='P'||bytes[i+3])continue;
+   if(result.candidates>=maxCandidates){result.limited=true;break;}
+   try{
+     auto p=parse_gxp(bytes.subspan(i));
+     ++result.candidates;bool hit=false;
+     try{(void)cached_spirv(p,dir,hit);++result.translated;if(hit)++result.hits;}
+     catch(const std::exception&){++result.rejected;}
+   }catch(const std::exception&){}
+ }
+ return result;
+}
+ShaderWarmup warm_shader_cache_file(const std::filesystem::path& input,const std::filesystem::path& dir){
+ ShaderWarmup result;
+ if(dir.empty())return result;
+ try{
+   std::error_code ec;auto size=std::filesystem::file_size(input,ec);
+   if(ec||size>128*1024*1024){result.limited=true;return result;}
+   std::ifstream f(input,std::ios::binary);
+   Bytes data(size);if(!f.read(reinterpret_cast<char*>(data.data()),data.size())){result.limited=true;return result;}
+   return warm_shader_cache(data,dir);
+ }catch(const std::exception&){result.limited=true;return result;}
+}
+
 }
