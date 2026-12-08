@@ -169,6 +169,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  slice(b,ph,count*stride);if(self)slice(b,info,count*32);
  std::vector<Segment> segs;VitaModule result;result.inspectionOnly=inspectionOnly;uint64_t total=0,next=relocationBase;
  for(unsigned i=0;i<count;++i){
+   try{
    auto p=slice(b,ph+i*stride,stride);
    Segment s{u(p,0),u(p,8),u(p,16),u(p,20),u(p,24),{}};
    if(s.type==1||s.type==0x60000000){
@@ -210,8 +211,9 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
      }
    }
    segs.push_back(std::move(s));
+   }catch(const std::exception& e){throw std::runtime_error("segment #"+std::to_string(i)+": "+e.what());}
  }
- for(auto& s:segs)if(s.type==0x60000000)relocate(result.image,segs,s.bytes);
+ for(size_t i=0;i<segs.size();++i)if(segs[i].type==0x60000000){try{relocate(result.image,segs,segs[i].bytes);}catch(const std::exception& e){throw std::runtime_error("segment #"+std::to_string(i)+": "+e.what());}}
  auto encoded=u(elf,24),index=encoded>>30,offset=encoded&0x3fffffffu;
  if(index>=segs.size()||!segs[index].mapped||offset>segs[index].memSize||92>segs[index].memSize-offset)throw std::runtime_error("bad module info");
  auto base=segs[index].base,mi=add(base,offset);auto& m=result.image;
