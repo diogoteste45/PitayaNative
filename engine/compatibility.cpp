@@ -47,10 +47,15 @@ std::string loader_rejection(std::string_view e){
    uint32_t lib=0,nid=0;
    if(parse(" library=",lib)&&parse(" nid=",nid)){label+="; library="+hex(lib)+" nid="+hex(nid);if(auto name=public_nid(lib,nid))label+=" "+std::string(name->functionName);}
    uint32_t x=0;if(parse(" import_version=",x))label+="; import_version="+std::to_string(x);if(parse(" providers=",x))label+="; providers="+std::to_string(x);
+   for(unsigned i=0;i<8;++i){
+     auto marker=" candidate"+std::to_string(i)+"=";auto pos=e.find(marker);if(pos==std::string_view::npos)continue;pos+=marker.size();
+     uint32_t fields[4]{};bool valid=true;for(unsigned j=0;j<4;++j){auto result=std::from_chars(e.data()+pos,e.data()+e.size(),fields[j]);if(result.ec!=std::errc{}||result.ptr==e.data()+pos){valid=false;break;}pos=size_t(result.ptr-e.data());if(j<3){if(pos>=e.size()||e[pos]!=','){valid=false;break;}++pos;}}
+     if(valid&&fields[0]<8&&fields[1]<=65535&&fields[3]<=1)label+="; provider"+std::to_string(i)+"=module#"+std::to_string(fields[0])+",version="+std::to_string(fields[1])+",address="+hex(fields[2])+",valid="+std::to_string(fields[3]);
+   }
  }
  if(e.find("invalid function export")!=std::string_view::npos||e.find("invalid data export")!=std::string_view::npos){
    auto parse=[&](std::string_view marker,uint32_t& value){auto pos=e.find(marker);if(pos==std::string_view::npos)return false;pos+=marker.size();auto result=std::from_chars(e.data()+pos,e.data()+e.size(),value);return result.ec==std::errc{}&&result.ptr!=e.data()+pos;};
-   for(auto key:{"symbol_index","export_index","table_offset","library","nid","raw_address","normalized_address","segment_index","segment_flags","segment_base","segment_size"}){
+   for(auto key:{"symbol_index","export_index","table_offset","entry_slot","export_attributes","export_hash_info","export_version","library","nid","raw_address","normalized_address","segment_index","segment_flags","segment_base","segment_size"}){
      uint32_t value=0;if(parse(std::string(" ")+key+"=",value))label+="; "+std::string(key)+"="+((std::string_view(key)=="library"||std::string_view(key)=="nid"||std::string_view(key).ends_with("address")||std::string_view(key)=="segment_base")?hex(value):std::to_string(value));
    }
    for(auto value:{"main","suprx"})if(e.find(std::string(" module_type=")+value)!=std::string_view::npos)label+="; module_type="+std::string(value);
@@ -130,16 +135,16 @@ std::string compatibility_report(VitaModule& module){
 }
 std::string module_inventory(const VitaModule& main,const std::vector<VitaModule>& libraries){
  Bridge bridge([](const std::string&){});
- using Key=std::tuple<uint32_t,uint32_t,bool>;std::map<Key,std::vector<uint16_t>> exports;
- for(auto& m:libraries)for(auto& n:m.symbols)if(!n.imported&&n.library){
+ using Key=std::tuple<uint32_t,uint32_t,bool>;std::map<Key,std::vector<std::tuple<size_t,uint32_t,uint16_t>>> exports;
+ for(size_t i=0;i<libraries.size();++i){auto& m=libraries[i];for(auto& n:m.symbols)if(!n.imported&&n.library){
    bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){auto address=n.variable?n.address:n.address&~1u;return (n.variable||(r.flags&1))&&address>=r.base&&uint64_t(address)-r.base<r.data.size();});
-   if(executable&&export_issue(m,n,1,0).empty())exports[{n.library,n.nid,n.variable}].push_back(n.version);
- }
+   if(executable&&export_issue(m,n,i+1,0).empty()){auto& providers=exports[{n.library,n.nid,n.variable}];auto entry=std::tuple{i,n.address,n.version};if(std::find(providers.begin(),providers.end(),entry)==providers.end())providers.push_back(entry);}
+ }}
  std::map<std::tuple<uint32_t,uint32_t,std::string>,uint64_t> counts;
  for(auto& n:main.symbols)if(n.imported){
    std::string status="missing";
    auto& providers=exports[{n.library,n.nid,n.variable}];auto candidates=providers.size();
-   if(n.version){auto exact=std::count(providers.begin(),providers.end(),n.version);if(exact)candidates=exact;}
+   if(n.version){auto exact=std::count_if(providers.begin(),providers.end(),[&](auto p){return std::get<2>(p)==n.version;});if(exact)candidates=exact;}
    if(n.variable){
      if(!n.dataRefsValid)status="variable_reference_unsupported";
      else if(candidates==1)status="variable_export_candidate";

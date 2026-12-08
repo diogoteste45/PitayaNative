@@ -50,6 +50,7 @@ int main(int argc,char** argv){
  auto unused=a;unused.symbols.clear();auto deferred=link_modules({unused,armBad});
  if(deferred.exportIssues.size()!=1||!deferred.symbols[0].exportUnavailable)return 26;
  setBad(388+24,225);auto thumb=load_vita(bad,0x81001000u,true);if(!export_issue(thumb,thumb.symbols[0],1,0).empty()||link_modules({a,thumb}).symbols[0].target!=0x810010e1u)return 27;
+ auto validOther=load_vita(fixture(true),0x81002000u,true);if(link_modules({a,armBad,validOther}).symbols[0].target!=0x810020e0u)return 36;
  auto zero=armBad;zero.symbols[0].address=0;if(export_issue(zero,zero.symbols[0],1,0).find("rule=zero_address")==std::string::npos)return 28;
  auto outside=armBad;outside.symbols[0].address=0x90000000;if(export_issue(outside,outside.symbols[0],1,0).find("rule=outside_mapped_segment")==std::string::npos)return 29;
  auto truncated=armBad;truncated.image.regions[0].data.resize(255);truncated.symbols[0].address=0x810010ffu;if(export_issue(truncated,truncated.symbols[0],1,0).find("rule=truncated_entry")==std::string::npos)return 30;

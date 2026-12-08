@@ -33,6 +33,8 @@ int main(){
  provider.image.regions.push_back({0x5000,6,{1,2,3,4}});provider.symbols.push_back({1,0xabcd,0x5000,false,true});
  auto variableInventory=pitaya::engine::module_inventory(m,{provider});
  if(variableInventory.find("0x0000abcd\tvariable_export_candidate")==std::string::npos)return 10;
+ provider.symbols.push_back(provider.symbols[0]);
+ if(pitaya::engine::module_inventory(m,{provider}).find("2\t0x00000001\t0xdeadbeef\texternal_export_candidate")==std::string::npos)return 13;
  auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
  pitaya::VitaModule bad;bad.image.regions.push_back({0x5000,6,{1,2,3,4},3});

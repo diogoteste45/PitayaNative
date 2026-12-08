@@ -243,7 +243,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
    if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
    for(uint32_t i=0;i<n;++i){
-     Nid symbol{lib,m.read32(add(nids,4*i)),m.read32(add(entries,4*i)),imported,variable};
+     Nid symbol{lib,m.read32(add(nids,4*i)),m.read32(add(entries,4*i)),imported,variable};symbol.entrySlot=add(entries,4*i);
      if(imported&&variable){
        try{
          auto header=m.read32(symbol.address);uint32_t length=header>>4;
@@ -306,7 +306,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
          result.tlsExports.push_back({lib,nid,offset});
        }
      }
-     for(size_t j=first;j<result.symbols.size();++j){auto& symbol=result.symbols[j];symbol.version=uint16_t(r(0)>>16);symbol.tableOffset=off;symbol.exportIndex=uint32_t(j-first);}
+     for(size_t j=first;j<result.symbols.size();++j){auto& symbol=result.symbols[j];symbol.version=uint16_t(r(0)>>16);symbol.tableOffset=off;symbol.exportIndex=uint32_t(j-first);symbol.exportAttributes=r(4)&0xffffu;if(!imports)symbol.exportHashInfo=r(12);}
      off+=size;
    }
  };
@@ -360,7 +360,7 @@ std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordin
  if(!rule)return {};
  std::ostringstream out;
  out<<(symbol.variable?"invalid data export":"invalid function export")<<" module #"<<ordinal<<" module_type="<<(ordinal?"suprx":"main")
- <<" symbol_index="<<symbolIndex<<" export_index="<<symbol.exportIndex<<" table_offset="<<symbol.tableOffset
+ <<" symbol_index="<<symbolIndex<<" export_index="<<symbol.exportIndex<<" table_offset="<<symbol.tableOffset<<" entry_slot="<<symbol.entrySlot<<" export_attributes="<<symbol.exportAttributes<<" export_hash_info="<<symbol.exportHashInfo<<" export_version="<<symbol.version
  <<" library="<<symbol.library<<" nid="<<symbol.nid<<" raw_address="<<symbol.address<<" normalized_address="<<address
  <<" segment_index="<<(region?(region->segmentIndex!=UINT32_MAX?region->segmentIndex:uint32_t(ri)):UINT32_MAX)
  <<" segment_flags="<<(region?region->flags:0)<<" segment_base="<<(region?region->base:0)
@@ -425,8 +425,15 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      // version is preferred; a sole provider remains compatible with old records.
      auto choices=it->second;
      if(n.version){std::vector<Export> exact;for(auto e:choices)if(e.version==n.version)exact.push_back(e);if(!exact.empty())choices=std::move(exact);}
+     if(choices.size()>1){
+       // Only choose a uniquely validated provider among candidates with
+       // the same version; no arbitrary tie-break between valid exports.
+       bool sameVersion=std::all_of(choices.begin(),choices.end(),[&](const auto& e){return e.version==choices.front().version;});
+       if(sameVersion){std::vector<Export> valid;for(const auto& e:choices)if(e.issue.empty())valid.push_back(e);if(valid.size()==1)choices=std::move(valid);}
+     }
      if(choices.size()!=1){
        std::string error="module #"+std::to_string(owners[i])+": ambiguous library/NID export library="+std::to_string(n.library)+" nid="+std::to_string(n.nid)+" import_version="+std::to_string(n.version)+" providers="+std::to_string(choices.size());
+       for(size_t j=0;j<std::min<size_t>(choices.size(),8);++j){const auto& provider=choices[j];error+=" candidate"+std::to_string(j)+"="+std::to_string(provider.owner)+","+std::to_string(provider.version)+","+std::to_string(provider.address)+","+std::to_string(provider.issue.empty());}
        throw std::runtime_error(error);
      }
      auto selected=choices.front();if(!selected.issue.empty())throw std::runtime_error(selected.issue);
