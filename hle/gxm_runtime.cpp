@@ -208,6 +208,8 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    require(patcher&&a[0]==patcher&&(a[3]==1||a[3]==2)&&a[5]==1,"unsupported vertex program layout");
    auto it=programs.find(a[1]);require(it!=programs.end()&&!(it->second.flags&1),"invalid vertex program");
    bool matrix=gxm::matrix_vertex(it->second),uv=matrix||gxm::texture_vertex(it->second);uint32_t stride=uv?24:16;
+   // Unknown shader interface must not be misreported as malformed attributes.
+   if(!matrix&&!uv&&a[3]!=1){(void)gxm::translate_spirv(it->second);return unsupportedValue;}
    require(a[3]==(uv?2u:1u),"vertex attribute count mismatch");
    mem.view(a[2],size_t(a[3])*8);mem.view(a[4],4);mem.view(a[6],4);
    require(word(a[2])==0&&word(a[2]+4)==(matrix?0x309u:0x409u)&&word(a[4])==stride,"unsupported stream0 position");

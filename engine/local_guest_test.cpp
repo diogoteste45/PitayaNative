@@ -1,6 +1,7 @@
 #include "local_guest.hpp"
 #include <iostream>
 #include <array>
+#include <string_view>
 using namespace pitaya;
 using namespace pitaya::engine;
 int main(){
@@ -284,6 +285,22 @@ int main(){
  if(invoke(0xed8b6c69,{p})||invoke(0x8fa3f9c3,{p})!=64)return 119;
  put(p+8,32);if(invoke(0xed8b6c69,{p})!=0x805b0008u||invoke(0x8fa3f9c3,{p}))return 120;
  if(invoke(0xed8b6c69,{0})!=0x805b0004u)return 121;
+ }
+ // RTC parse, touch geometry, byte order, IPv4 and independent errno.
+ {auto& k=b.kernel;auto out=k.memory.allocate(64,8),str=k.memory.allocate(64,4);
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(k.imports.invoke(nid,args));};
+ auto set=[&](std::string_view value){auto p=k.memory.view(str,64);std::fill(p.begin(),p.end(),0);std::copy(value.begin(),value.end(),p.begin());};
+ set("1970-01-01T01:00:00.123456+01:00");
+ if(invoke(0x2d18aeec,{out,str}))return 122;
+ uint64_t tick=readWord(out)|(uint64_t(readWord(out+4))<<32);if(tick!=62135596800123456ULL)return 123;
+ set("2023-02-29T00:00:00Z");if(invoke(0x2d18aeec,{out,str})!=0x80251080u)return 124;
+ if(invoke(0x0572eddc,{out}))return 125;
+ if(invoke(0x10a2ca25,{1,out})||readWord(out)!=(108u<<16)||invoke(0x10a2ca25,{2,out})!=0x80350001u)return 126;
+ if(invoke(0x9fa3207b,{0x1234})!=0x3412)return 127;
+ set("192.0.2.1");if(invoke(0xd5eeb048,{2,str,out})!=1||readWord(out)!=0x010200c0u)return 128;
+ auto err=invoke(0xe37f34aa,{});if(!err||err==invoke(0x9e248b76,{}))return 129;
+ set("256.0.0.1");if(invoke(0xd5eeb048,{2,str,out})!=0x80410116u||readWord(err)!=22)return 130;
+ if(invoke(0x5795e898,{}))return 131;
  }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
