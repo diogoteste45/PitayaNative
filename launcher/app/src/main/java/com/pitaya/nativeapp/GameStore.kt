@@ -46,7 +46,7 @@ class GameStore(private val context: Context) {
     // Explicit local executable selection; never modify, replace or decrypt
     // the source executable. The native loader still validates every segment.
     private fun checkedExecutablePath(path:String):String {
-        require(path.length in 1..512&&!path.startsWith("/")&&!path.contains('\\\\')&&!path.contains('\u0000')){"Caminho de executável inválido"}
+        require(path.length in 1..512 && !path.startsWith("/") && path.none { it.code == 92 || it.code == 0 }) {"Caminho de executável inválido"}
         val parts=path.split('/')
         require(parts.size<=16&&parts.none{it.isEmpty()||it.startsWith(".")||it.any{c->c.code<32}}){"Caminho de executável inválido"}
         require(parts.last().substringAfterLast('.',"").lowercase(Locale.ROOT) in setOf("bin","elf","self")){"Escolha um arquivo BIN, ELF ou SELF"}
