@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <sstream>
 #include <iomanip>
+#include <optional>
 namespace pitaya::gxm {
 namespace {
 struct Writer{
@@ -31,12 +32,15 @@ std::vector<uint32_t> shader(bool fragment,const std::array<float,4>& color){
  s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});if(!fragment){value=s.id();s.op(61,{vec,value,in});}
  s.op(62,{out,value});s.op(253,{});s.op(56,{});return s.finish();
 }
-std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false){
+struct AlphaTest {float reference;unsigned comparison;};
+std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={}){
+
  Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id();
  auto pin=s.id(),pout=s.id(),uv=s.id(),color=s.id();
  auto pinpos=fragment?0:s.id(),pos=fragment?0:s.id(),uvout=fragment?0:s.id();
  auto image=fragment?s.id():0,sampled=fragment?s.id():0,ptr=fragment?s.id():0,sampler=fragment?s.id():0;
  auto block=matrix?s.id():0,blockPtr=matrix?s.id():0,uniform=matrix?s.id():0,vecPtr=matrix?s.id():0,integer=matrix?s.id():0;
+ auto boolType=alpha?s.id():0,threshold=alpha?s.id():0;
  std::array<uint32_t,4> indices{};if(matrix)for(auto& i:indices)i=s.id();
  s.op(17,{1});s.op(14,{0,1});
  if(fragment)s.op(15,{4,main,0x6e69616d,0,uv,color});
@@ -45,12 +49,25 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false){
  else{s.op(71,{pos,30,0});s.op(71,{uv,30,1});s.op(71,{color,11,0});s.op(71,{uvout,30,0});}
  if(matrix){s.op(71,{block,2});for(unsigned i=0;i<4;++i)s.op(72,{block,i,35,i*16});}
  s.op(19,{voidType});s.op(33,{fn,voidType});s.op(22,{f,32});s.op(23,{v2,f,2});s.op(23,{v4,f,4});
+ if(alpha){s.op(20,{boolType});s.op(43,{f,threshold,std::bit_cast<uint32_t>(alpha->reference)});}
  if(matrix){s.op(21,{integer,32,0});for(unsigned i=0;i<4;++i)s.op(43,{integer,indices[i],i});s.op(30,{block,v4,v4,v4,v4});s.op(32,{blockPtr,9,block});s.op(32,{vecPtr,9,v4});s.op(59,{blockPtr,uniform,9});}
  s.op(32,{pin,1,v2});s.op(32,{pout,3,v4});s.op(59,{pin,uv,1});s.op(59,{pout,color,3});
  if(fragment){s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{ptr,0,sampled});s.op(59,{ptr,sampler,0});}
  else{auto uvptr=s.id();s.op(32,{pinpos,1,v4});s.op(32,{uvptr,3,v2});s.op(59,{pinpos,pos,1});s.op(59,{uvptr,uvout,3});}
  s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});auto tc=s.id();s.op(61,{v2,tc,uv});
- if(fragment){auto tex=s.id(),value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});s.op(62,{color,value});}
+ if(fragment){
+   auto tex=s.id(),value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});
+   if(alpha){
+     auto channel=s.id(),pass=s.id(),discard=s.id(),keep=s.id(),rounded=s.id();
+     s.op(81,{f,channel,value,3});
+     s.op(uint16_t(alpha->comparison),{boolType,pass,channel,threshold});
+     s.op(247,{keep,0});s.op(250,{pass,keep,discard});s.op(248,{discard});s.op(252,{});
+     s.op(248,{keep});
+     // Guest writes packed F16 color; quantize without requiring shaderFloat16.
+     s.op(116,{v4,rounded,value});value=rounded;
+   }
+   s.op(62,{color,value});
+ }
  else{auto value=s.id();s.op(61,{v4,value,pos});
   if(matrix){std::array<uint32_t,4> dots{};for(unsigned i=0;i<4;++i){auto p=s.id(),row=s.id();dots[i]=s.id();s.op(65,{vecPtr,p,uniform,indices[i]});s.op(61,{v4,row,p});s.op(148,{f,dots[i],row,value});}value=s.id();s.op(80,{v4,value,dots[0],dots[1],dots[2],dots[3]});}
   s.op(62,{color,value});s.op(62,{uvout,tc});}
@@ -103,7 +120,43 @@ bool matrix_vertex(const Program& p){
  if(repeated_matrix_flow(p))return true;
  return p.primary==std::vector<uint64_t>{0xfa44070000000000ull,0x38800d2183080080ull,0x40c00d9caf818002ull,0x40c00dbcffb9860eull,0x18b18f80cf491104ull,0x18b18f80cf451102ull,0x18b18181c0011100ull,0x18b18181c042d101ull,0xfb275000a0200000ull};
 }
+static std::optional<AlphaTest> alpha_test_flow(const Program& p){
+ // A nondependent 2-D F32 RGBA fetch supplies PA0..3. Decode
+ // VTST subtraction into a predicate, conditional KILL, then FP32->FP16
+ // pack back to PA0..1. No fixture shader substitution or ignored discard.
+ std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+ std::array<uint8_t,32> query{};query[0]=1;query[1]=3;
+ if(p.flags!=0x00180809u||p.minor<5||p.interface!=iface||p.samplerQuery!=query||p.texunits!=1||
+    p.parameters.size()!=1||p.parameters[0].category!=2||p.parameters[0].resource||p.parameters[0].arraySize!=1||
+    !p.secondary.empty()||p.primary.size()!=6)return {};
+ auto start=p.primary[0],test=p.primary[1],kill=p.primary[2],end=p.primary[3],phase=p.primary[4],pack=p.primary[5];
+ // These control forms delimit the per-pixel test and final color phase.
+ if(start!=0xfa44010000000000ull||phase!=0xfa44070000000000ull||end!=0xf804014000000000ull)return {};
+ constexpr uint64_t testAllowed=(31ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(3ull<<42)|(3ull<<40)|(1ull<<39)|(7ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(15ull<<14)|(127ull<<7)|127ull;
+ if((test&~testAllowed)||field(test,59,5)!=9||!field(test,47,1)||!field(test,46,1)||
+    field(test,36,3)!=1||field(test,30,2)!=2||field(test,28,2)!=1||!field(test,48,1)||
+    field(test,14,4)!=14||field(test,7,7)!=1||!field(test,39,1))return {};
+ unsigned predicate=field(test,34,2);
+ if(predicate>1||kill!=(0xf9300006f0000000ull|(uint64_t(predicate+1)<<41)))return {};
+ unsigned sign=field(test,42,2),zero=field(test,40,2);
+ unsigned compare=0;
+ if(sign==2&&zero==2)compare=186; // ordered >
+ else if(sign==2&&zero==1)compare=190; // ordered >=
+ else if(sign==1&&zero==2)compare=184;
+ else if(sign==1&&zero==1)compare=188;
+ else return {};
+ float reference=0;
+ switch(field(test,0,7)){case 0:case 1:break;case 2:case 3:reference=1;break;case 12:reference=0.5f;break;default:return {};}
+ constexpr uint64_t packAllowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+ if((pack&~packAllowed)||field(pack,59,5)!=8||field(pack,41,3)!=6||field(pack,38,3)!=5||
+    field(pack,34,4)!=15||field(pack,32,2)!=2||field(pack,30,2)!=2||field(pack,28,2)!=2||
+    field(pack,21,7)||field(pack,8,6)||field(pack,1,6)!=1||
+    field(pack,7,1)||field(pack,0,1)||field(pack,16,2)!=1||field(pack,14,2)!=2||field(pack,19,2)!=3)return {};
+ // Literals are not read by this dataflow; all inputs are PA and constant ROM.
+ return AlphaTest{reference,compare};
+}
 bool texture_fragment(const Program& p){
+ if(alpha_test_flow(p))return true;
  std::array<uint8_t,32> expected{};expected[10]=1;expected[11]=4;expected[12]=1;expected[14]=1;expected[16]=4;expected[21]=0xf9;expected[28]=0x40;
  std::array<uint8_t,32> query{};query[0]=2;query[1]=3;
  return p.flags==0x00180801u&&p.minor>=5&&p.interface==expected&&p.samplerQuery==query&&p.texunits==1&&p.parameters.size()==1
@@ -112,6 +165,7 @@ bool texture_fragment(const Program& p){
 static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
+ if(auto alpha=alpha_test_flow(p))return texture_shader(true,false,alpha);
  if(texture_fragment(p)){
   if(p.primary.size()!=1||p.primary[0]!=0xfa44070000000000ull)throw UsseContextUnsupported(UsseContext::sample_stream);
   return texture_shader(true);
