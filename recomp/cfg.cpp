@@ -54,6 +54,11 @@ constexpr auto prefix=R"CPP(#include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
+#include <mutex>
+// Shared by all generated guest runs in this translation unit. Hash collisions
+// may conservatively clear reservations, as permitted by ARM.
+static std::mutex guest_memory_guard;
+static uint64_t guest_store_epoch[256]{};
 struct State {
   uint32_t r[16]{};
   uint8_t fp[256]{};uint32_t fpscr=0;
@@ -62,6 +67,9 @@ struct State {
   uint32_t base=0;
   size_t size=0;
   bool fault=false;uint32_t itNext=0;
+  bool reserved=false;uint32_t reservationAddress=0,reservationValue=0;uint64_t reservationEpoch=0;
+  static unsigned bucket(uint32_t a){return (a>>2)&255u;}
+  void invalidate(){reserved=false;std::lock_guard lk(guest_memory_guard);for(auto& e:guest_store_epoch)++e;}
   void nz(uint32_t x){n=x>>31;z=x==0;}
   uint32_t add(uint32_t a,uint32_t b,bool flags){
     uint32_t x=a+b;if(flags){nz(x);c=uint64_t(a)+b>UINT32_MAX;v=((~(a^b)&(a^x))>>31)!=0;}return x;
@@ -115,8 +123,21 @@ struct State {
     }for(unsigned i=0;i<total;++i)fp[d+i]=tmp[i];
   }
   bool valid(uint32_t a,unsigned n=4){return mem&&a>=base&&uint64_t(a)-base<=size&&size-(a-base)>=n;}
-  uint64_t read(uint32_t a,unsigned n){if(!valid(a,n)){fault=true;return 0;}uint64_t x=0;for(unsigned i=0;i<n;++i)x|=uint64_t(mem[a-base+i])<<(8*i);return x;}
-  void write(uint32_t a,uint64_t x,unsigned n){if(!valid(a,n)){fault=true;return;}for(unsigned i=0;i<n;++i)mem[a-base+i]=uint8_t(x>>(8*i));}
+  uint64_t rawRead(uint32_t a,unsigned n){if(!valid(a,n)){fault=true;return 0;}uint64_t x=0;for(unsigned i=0;i<n;++i)x|=uint64_t(mem[a-base+i])<<(8*i);return x;}
+  void rawWrite(uint32_t a,uint64_t x,unsigned n){if(!valid(a,n)){fault=true;return;}for(unsigned i=0;i<n;++i){mem[a-base+i]=uint8_t(x>>(8*i));++guest_store_epoch[bucket(a+i)];}}
+  uint64_t read(uint32_t a,unsigned n){std::lock_guard lk(guest_memory_guard);return rawRead(a,n);}
+  void write(uint32_t a,uint64_t x,unsigned n){std::lock_guard lk(guest_memory_guard);rawWrite(a,x,n);}
+  uint32_t ldrex(uint32_t a){
+    if((a&3)||!valid(a)){fault=true;return 0;}
+    std::lock_guard lk(guest_memory_guard);
+    reserved=true;reservationAddress=a;reservationEpoch=guest_store_epoch[bucket(a)];return reservationValue=uint32_t(rawRead(a,4));
+  }
+  uint32_t strex(uint32_t a,uint32_t value){
+    if((a&3)||!valid(a)){fault=true;reserved=false;return 1;}
+    std::lock_guard lk(guest_memory_guard);
+    bool ok=reserved&&reservationAddress==a&&reservationEpoch==guest_store_epoch[bucket(a)]&&rawRead(a,4)==reservationValue;
+    reserved=false;if(ok)rawWrite(a,value,4);return ok?0:1;
+  }
   uint32_t load(uint32_t a){return uint32_t(read(a,4));}
   void store(uint32_t a,uint32_t x){write(a,x,4);}
   static uint32_t sx(uint32_t x,unsigned bits){if(bits==32)return x;uint32_t mask=(1u<<bits)-1;uint32_t sign=1u<<(bits-1);return ((x&mask)^sign)-sign;}
@@ -212,7 +233,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     if(auto it=imports.find(pc);it!=imports.end()){
       ++linked;
       if(it->second.target){enqueue(it->second.target);cases.emplace(key,fmt::format("pc={}u;break;",it->second.target));continue;}
-      cases.emplace(key,fmt::format("if(!call)return finish(-4);if(int status=call(ctx,{}u,{}u,s.r,s.mem,s.base,s.size);status) return finish(status);pc=s.r[14];break;",it->second.library,it->second.nid));
+      cases.emplace(key,fmt::format("if(!call)return finish(-4);s.invalidate();int status=call(ctx,{}u,{}u,s.r,s.mem,s.base,s.size);s.invalidate();if(status)return finish(status);pc=s.r[14];break;",it->second.library,it->second.nid));
       continue;
     }
     auto r=std::find_if(image.regions.begin(),image.regions.end(),[&](const Region& a){return (a.flags&1)&&pc>=a.base&&uint64_t(pc)-a.base<a.data.size();});
@@ -231,7 +252,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     if(thumb&&((instruction->size==2&&instruction->bytes[0]==0x00&&instruction->bytes[1]==0xbf)||(instruction->size==4&&instruction->bytes[0]==0xaf&&instruction->bytes[1]==0xf3&&instruction->bytes[2]==0x00&&instruction->bytes[3]==0x80)))id=ARM_INS_NOP;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
     if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB))fail();
-    auto cond=(id==ARM_INS_IT||(thumb&&member==itMembers.end()&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH)))?std::string("true"):condition(a.cc);std::string op;bool falls=true;
+    auto cond=(id==ARM_INS_IT||id==ARM_INS_CLREX||(thumb&&member==itMembers.end()&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH)))?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
     auto go=[](uint32_t target){return fmt::format("pc={}u;break;",target);};
@@ -313,6 +334,16 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         offset=range->offset;
       }
       op=fmt::format("if(!guest_tls_pointer)return finish(-2);s.r[{}]=guest_tls_pointer+{}u;",(raw>>12)&15,offset);
+    }
+    else if(id==ARM_INS_CLREX){op="s.reserved=false;";}
+    else if(id==ARM_INS_LDREX||id==ARM_INS_STREX){
+      bool store=id==ARM_INS_STREX;unsigned mi=store?2:1;
+      if(a.op_count!=mi+1||a.operands[mi].type!=ARM_OP_MEM||a.writeback)fail();
+      const auto& m=a.operands[mi];
+      if(m.mem.base==ARM_REG_PC||m.mem.index!=ARM_REG_INVALID||m.shift.type!=ARM_SFT_INVALID||m.mem.disp<0||(!thumb&&m.mem.disp)||(thumb&&(m.mem.disp>1020||(m.mem.disp&3))))fail();
+      auto d=dst(),b=reg(m.mem.base),address=b+"+"+std::to_string(uint32_t(m.mem.disp))+"u";
+      if(store){auto t=val(1);if(a.operands[1].type!=ARM_OP_REG||d==b||d==t)fail();op=d+"=s.strex("+address+","+t+");if(s.fault)return finish(-2);";}
+      else op=d+"=s.ldrex("+address+");if(s.fault)return finish(-2);";
     }
     else if(id==ARM_INS_NOP){}
     else if(id==ARM_INS_DMB){op="std::atomic_thread_fence(std::memory_order_seq_cst);";}
@@ -582,7 +613,20 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     }
     else if(id==ARM_INS_MOV&&a.op_count==2){auto dest=dst();op=dest+"="+val(1)+";";if(a.update_flags)op+="s.nz("+dest+");";}
     else if((id==ARM_INS_ADD||id==ARM_INS_SUB)&&(a.op_count==2||a.op_count==3)){
-      auto dest=dst();auto lhs=a.op_count==2?dest:val(1);auto rhs=shifted(a.op_count-1,false);
+      auto dest=dst();
+      // Read architectural PC, never the dispatch PC with its ISA tag.
+      auto pcOperand=[&](unsigned i){
+        const auto& o=a.operands[i];
+        if(o.type==ARM_OP_REG&&o.reg==ARM_REG_PC){
+          if(id!=ARM_INS_ADD||o.shift.type!=ARM_SFT_INVALID)fail();
+          // T16 high-register ADD uses PC+4 (not Align(PC,4)).
+          // T32 PC-relative ADR encodings are distinct and stay unsupported here.
+          if(thumb&&(instruction->size!=2||(instruction->bytes[1]&0xffu)!=0x44u))fail();
+          return std::to_string(pc+(thumb?4u:8u))+"u";
+        }
+        return shifted(i,false);
+      };
+      auto lhs=a.op_count==2?dest:pcOperand(1);auto rhs=pcOperand(a.op_count-1);
       op=dest+"=s."+(id==ARM_INS_ADD?"add":"sub")+"("+lhs+","+rhs+","+(a.update_flags?"true":"false")+");";
     }else if(id==ARM_INS_RSB&&(a.op_count==2||a.op_count==3)){
       auto dest=dst(),lhs=a.op_count==2?dest:val(1),rhs=val(a.op_count-1);

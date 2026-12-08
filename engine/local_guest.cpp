@@ -73,8 +73,14 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  auto sub=[&](uint32_t a,uint32_t b,bool update){uint32_t x=a-b;if(update){nz(x);c=a>=b;v=(((a^b)&(a^x))>>31)!=0;}return x;};
  auto cond=[&](arm_cc cc){switch(cc){case ARM_CC_AL:return true;case ARM_CC_EQ:return z;case ARM_CC_NE:return !z;case ARM_CC_HS:return c;case ARM_CC_LO:return !c;case ARM_CC_MI:return n;case ARM_CC_PL:return !n;case ARM_CC_VS:return v;case ARM_CC_VC:return !v;case ARM_CC_HI:return c&&!z;case ARM_CC_LS:return !c||z;case ARM_CC_GE:return n==v;case ARM_CC_LT:return n!=v;case ARM_CC_GT:return !z&&n==v;case ARM_CC_LE:return z||n!=v;default:throw Unsupported{};}};
  auto checked=[&](uint32_t addr,unsigned width){if(addr<base||uint64_t(addr)-base+width>size)throw MemoryFault{};return mem+(addr-base);};
- auto read=[&](uint32_t addr,unsigned width){auto p=checked(addr,width);uint32_t result=0;for(unsigned i=0;i<width;++i)result|=uint32_t(p[i])<<(i*8);return result;};
- auto write=[&](uint32_t addr,unsigned width,uint32_t value){auto p=checked(addr,width);for(unsigned i=0;i<width;++i)p[i]=uint8_t(value>>(i*8));};
+ auto bucket=[](uint32_t addr){return (addr>>2)&255u;};
+ bool reserved=false;uint32_t reservedAddress=0;uint64_t reservedEpoch=0;uint32_t reservedValue=0;
+ auto rawRead=[&](uint32_t addr,unsigned width){auto p=checked(addr,width);uint32_t result=0;for(unsigned i=0;i<width;++i)result|=uint32_t(p[i])<<(i*8);return result;};
+ auto rawWrite=[&](uint32_t addr,unsigned width,uint32_t value){auto p=checked(addr,width);for(unsigned i=0;i<width;++i)p[i]=uint8_t(value>>(i*8));for(unsigned i=0;i<width;++i)++guest->storeEpoch[bucket(addr+i)];};
+ auto read=[&](uint32_t addr,unsigned width){std::lock_guard lk(guest->memoryGuard);return rawRead(addr,width);};
+ auto write=[&](uint32_t addr,unsigned width,uint32_t value){std::lock_guard lk(guest->memoryGuard);rawWrite(addr,width,value);};
+ auto clearExclusive=[&](){reserved=false;};
+ auto invalidate=[&](){std::lock_guard lk(guest->memoryGuard);for(auto& e:guest->storeEpoch)++e;};
  try{
  for(uint32_t ticks=0;ticks<budget;++ticks){
   if(pc==0xffffffffu)return finish(0);
@@ -83,7 +89,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(!(ticks&1023)&&std::chrono::steady_clock::now()>=deadline)return finish(-5);
   if(auto it=imports.find(pc);it!=imports.end()){
    auto imp=it->second;if(imp.target){pc=imp.target;continue;}
-   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);if(status)return finish(status);pc=r[14];continue;
+   clearExclusive();invalidate();
+   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);invalidate();if(status)return finish(status);pc=r[14];continue;
   }
   bool thumb=pc&1;uint32_t addr=pc&~1u;
   if(!thumb&&(addr&3))return finish(-3);
@@ -140,6 +147,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
+  if(!insideIt&&id==ARM_INS_CLREX)cc=ARM_CC_AL;
   if(!insideIt&&thumb&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
@@ -172,6 +180,20 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
       if(it==module.tlsRanges.end()||!it->hasTemplate)throw Unsupported{};off=it->offset;
     }
     if(!localTls)throw MemoryFault{};r[(raw>>12)&15]=localTls+off;break;}
+   case ARM_INS_CLREX:clearExclusive();break;
+   case ARM_INS_LDREX:case ARM_INS_STREX:{
+    bool store=id==ARM_INS_STREX;unsigned mi=store?2:1;
+    if(a.op_count!=mi+1||a.operands[mi].type!=ARM_OP_MEM||a.writeback)throw Unsupported{};
+    const auto& o=a.operands[mi];auto rn=reg(o.mem.base),rd=dest(0),rt=store?dest(1):rd;
+    if(rn==15||rd==15||rt==15||o.mem.index!=ARM_REG_INVALID||o.shift.type!=ARM_SFT_INVALID||o.mem.disp<0||(!thumb&&o.mem.disp)||(thumb&&(o.mem.disp>1020||(o.mem.disp&3)))||(store&&(rd==rn||rd==rt)))throw Unsupported{};
+    uint32_t at=r[rn]+uint32_t(o.mem.disp);
+    if(at&3)throw MemoryFault{};checked(at,4);
+    std::lock_guard lk(guest->memoryGuard);
+    if(!store){r[rt]=reservedValue=rawRead(at,4);reservedAddress=at;reservedEpoch=guest->storeEpoch[bucket(at)];reserved=true;}
+    else{
+      bool success=reserved&&reservedAddress==at&&reservedEpoch==guest->storeEpoch[bucket(at)]&&rawRead(at,4)==reservedValue;
+      clearExclusive();if(success)rawWrite(at,4,r[rt]);r[rd]=success?0:1;
+    }break;}
    case ARM_INS_NOP:break;
    case ARM_INS_DMB:std::atomic_thread_fence(std::memory_order_seq_cst);break;
    case ARM_INS_BKPT:return finish(-9);

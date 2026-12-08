@@ -7,6 +7,10 @@ struct LocalGuest {
  std::vector<uint8_t> memory;
  uint32_t base=0;
  size_t heap=0;
+ // Shared by interpreter workers; a hashed word epoch permits conservative
+ // invalidation on colliding stores without allocating per guest byte.
+ std::mutex memoryGuard;
+ std::array<uint64_t,256> storeEpoch{};
  struct CoverageRange {uint32_t base,size;size_t bitOffset;};
  std::vector<CoverageRange> mainRanges;std::vector<uint64_t> mainCoverage;
  uint64_t mainExecutableBytes=0;

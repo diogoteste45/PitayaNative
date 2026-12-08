@@ -31,6 +31,11 @@ int main(){
  // SUB pc,lr,#0 versus privileged SUBS pc,lr,#0.
  m.image.regions.push_back({0xe200,5,{0x00,0xf0,0x4e,0xe2}});
  m.image.regions.push_back({0xe300,5,{0x00,0xf0,0x5e,0xe2}});
+ // Independent A32 and T32 exclusive sequences and T16 high ADD.
+ m.image.regions.push_back({0xe400,5,{0x9f,0x1f,0x90,0xe1,0x01,0x10,0x81,0xe2,0x91,0x2f,0x80,0xe1,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ m.image.regions.push_back({0xe500,5,{0x9f,0x1f,0x90,0xe1,0x1f,0xf0,0x7f,0xf5,0x91,0x2f,0x80,0xe1,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ m.image.regions.push_back({0xe600,5,{0x50,0xe8,0x00,0x1f,0x01,0x31,0x40,0xe8,0x00,0x12,0x10,0x46,0x70,0x47}});
+ m.image.regions.push_back({0xe702,5,{0x79,0x44,0x08,0x46,0x70,0x47}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
@@ -60,6 +65,13 @@ int main(){
  if(!run(0x9001,0,9)||!run(0xa001,0,11)||!run(0xa001,0,22,0,1)||!run(0xb001,-9,0,0xb001))return 17;
  if(!run(0xe000,0,0,0,0)||!run(0xe000,0,4,0,5)||!run(0xe200,0,7,0,7)||!run(0xe300,-7,0,0xe300))return 22;
  {uint32_t regs[16]{},flags=0;regs[0]=1;regs[14]=0xffffffffu;if(b.execute(regs,&flags,64,0xe100)||regs[0]!=0xffffffffu||(flags&0xf0000000u)!=0x80000000u)return 23;}
+ auto exclusiveData=b.kernel.memory.allocate(4,4);
+ auto cell=b.kernel.memory.view(exclusiveData,4);cell[0]=10;
+ if(!run(0xe400,0,0,0,exclusiveData)||readWord(exclusiveData)!=11)return 28;
+ if(!run(0xe500,0,1,0,exclusiveData)||readWord(exclusiveData)!=11)return 29;
+ if(!run(0xe601,0,0,0,exclusiveData)||readWord(exclusiveData)!=12)return 30;
+ if(!run(0xe400,-2,exclusiveData+1,0xe400,exclusiveData+1))return 31;
+ if(!run(0xe703,0,0xe706))return 32;
  // The fifth public LwMutex argument lives at guest SP, not in R0-R3.
  {auto work=b.kernel.memory.allocate(32,8),name=b.kernel.memory.allocate(8,4),opt=b.kernel.memory.allocate(4,4),stack=b.kernel.memory.allocate(8,8);
  auto nameBytes=b.kernel.memory.view(name,2);nameBytes[0]='m';nameBytes[1]=0;
