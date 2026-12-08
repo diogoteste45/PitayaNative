@@ -98,3 +98,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - [Soul Sacrifice Delta decisions](https://github.com/vita-recomps/ss-delta/blob/main/docs/decisions.md): AOT for game and firmware modules, runtime services and persistent pipeline cache. Do not incorporate its Vita3K-derived code.
 - [vitarecomp](https://github.com/sp00nznet/vitarecomp): independent MIT-licensed toolkit, module analysis and native compilation; reference only, not vendored.
 Implementation uses PitayaNative's existing AOT VFP fixture and ARM register semantics, not third-party implementation.
+
+- [VitaSDK AppUtil ABI](https://github.com/vitasdk/vita-headers/blob/c00157c2abd6dfa05c126e7f2f4efb29e8431ba6/include/psp2/apputil.h), [system parameters](https://github.com/vitasdk/vita-headers/blob/c00157c2abd6dfa05c126e7f2f4efb29e8431ba6/include/psp2/system_param.h), [NIDs](https://github.com/vitasdk/vita-headers/blob/c00157c2abd6dfa05c126e7f2f4efb29e8431ba6/db/360/SceAppUtil.yml): declarations, documented initialization and error constants only. Original offline implementation.

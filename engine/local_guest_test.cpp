@@ -179,6 +179,23 @@ int main(){
  if(b.execute(regs,&flags,128,0x11b01)||regs[1]!=0x42280000u||regs[3]!=0xbf800000u||regs[5]||regs[7]!=0xfffffffdu||regs[8]!=42||regs[9]!=regs[6]||flags!=0x90000000)return 68;
  auto result=b.kernel.memory.view(out,16);for(auto x:result)if(x!=0xff)return 69;
  }
+ // AppUtil cold-boot lifecycle, invalid inputs, preferences and shutdown.
+ {namespace fs=std::filesystem;auto root=fs::temp_directory_path()/("pitaya-apputil-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ struct Cleanup {fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
+ fs::create_directories(root/"app");fs::create_directories(root/"save");
+ b.kernel.mount(root/"app",root/"save","TEST00001");
+ auto init=b.kernel.memory.allocate(64,4),boot=b.kernel.memory.allocate(40,4),out=b.kernel.memory.allocate(32,4);
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(b.kernel.imports.invoke(nid,args));};
+ if(invoke(0x5dfb9ca0,{1,out,0,0})!=0x80100601u)return 76;
+ if(invoke(0xdaffe671,{0,boot,0,0})!=0x80100600u)return 77;
+ if(invoke(0xdaffe671,{init,boot,0,0})||invoke(0xdaffe671,{init,boot,0,0})!=0x80100603u)return 78;
+ if(invoke(0x5dfb9ca0,{1,out,0,0})||readWord(out)!=1)return 79;
+ if(invoke(0x5dfb9ca0,{3,out,0,0})!=0x80100600u||readWord(out)!=1)return 80;
+ if(invoke(0x6e6aa267,{3,out,6,0})!=0x80100600u||invoke(0x6e6aa267,{3,out,32,0}))return 81;
+ auto str=b.kernel.memory.view(out,7);const char expected[]="Player";if(!std::equal(str.begin(),str.end(),expected))return 82;
+ if(invoke(0xb220b00b,{})||invoke(0xb220b00b,{})!=0x80100601u||invoke(0xdaffe671,{init,boot,0,0}))return 83;
+ if(invoke(0xb220b00b,{}))return 84;
+ }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

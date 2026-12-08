@@ -71,6 +71,48 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     });
   };
   bind_lwmutex();
+  // Isolated app lifecycle and deterministic offline console preferences.
+  // No network, entitlement, store, or external app service is emulated here.
+  constexpr int32_t appParam=int32_t(0x80100600u),appNotInit=int32_t(0x80100601u),appBusy=int32_t(0x80100603u);
+  bind(0xDAFFE671,"sceAppUtilInit",2,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);
+    if(appUtilInitialized)return appBusy;
+    if(!filesystem||!a[0]||!a[1]||((a[0]|a[1])&3))return appParam;
+    try{
+      auto init=memory.view(a[0],64),boot=memory.view(a[1],40);
+      if(uint64_t(a[0])+64>a[1]&&uint64_t(a[1])+40>a[0])return appParam;
+      if(std::any_of(init.begin(),init.end(),[](uint8_t b){return b!=0;})||
+         std::any_of(boot.begin(),boot.end(),[](uint8_t b){return b!=0;}))return appParam;
+      // A normal cold boot with no external launch event. Both documented
+      // structures are already zero initialized; preserve that representation.
+      appUtilInitialized=true;return 0;
+    }catch(const std::out_of_range&){return appParam;}
+  });
+  bind(0xB220B00B,"sceAppUtilShutdown",0,[this](auto)->int32_t{
+    std::lock_guard lk(guard);if(!appUtilInitialized)return appNotInit;
+    appUtilInitialized=false;return 0;
+  });
+  bind(0x5DFB9CA0,"sceAppUtilSystemParamGetInt",2,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);if(!appUtilInitialized)return appNotInit;
+    if(!a[1]||(a[1]&3))return appParam;
+    uint32_t value;
+    switch(a[0]){
+      case 1:value=1;break; // US English; no host-account data
+      case 2:value=1;break; // cross confirms
+      case 4:value=2;break; // month/day/year
+      case 5:value=1;break; // 24 hour
+      case 6:case 7:value=0;break; // UTC, no DST
+      default:return appParam;
+    }
+    try{putword(memory,a[1],value);return 0;}catch(const std::out_of_range&){return appParam;}
+  });
+  bind(0x6E6AA267,"sceAppUtilSystemParamGetString",3,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);if(!appUtilInitialized)return appNotInit;
+    constexpr char name[]="Player";
+    if(a[0]!=3||!a[1]||a[2]<sizeof(name)||a[2]>4096)return appParam;
+    try{auto dest=memory.view(a[1],a[2]);std::fill(dest.begin(),dest.end(),0);std::copy_n(name,sizeof(name),dest.begin());return 0;}
+    catch(const std::out_of_range&){return appParam;}
+  });
   // FW 3.60 validates the revision only; it does not retain a registration.
   bind(0x50F2F2AA,"_sceUlobjMgrRegisterLibultProtocolRevision",1,[](auto a)->int32_t{
     return a[0]>=0x01800000u&&(a[0]&0xffffu)?0:invalid;
