@@ -1,0 +1,18 @@
+# Local module discovery and link policy
+
+The launcher stages the selected game's immediate sce_module directory, preserving a safe basename, sorted ordinal, and discovery source (SAF, repeated SAF document ID, or ordinary folder). No full path or document ID is exported. Shared native discovery hashes complete candidates using SHA-256 and deduplicates identical content before mapping/initialization. Bounds: 32 candidates, 7 distinct modules, 128 MiB candidate bytes and 64 MiB unique file bytes. Same module name with different digest is a reported collision, not proof of identity. Names and hashes remain in user-controlled local diagnostic ZIPs; public CI contains original fixtures only.
+
+## Resolution
+Match library NID, symbol NID and function/data kind. Prefer exact requested nonzero version. Preserve existing sole-provider fallback when version information is incomplete. When multiple distinct providers offer the same compatible version, prefer the first valid provider in sorted discovery order, with choice and candidate count logged. Multiple incompatible versions without an exact match and conflicting valid addresses within one provider remain errors. Invalid entries are unavailable and never become executable. Missing function providers are counted separately; fallback HLE/stubs/absent are classified honestly, and strict runtime stops on unsupported calls.
+
+The dynamic Vita load/start order has not yet been intercepted; sorted discovery order is a documented fallback, not a claim of exact Vita loader behavior. All modules are mapped before initialization. Initializers remain dependency ordered; multiple start functions in a dependency cycle remain a blocker. TLS allocation stays per thread.
+
+The public libstdc++ lock-tag objects defer_lock, adopt_lock and try_to_lock are classified as data only for the exact three known NIDs in a non-executable segment. Raw data addresses retain bit zero. Other invalid function exports remain unavailable. MAINEXPORT remains lifecycle/metadata, not a generic callable library.
+
+SceLibcParam::__sce_libcparam is bound to the actual mapped libc parameter pointer from the main executable's validated MAINEXPORT process parameter v5/v6. Absent, invalid, ambiguous or unsupported layouts are not replaced with invented objects.
+
+## Accounting
+Inspection follows group mapping order for unique candidates. Strict linker independently validates its actual segment ranges. Partial inspection after an error is labeled. Report candidate ordinals separately from runtime module indexes, partial binding counts separately from execution, and the main-image coverage denominator separately from aggregate linked-group statistics.
+
+## ScePerf and initializer evidence
+The exact ScePerf capture pointer variable receives shared 32-bit guest storage pointing to a writable zero-initialized 32-bit flag; no host address. Only an exact data NID match uses this fallback. The audit records each resolved target and per-module import categories even on group rejection. Main-only CFG and GXP statistics remain comparable across link outcomes. Module_start order, elapsed time, return status, and skipped starts are logged separately from link status; arbitrary init arrays are not claimed. Runtime byte reach is a distinct decoded-main-image metric.

@@ -26,16 +26,25 @@ int main(){
  m.image.regions.push_back({0xb000,5,{0x00,0xbe}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
+ m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
+ Nid guard{0xcae9ace6,0x93b8aa67,0xc000,true,true};guard.dataRefsValid=true;guard.dataRefs={{0xc000,2,0}};m.symbols.push_back(guard);
+ m.image.regions.push_back({0xd000,6,std::vector<uint8_t>(4)});
+ Nid capture{0x447f047d,0x936a5f31,0xd000,true,true};capture.dataRefsValid=true;capture.dataRefs={{0xd000,2,0}};m.symbols.push_back(capture);
  LocalGuest guest(link_modules({std::move(m),std::move(provider)}));
  if(guest.module.tlsExports.size()!=1||guest.module.tlsExports[0].offset!=16)return 15;
  Bridge b([](const std::string& s){std::cout<<s<<"\n";});guest.attach(b);
+ auto guardAddr=guest.module.stackGuardAddress;if(!guardAddr||guest.module.image.read32(0xc000)!=guardAddr)return 18;
+ auto value=b.kernel.memory.view(guardAddr,4);if(!(value[0]|value[1]|value[2]|value[3]))return 19;
+ auto readWord=[&](uint32_t p){auto bytes=b.kernel.memory.view(p,4);uint32_t word=0;for(unsigned i=0;i<4;++i)word|=uint32_t(bytes[i])<<(8*i);return word;};
+ if(readWord(0xd000)!=guest.module.perfCapturePointer||readWord(readWord(0xd000))!=guest.module.perfCapturePointer+4||readWord(readWord(readWord(0xd000)))!=0)return 20;
  auto run=[&](uint32_t start,int expected,uint32_t value,uint32_t fault=0,uint32_t arg=0){
    uint32_t r[16]{},f=0;r[0]=arg;r[13]=guest.base+uint32_t(guest.memory.size())-16;r[14]=0xffffffffu;
    int status=b.execute(r,&f,64,start);
    if(status!=expected||r[0]!=value||(fault&&r[15]!=fault)){std::cerr<<"start="<<std::hex<<start<<" status="<<std::dec<<status<<" r0="<<r[0]<<" pc="<<std::hex<<r[15]<<"\n";return false;}return true;
  };
- if(!run(0,0,42))return 1;
- if(!run(0x2001,0,12))return 2;
+ if(!run(0,0,42)||guest.covered_main_bytes()!=16)return 1;
+ if(!run(0,0,42)||guest.covered_main_bytes()!=16)return 21;
+ if(!run(0x2001,0,12)||guest.covered_main_bytes()!=22)return 2;
  if(!run(0x3000,0,0x1234))return 3;
  if(!run(0x4000,-7,0,0x4000))return 4;
  if(!run(0x5000,-6,0,0x5000))return 5;

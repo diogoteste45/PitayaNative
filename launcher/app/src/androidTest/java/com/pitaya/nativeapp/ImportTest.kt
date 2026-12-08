@@ -97,7 +97,7 @@ class ImportTest {
             assertEquals("original texture",File(game.folder,"data/texture.bin").readText())
             val icon=store.icon(game);assertNotNull(icon);assertEquals(android.graphics.Color.CYAN,icon!!.getPixel(0,0));icon.recycle()
             store.withAnalysisInput(game){input,modules,pfs->
-                assertArrayEquals(fixture(),input.readBytes());assertTrue(File(modules,"module-0.suprx").isFile);assertTrue(pfs)
+                assertArrayEquals(fixture(),input.readBytes());assertTrue(File(modules,"module-00-folder-fixture.suprx").isFile);assertTrue(pfs)
             }
         }finally{game.folder.deleteRecursively()}
         try{

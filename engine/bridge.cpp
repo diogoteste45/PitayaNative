@@ -20,7 +20,7 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
  int status=-4;try{status=run(regs,flags,guestMemory,guestBase,guestSize,budget,start,call,this);}catch(...){status=-4;}
  if(status<0&&fault){
    std::ostringstream s;s<<"status="<<status<<" thread="<<currentThread<<" pc=0x"<<std::hex<<regs[15]<<" library=0x"<<threadLastLibrary<<" nid=0x"<<threadLastNid<<" flags=0x"<<*flags;
-   for(unsigned i=0;i<4;i++)s<<" r"<<i<<"=0x"<<regs[i];
+   for(unsigned i=0;i<13;i++)s<<" r"<<std::dec<<i<<"=0x"<<std::hex<<regs[i];
    s<<" sp=0x"<<regs[13]<<" lr=0x"<<regs[14];fault(s.str());
  }
  return status;
@@ -132,6 +132,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
 
 const char* Bridge::direct_import_status(uint32_t nid){
  switch(nid){
+ case 0x37691BF8:return "hle"; // stack canary failure is a non-returning guest fault
  case 0xBD0139F2:return "stub"; // explicitly rejects priority change
  case 0xB110C123:case 0x4C4672BF:case 0xE9F973B1:case 0xD5DC26C4:
  case 0xA604764A:case 0x99BA173E:case 0xF4EE4FA9:case 0x7595D9AA:case 0xC053DC6B:case 0x0C8A38E1:
@@ -169,6 +170,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
     auto us=uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-self.started).count());
     r[0]=uint32_t(us);r[1]=uint32_t(us>>32);self.record("[HLE] call sceKernelGetSystemTimeWide");return 0;
   }
+  if(library==0xcae9ace6u&&nid==0x37691bf8u){self.record("[HLE] stack guard check failed");return -10;}
   if(nid==0x7595D9AA||nid==0xC053DC6B){self.record("[HLE] call sceKernelExitProcess");self.exited=true;self.exitCode=int32_t(r[0]);return 1;}
   if(nid==0x0C8A38E1){self.record("[HLE] call sceKernelExitThread");return 2;}
   switch(nid){

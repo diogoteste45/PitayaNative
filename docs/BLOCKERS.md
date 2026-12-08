@@ -1,4 +1,25 @@
 # Engine blockers and actual attempts
+ 
+## PR #9 — remaining blockers
+- The sole observed data import rejection is addressed by a real guest flag pointer. Actual group linking may reveal dependency cycles or further strict runtime validation failures; not yet tested on the physical game.
+- Five reported module starts need execution; initialization may reach missing imports or unsupported instructions. Existing local interpreter resolves indirect targets at runtime, but lacks full ISA. Independent init arrays and hard timeout for blocking HLE are not implemented. Do not bypass failed starts.
+- Main coverage remains 1.25% measured at 7189368, GXP 3/74. No new physical runtime bytes or menu evidence. Full CI must pass before merge.
+
+## PR #8 — remaining blockers
+- Original physical duplicate file identity and source not yet measured. Same-name distinct binaries are not discarded. Actual dynamic load order not implemented.
+- __sce_libcparam requires real validated process parameter data; missing/unsupported layouts still reject. Unknown imports, dependency cycles, ISA and GXP remain.
+- Prior Android checkpoint regression still requires final green CI. Partial bindings are not execution. Main coverage remains last measured 1.25%; no new game FPS or menu evidence.
+
+## PR #7 — export/provider audit
+- Actual invalid exported address not available in old device report. Do not claim root cause fixed for PCSE00640; new report distinguishes non-executable/zero/outside/misaligned/truncated, logs only numeric fields. Invalid entries are unavailable, never blindly executed.
+- MAINEXPORT attribute classification is corrected. The actual failing module and table attributes were not provided in the earlier ZIP; confirm on device.
+- Four ambiguous libc/C++ variable providers and unresolved function exports require exact provider evidence. Partial bindings are not usable if strict group link fails.
+- Real primary-image coverage remains 1.25%; unsupported LDREX and indirect target remain, shaders remain 3/74 translated. No menu or physical game initialization confirmed.
+- Previous checkpoint test failure fixed in code; wait for final exact SHA CI. Do not merge pending/failed jobs.
+
+## PR #6 — data reference linking
+- Checked PRX2 data relocations and local randomized guard implemented; actual libc/C++ provider ABI remains unverified. Unknown data imports still reject, with exact public NID. No guessed object sizes or dummy pointers.
+- Remaining work: execute initializers/entry on device, prove C++ objects and runtime, kernel synchronization, libc/libm, audio, offline lifecycle, general shaders, and real coverage. No native crash guarantee; controlled guest faults only. The device's offscreen triangle passed; it is not a game frame.
 
 ## PR #5 — remaining blockers
 

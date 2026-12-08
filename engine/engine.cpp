@@ -39,12 +39,26 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
   };
   log("[LOCAL] mapped and linked plaintext modules; ARM/Thumb interpreter");
   if(guest.module.opaqueTlsExports)log("[LOCAL] TLS export metadata unbound count="+std::to_string(guest.module.opaqueTlsExports)+"; cross-module TLS imports rejected");
-  for(auto init:guest.module.initializers){
-   auto [status,result]=run(init,1000000u);
-   if(status||result){bridge.finish_threads();return "Inicializador local: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";}
+  unsigned completed=0;
+  auto append=[&](const std::string& line){log(line);std::lock_guard guard(lock);if(!logFile.empty()){std::ofstream f(logFile.parent_path()/"compatibility.txt",std::ios::app);f<<line<<'\n';}};
+  auto progress=[&](const std::string& state){append("runtime_initializers_total="+std::to_string(guest.module.initializers.size())+"\nruntime_initializers_completed="+std::to_string(completed)+"\nruntime_execution_state="+state+"\nruntime_main_reached_bytes="+std::to_string(guest.covered_main_bytes())+"\nruntime_main_executable_bytes="+std::to_string(guest.mainExecutableBytes));};
+  auto initLine=[&](size_t index,const std::string& state){std::ostringstream out;out<<"initializer index="<<index<<" module="<<guest.module.initializerModules.at(index)<<" address=0x"<<std::hex<<guest.module.initializers[index]<<std::dec<<" "<<state;return out.str();};
+  progress("linked");
+  for(size_t i=0;i<guest.module.initializers.size();++i)append(initLine(i,"state=planned"));
+  for(size_t i=0;i<guest.module.initializers.size();++i){
+   auto init=guest.module.initializers[i];append(initLine(i,"state=starting budget=1000000 guest_deadline_ms=10000"));
+   auto begin=std::chrono::steady_clock::now();auto [status,result]=run(init,1000000u);
+   auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-begin).count();
+   append(initLine(i,"state="+std::string(status||result?"failed":"completed")+" status="+std::to_string(status)+" return="+std::to_string(result)+" elapsed_ms="+std::to_string(elapsed)));
+   if(status||result){
+     for(size_t j=i+1;j<guest.module.initializers.size();++j)append(initLine(j,"state=not_run reason=earlier_initializer_failed"));
+     bridge.finish_threads();progress("initializer_failed");return "Inicializador módulo #"+std::to_string(guest.module.initializerModules[i])+": status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";
+   }
+   ++completed;
   }
+  progress("entry_started");
   log("[LOCAL] entering actual guest entry");
-  auto [status,result]=run(0,20000000u);bridge.finish_threads();
+  auto [status,result]=run(0,20000000u);bridge.finish_threads();progress(status<0?"entry_fault":"entry_returned");
   std::string report="Execução local: status "+std::to_string(status)+", retorno "+std::to_string(result)+"; quadros SceDisplay="+std::to_string(bridge.kernel.display.frames.load())+".";
   log(report);return report;
  }catch(const std::exception& e){
@@ -96,9 +110,11 @@ bool run_watchdog_probe(){
   uint32_t regs[16]{},flags=0;regs[14]=0xffffffffu;
   if(bridge.execute(regs,&flags,100)!=0||regs[0]!=42)return false;
   std::string fault;bridge.fault=[&](const std::string& value){fault=value;diagnostics.fault(value);};
-  watchdog(1);auto result=bridge.execute(regs,&flags,UINT32_MAX,base+32);watchdog(10000);
+  // A 1 ms deadline may expire before the fixture reaches its import on a
+  // scheduled emulator. Keep the real watchdog, but allow the short prefix.
+  watchdog(100);auto result=bridge.execute(regs,&flags,UINT32_MAX,base+32);watchdog(10000);
   bool ok=result==-5&&fault.find("pc=0x81000024")!=std::string::npos&&fault.find("nid=0xdeadbeef")!=std::string::npos&&fault.find("library=0x11223344")!=std::string::npos;
-  if(ok)log("Synthetic guest watchdog and TLS verified");return ok;
+  if(ok)log("Synthetic guest watchdog and TLS verified");else log("Synthetic watchdog verification failed: "+fault);return ok;
 }
 static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr,int mode=0){
   void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);

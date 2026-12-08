@@ -12,7 +12,7 @@ object GuestProbeClient {
     const val DONE=10
     const val FAILED=11
     data class Result(val outcome:String,val report:String)
-    private val snapshotPattern=Regex("status=-5 thread=1 pc=0x[0-9a-f]+ library=0x[0-9a-f]+ nid=0x[0-9a-f]+ flags=0x[0-9a-f]+ r0=0x[0-9a-f]+ r1=0x[0-9a-f]+ r2=0x[0-9a-f]+ r3=0x[0-9a-f]+ sp=0x[0-9a-f]+ lr=0x[0-9a-f]+")
+    private val snapshotPattern=Regex("status=-5 thread=1 pc=0x[0-9a-f]+ library=0x[0-9a-f]+ nid=0x[0-9a-f]+ flags=0x[0-9a-f]+ r0=0x[0-9a-f]+ r1=0x[0-9a-f]+ r2=0x[0-9a-f]+ r3=0x[0-9a-f]+ r4=0x[0-9a-f]+ r5=0x[0-9a-f]+ r6=0x[0-9a-f]+ r7=0x[0-9a-f]+ r8=0x[0-9a-f]+ r9=0x[0-9a-f]+ r10=0x[0-9a-f]+ r11=0x[0-9a-f]+ r12=0x[0-9a-f]+ sp=0x[0-9a-f]+ lr=0x[0-9a-f]+")
     internal fun validSnapshot(value:String)=value.length<=512 && snapshotPattern.matches(value)
     internal fun writeFile(file:File,text:String){
         val atomic=AtomicFile(file);val out=atomic.startWrite()
@@ -32,9 +32,10 @@ object GuestProbeClient {
         AtomicFile(state).delete()
         val latch=CountDownLatch(1)
         val outcome=AtomicReference<String?>(null)
+        val failure=AtomicReference<String?>(null)
         fun complete(value:String){if(outcome.compareAndSet(null,value))latch.countDown()}
         val receiver=Messenger(Handler(Looper.getMainLooper()){m->
-            if(m.what==DONE)complete("finished") else if(m.what==FAILED)complete("failed")
+            if(m.what==DONE)complete("finished") else if(m.what==FAILED){failure.set(m.data.getString("reason")?.takeIf{it in setOf("native_empty","schema_mismatch","checkpoint_write_failed")} ?: "service_failed");complete("failed")}
             true
         })
         val connection=object:ServiceConnection{
@@ -61,7 +62,7 @@ object GuestProbeClient {
         val result=outcome.get() ?: "failed"
         // A process death alone is not evidence that the requested probe reached its checkpoint.
         val verified=if(result in listOf("finished","process_died")&&!valid)"failed" else result
-        val report="outcome=$verified\nmode=${if(terminate)"native_sigkill" else "watchdog"}\nlauncher_pid=${Process.myPid()}\n"+if(valid)checkpoint else "checkpoint=unavailable\n"
+        val report="outcome=$verified\nmode=${if(terminate)"native_sigkill" else "watchdog"}\nlauncher_pid=${Process.myPid()}\nraw_outcome=$result\n"+(failure.get()?.let{"failure_reason=$it\n"}?:"")+(if(valid)checkpoint else "checkpoint=unavailable\n")
         writeFile(File(app.filesDir,"isolated-probe-result.txt"),report)
         return Result(verified,report)
     }

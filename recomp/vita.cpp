@@ -2,6 +2,9 @@
 #include <algorithm>
 #include <bit>
 #include <map>
+#include <tuple>
+#include <sstream>
+#include <iomanip>
 #include <fstream>
 #include <stdexcept>
 #include <zlib.h>
@@ -206,7 +209,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
        if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
        s.base=uint32_t(addr);s.mapped=true;
        for(auto& r:result.image.regions)if(addr<r.base+uint64_t(r.data.size())&&r.base<addr+s.memSize)throw std::runtime_error("SCE overlapping load regions");
-       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes)});
+       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes),i});
        next=(addr+s.memSize+4095)&~4095ULL;
      }
    }
@@ -239,7 +242,29 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  }
  auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
    if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
-   for(uint32_t i=0;i<n;++i)result.symbols.push_back({lib,m.read32(add(nids,4*i)),m.read32(add(entries,4*i)),imported,variable});
+   for(uint32_t i=0;i<n;++i){
+     Nid symbol{lib,m.read32(add(nids,4*i)),m.read32(add(entries,4*i)),imported,variable};symbol.entrySlot=add(entries,4*i);
+     if(imported&&variable){
+       try{
+         auto header=m.read32(symbol.address);uint32_t length=header>>4;
+         if((header&0xf000000fu)||length<4||length>1024*1024)throw std::runtime_error("invalid variable reference table header");
+         m.at(symbol.address,length);
+         for(uint32_t pos=4;pos<length;){
+           auto word=m.read32(add(symbol.address,pos));unsigned form=word&15,segment=(word>>4)&15,code=(word>>8)&255;
+           unsigned width=form==1?8:form==2?12:0;
+           if(!width||width>length-pos||segment>=segs.size()||!segs[segment].mapped)throw std::runtime_error("unsupported variable reference record");
+           if(form==2&&(word>>16))throw std::runtime_error("invalid variable reference form 2");
+           uint32_t a=form==1?uint32_t(int32_t(int16_t(word>>16))):m.read32(add(symbol.address,pos+4));
+           uint32_t offset=m.read32(add(symbol.address,pos+width-4));
+           if(offset>segs[segment].memSize||segs[segment].memSize-offset<4)throw std::runtime_error("variable reference outside segment");
+           switch(code){case 2:case 3:case 38:case 41:case 42:case 43:case 44:case 45:case 46:case 47:case 48:case 49:case 50:break;default:throw std::runtime_error("unsupported variable relocation code "+std::to_string(code));}
+           symbol.dataRefs.push_back({add(segs[segment].base,offset),code,a});pos+=width;
+         }
+         symbol.dataRefsValid=true;
+       }catch(const std::exception&){symbol.dataRefs.clear();if(!inspectionOnly)throw;}
+     }
+     result.symbols.push_back(std::move(symbol));
+   }
  };
  auto tables=[&](uint32_t top,uint32_t end,bool imports){
    if(top>end||end>segs[index].memSize)throw std::runtime_error("module table range");
@@ -281,11 +306,18 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
          result.tlsExports.push_back({lib,nid,offset});
        }
      }
-     for(size_t j=first;j<result.symbols.size();++j)result.symbols[j].version=uint16_t(r(0)>>16);
+     for(size_t j=first;j<result.symbols.size();++j){auto& symbol=result.symbols[j];symbol.version=uint16_t(r(0)>>16);symbol.tableOffset=off;symbol.exportIndex=uint32_t(j-first);symbol.exportAttributes=r(4)&0xffffu;if(!imports)symbol.exportHashInfo=r(12);}
      off+=size;
    }
  };
  tables(field(36),field(40),false);tables(field(44),field(48),true);
+ // Public ABI names identify these three std:: tag objects as data.
+ // Their raw byte address (including bit zero) must not be normalized as Thumb.
+ for(auto& n:result.symbols)if(!n.imported&&!n.variable&&!n.main_export()&&n.library==0xf7629240u&&
+    (n.nid==0x8ef0f4a8u||n.nid==0xeffb20f0u||n.nid==0xf3f04352u)){
+   auto it=std::find_if(m.regions.begin(),m.regions.end(),[&](const Region& region){return !(region.flags&1)&&n.address>=region.base&&uint64_t(n.address)-region.base<region.data.size();});
+   if(it!=m.regions.end()){n.variable=true;n.abiDataExport=true;}
+ }
  return result;
 }
 VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBase,bool library,bool inspectionOnly){
@@ -293,24 +325,15 @@ VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBas
  auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
  std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library,inspectionOnly);
 }
-VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory){
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory,LinkAudit* audit){
  std::vector<VitaModule> modules;
  try{modules.push_back(load_guest_file(input));}catch(const std::exception& e){throw std::runtime_error("module #0: "+std::string(e.what()));}
- std::vector<std::filesystem::path> files;
- if(!directory.empty()&&std::filesystem::is_directory(directory)){
-   for(const auto& e:std::filesystem::directory_iterator(directory)){
-     if(e.is_symlink()||!e.is_regular_file())continue;
-     auto ext=e.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
-     if(ext==".suprx"){if(files.size()>=7)throw std::runtime_error("module count limit");files.push_back(e.path());}
-   }
- }
- std::sort(files.begin(),files.end());uint64_t total=0,mapped=0;
+ auto files=discover_modules(directory);uint64_t mapped=0;
  for(const auto& region:modules.front().image.regions)mapped+=region.data.size();
- for(const auto& file:files){
+ for(const auto& candidate:files){
+   if(candidate.duplicateOf)continue;
+   const auto& file=candidate.path;
    try{
-     auto bytes=std::filesystem::file_size(file);
-     if(bytes>64u*1024*1024||total+bytes>64u*1024*1024)throw std::runtime_error("guest file size limit");
-     total+=bytes;
      uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
      next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
      auto module=load_guest_file(file,uint32_t(next),true);
@@ -319,15 +342,37 @@ VitaModule load_module_group(const std::filesystem::path& input,const std::files
      modules.push_back(std::move(module));
    }catch(const std::exception& e){throw std::runtime_error("module #"+std::to_string(modules.size())+": "+e.what());}
  }
- return link_modules(std::move(modules));
+ return link_modules(std::move(modules),audit);
 }
-VitaModule link_modules(std::vector<VitaModule> modules){
+std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex){
+ if(symbol.imported||symbol.main_export())return {};
+ uint32_t address=symbol.variable?symbol.address:symbol.address&~1u;
+ const Region* region=nullptr;size_t ri=0;
+ for(size_t i=0;i<module.image.regions.size();++i){const auto& x=module.image.regions[i];if(address>=x.base&&uint64_t(address)-x.base<x.data.size()){region=&x;ri=i;break;}}
+ const char* rule=nullptr;unsigned width=symbol.variable?1u:(symbol.address&1u)?2u:4u;
+ if(!symbol.address)rule="zero_address";
+ else if(!region)rule="outside_mapped_segment";
+ else if(!symbol.variable&&!(region->flags&1))rule="non_executable_segment";
+ else if(!symbol.variable&&!(symbol.address&1u)&&(address&3u))rule="arm_misaligned";
+ else if(uint64_t(address)-region->base+width>region->data.size())rule="truncated_entry";
+ if(!rule)return {};
+ std::ostringstream out;
+ out<<(symbol.variable?"invalid data export":"invalid function export")<<" module #"<<ordinal<<" module_type="<<(ordinal?"suprx":"main")
+ <<" symbol_index="<<symbolIndex<<" export_index="<<symbol.exportIndex<<" table_offset="<<symbol.tableOffset<<" entry_slot="<<symbol.entrySlot<<" export_attributes="<<symbol.exportAttributes<<" export_hash_info="<<symbol.exportHashInfo<<" export_version="<<symbol.version
+ <<" library="<<symbol.library<<" nid="<<symbol.nid<<" raw_address="<<symbol.address<<" normalized_address="<<address
+ <<" segment_index="<<(region?(region->segmentIndex!=UINT32_MAX?region->segmentIndex:uint32_t(ri)):UINT32_MAX)
+ <<" segment_flags="<<(region?region->flags:0)<<" segment_base="<<(region?region->base:0)
+ <<" segment_size="<<(region?region->data.size():0)<<" mode="<<(symbol.variable?"data":symbol.address&1u?"thumb":"arm")<<" rule="<<rule;
+ return out.str();
+}
+VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
+ if(audit)*audit={};
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
- if(modules.size()==1)return std::move(modules.front());
+ if(modules.size()==1&&modules[0].symbols.empty()){for(const auto& region:modules[0].image.regions)if(region.flags&1)modules[0].mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});return std::move(modules.front());}
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
- using Key=std::pair<uint32_t,uint32_t>;
- struct Export {uint32_t address;size_t owner;uint16_t version;};
+ using Key=std::tuple<uint32_t,uint32_t,bool>;
+ struct Export {uint32_t address;size_t owner;uint16_t version;std::string issue;};
  std::map<Key,std::vector<Export>> exports;
  std::vector<std::vector<size_t>> dependencies(modules.size());
  std::vector<size_t> owners;
@@ -351,44 +396,164 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      result.tlsExports.push_back(x);++result.tlsExportCount;
    }
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
-   for(auto& n:m.symbols){
-     if(n.variable&&n.imported)throw std::runtime_error("module #"+std::to_string(i)+": multi-module variable imports unsupported");
-     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");auto& choices=exports[{n.library,n.nid}];if(std::none_of(choices.begin(),choices.end(),[&](auto e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version});}
-     if(n.imported&&!executable(n.address))throw std::runtime_error("import stub outside module code");
+   for(size_t si=0;si<m.symbols.size();++si){
+     auto& n=m.symbols[si];
+     if(!n.imported&&!n.main_export()){
+       auto issue=export_issue(m,n,i,si);
+       if(!issue.empty()){if(audit)++audit->unavailableExports;n.exportUnavailable=true;if(result.exportIssues.size()<128)result.exportIssues.push_back(issue);}
+       auto& choices=exports[{n.library,n.nid,n.variable}];
+       if(std::none_of(choices.begin(),choices.end(),[&](const auto& e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version,std::move(issue)});
+     }
+     if(n.imported&&!n.variable&&!executable(n.address))throw std::runtime_error("import stub outside module code");
      result.symbols.push_back(n);owners.push_back(i);
    }
    if(result.symbols.size()>65536)throw std::runtime_error("linked NID limit");
    for(auto& region:m.image.regions){
      uint64_t end=uint64_t(region.base)+region.data.size();
      for(auto& old:result.image.regions)if(uint64_t(region.base)<uint64_t(old.base)+old.data.size()&&uint64_t(old.base)<end)throw std::runtime_error("module regions overlap");
+     if(i==0&&(region.flags&1))result.mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});
      if(region.flags&1)result.tlsRanges.push_back({region.base,uint32_t(region.data.size()),tlsOffset,m.tls.memorySize!=0});
      result.image.regions.push_back(std::move(region));
    }
  }
- for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported&&!n.variable){
-   auto it=exports.find({n.library,n.nid});
+ // __sce_libcparam refers to a genuine SceProcessParam v5/v6 field.
+ uint32_t libcParam=0;bool paramSeen=false,paramAmbiguous=false;
+ auto mainRegionCount=modules.front().image.regions.size();
+ auto insideMain=[&](uint32_t p,uint32_t size){
+   for(size_t i=0;i<mainRegionCount;++i){const auto& region=result.image.regions[i];if(p>=region.base&&uint64_t(p)-region.base+size<=region.data.size())return true;}
+   return false;
+ };
+ for(const auto& n:modules.front().symbols)if(n.main_export()&&n.nid==0x70fba1e7u){
+   paramSeen=true;
+   try{
+     auto& image=result.image;if(!insideMain(n.address,48))continue;
+     auto size=image.read32(n.address),magic=image.read32(add(n.address,4)),version=image.read32(add(n.address,8));
+     if(magic!=0x32505350u||!((version==5&&size==0x30)||(version==6&&size==0x34))||!insideMain(n.address,size))continue;
+     auto address=image.read32(add(n.address,44));
+     if(!address||(address&3u)||!insideMain(address,4))continue;
+     auto libsize=image.read32(address);if(libsize<0x34||libsize>4096||!insideMain(address,libsize))continue;
+     if(libcParam&&libcParam!=address)paramAmbiguous=true;else libcParam=address;
+   }catch(const std::exception&){}
+ }
+ if(paramAmbiguous)libcParam=0;
+ if(audit)audit->libcParamStatus=paramAmbiguous?"ambiguous":libcParam?"validated_main_process_param":paramSeen?"unsupported_or_invalid_layout":"main_export_absent";
+ std::string firstError;
+ for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported){try{
+   auto it=exports.find({n.library,n.nid,n.variable});
    if(it!=exports.end()){
      // Do not pick an arbitrary provider for duplicate NIDs. Exact known
      // version is preferred; a sole provider remains compatible with old records.
      auto choices=it->second;
      if(n.version){std::vector<Export> exact;for(auto e:choices)if(e.version==n.version)exact.push_back(e);if(!exact.empty())choices=std::move(exact);}
-     if(choices.size()!=1)throw std::runtime_error("module #"+std::to_string(owners[i])+": ambiguous library/NID export");
-     auto selected=choices.front();n.target=selected.address;
+     if(choices.size()>1){
+       // Only choose a uniquely validated provider among candidates with
+       // the same version; no arbitrary tie-break between valid exports.
+       bool sameVersion=std::all_of(choices.begin(),choices.end(),[&](const auto& e){return e.version==choices.front().version;});
+       if(sameVersion){std::vector<Export> valid;for(const auto& e:choices)if(e.issue.empty())valid.push_back(e);if(valid.size()==1)choices=std::move(valid);}
+     }
+     if(choices.size()>1){
+       const auto version=choices.front().version;
+       bool same=std::all_of(choices.begin(),choices.end(),[&](const Export& e){return e.version==version;});
+       std::vector<Export> valid;for(const auto& e:choices)if(e.issue.empty())valid.push_back(e);
+       // Only known compatible versions may use discovery-order precedence.
+       // Reject conflicting entries within a single provider; never guess code.
+       bool conflict=false;for(size_t i=0;i<valid.size();++i)for(size_t j=i+1;j<valid.size();++j)if(valid[i].owner==valid[j].owner)conflict=true;
+       if(same&&!conflict&&!valid.empty()){
+         auto selected=*std::min_element(valid.begin(),valid.end(),[](const auto& x,const auto& y){return x.owner<y.owner;});
+         if(audit){++audit->providerChoices;if(audit->choices.size()<256)audit->choices.push_back("provider_choice consumer="+std::to_string(owners[i])+" library="+std::to_string(n.library)+" nid="+std::to_string(n.nid)+" version="+std::to_string(selected.version)+" chosen="+std::to_string(selected.owner)+" candidates="+std::to_string(choices.size())+" rule=first_discovered_valid");}
+         choices={selected};
+       }
+     }
+     if(choices.size()!=1){
+       std::string error="module #"+std::to_string(owners[i])+": ambiguous library/NID export library="+std::to_string(n.library)+" nid="+std::to_string(n.nid)+" import_version="+std::to_string(n.version)+" providers="+std::to_string(choices.size());
+       for(size_t j=0;j<std::min<size_t>(choices.size(),8);++j){const auto& provider=choices[j];error+=" candidate"+std::to_string(j)+"="+std::to_string(provider.owner)+","+std::to_string(provider.version)+","+std::to_string(provider.address)+","+std::to_string(provider.issue.empty());}
+       throw std::runtime_error(error);
+     }
+     auto selected=choices.front();if(!selected.issue.empty())throw std::runtime_error(selected.issue);
+     n.target=selected.address;
      if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
+   }else if(n.variable&&n.library==0x5ad9c136u&&n.nid==0xdf084dfau&&libcParam){
+     n.target=libcParam;
+   }else if(n.variable&&n.library==0x447f047du&&n.nid==0x936a5f31u){
+     // Process-global guest pointer to a disabled capture flag. Both words
+     // live in writable guest memory, not in host memory or a fake handle.
+     if(!result.perfCapturePointer){
+       uint64_t end=0;for(const auto& region:result.image.regions)end=std::max(end,uint64_t(region.base)+region.data.size());
+       end=(end+15)&~15ULL;if(end+8>UINT32_MAX)throw std::runtime_error("variable storage overflow");
+       result.perfCapturePointer=uint32_t(end);
+       result.image.regions.push_back({uint32_t(end),6,std::vector<uint8_t>(8)});
+       result.image.write32(result.perfCapturePointer,result.perfCapturePointer+4);
+     }
+     n.target=result.perfCapturePointer;
+   }else if(n.variable&&n.library==0xcae9ace6u&&n.nid==0x93b8aa67u){
+     if(!result.stackGuardAddress){
+       uint64_t end=0;for(auto& region:result.image.regions)end=std::max(end,uint64_t(region.base)+region.data.size());
+       end=(end+15)&~15ULL;if(end+4>UINT32_MAX)throw std::runtime_error("variable storage overflow");
+       result.stackGuardAddress=uint32_t(end);result.image.regions.push_back({uint32_t(end),6,std::vector<uint8_t>(4)});
+     }
+     n.target=result.stackGuardAddress;
    }
+   if(n.variable){
+     if(!n.target||!n.dataRefsValid)throw std::runtime_error("module #"+std::to_string(owners[i])+": variable import unresolved library="+std::to_string(n.library)+" nid="+std::to_string(n.nid));
+     for(auto ref:n.dataRefs){
+       auto region=std::find_if(result.image.regions.begin(),result.image.regions.end(),[&](const Region& r){return ref.address>=r.base&&uint64_t(ref.address)-r.base+4<=r.data.size();});
+       if(region==result.image.regions.end())throw std::runtime_error("variable reference outside mapped image");
+       Segment target{};target.base=region->base;target.memSize=uint32_t(region->data.size());patch(result.image,target,ref.address-region->base,ref.code,n.target,ref.addend);
+     }
+   }
+   if(audit&&n.target){if(n.variable){++audit->variableBindings;if(owners[i]==0)++audit->mainVariableBindings;}else{++audit->functionBindings;if(owners[i]==0)++audit->mainFunctionBindings;}}
+   else if(audit&&!n.variable&&!n.target)++audit->missingFunctionProviders;
+   }catch(const std::exception& e){
+     n.target=0;if(firstError.empty())firstError=e.what();
+     if(audit){++audit->rejectedImports;if(owners[i]==0)++audit->mainRejectedImports;if(audit->issues.size()<128)audit->issues.push_back(e.what());}
+   }
+   if(audit)audit->bindings.push_back({uint32_t(owners[i]),n.library,n.nid,n.address,n.target,n.variable});
  }}
- // Start dependencies before consumers; the main module entry runs last.
- // Cycles have no proven initialization order and are rejected explicitly.
- std::vector<unsigned> visit(modules.size());
- auto order=[&](auto&& self,size_t i)->void{
-   if(visit[i]==2)return;
-   if(visit[i]==1)throw std::runtime_error("cyclic module initialization dependencies");
-   visit[i]=1;
-   for(auto dep:dependencies[i])self(self,dep);
-   visit[i]=2;
-   if(i&&modules[i].image.entry)result.initializers.push_back(modules[i].image.entry);
+ if(!firstError.empty())throw std::runtime_error(firstError);
+ // A re-export may point to a mapped import stub; follow only resolved edges,
+ // rejecting self/long cycles instead of looping until the watchdog.
+ std::map<uint32_t,const Nid*> stubs;
+ for(const auto& n:result.symbols)if(n.imported&&!n.variable){
+   auto [it,ok]=stubs.emplace(n.address&~1u,&n);
+   if(!ok&&(it->second->library!=n.library||it->second->nid!=n.nid))throw std::runtime_error("ambiguous import address");
+ }
+ for(auto& n:result.symbols)if(n.imported&&!n.variable&&n.target){
+   std::vector<uint32_t> seen{n.address&~1u};auto current=n.target;
+   while(current){
+     auto at=current&~1u;auto it=stubs.find(at);if(it==stubs.end())break;
+     if(std::find(seen.begin(),seen.end(),at)!=seen.end()||seen.size()>=128)throw std::runtime_error("cyclic function re-export");
+     seen.push_back(at);current=it->second->target;
+   }
+ }
+ // Every module is mapped before start. A dependency SCC is safe to
+ // schedule only if at most one member has a start function. No arbitrary
+ // order for multiple mutually dependent initializers.
+ const size_t count=modules.size();
+ std::vector<std::vector<bool>> reach(count,std::vector<bool>(count));
+ for(size_t i=1;i<count;++i){reach[i][i]=true;for(auto dep:dependencies[i])if(dep)reach[i][dep]=true;}
+ for(size_t k=1;k<count;++k)for(size_t i=1;i<count;++i)for(size_t j=1;j<count;++j)
+   reach[i][j]=reach[i][j]||(reach[i][k]&&reach[k][j]);
+ std::vector<size_t> component(count,count);std::vector<std::vector<size_t>> members;
+ for(size_t i=1;i<count;++i)if(component[i]==count){
+   size_t id=members.size();members.push_back({});
+   for(size_t j=i;j<count;++j)if(component[j]==count&&reach[i][j]&&reach[j][i]){component[j]=id;members.back().push_back(j);}
+ }
+ std::vector<unsigned> visit(members.size());
+ auto order=[&](auto&& self,size_t group)->void{
+   if(visit[group]==2)return;
+   if(visit[group]==1)throw std::runtime_error("cyclic module initialization dependencies");
+   visit[group]=1;
+   uint32_t entry=0,owner=0;unsigned starts=0;
+   for(auto i:members[group]){
+     if(modules[i].image.entry){entry=modules[i].image.entry;owner=uint32_t(i);++starts;}
+     for(auto dep:dependencies[i])if(dep&&component[dep]!=group)self(self,component[dep]);
+   }
+   if(starts>1)throw std::runtime_error("cyclic module initialization dependencies");
+   if(entry){result.initializers.push_back(entry);result.initializerModules.push_back(owner);}
+   visit[group]=2;
  };
- for(size_t i=1;i<modules.size();++i)order(order,i);
+ for(size_t i=0;i<members.size();++i)order(order,i);
+ if(audit)audit->plannedInitializers=uint32_t(result.initializers.size());
  return result;
 }
 }

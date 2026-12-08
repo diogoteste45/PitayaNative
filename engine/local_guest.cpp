@@ -3,6 +3,7 @@
 #include <capstone/arm.h>
 #include <algorithm>
 #include <bit>
+#include <random>
 #include <atomic>
 #include <set>
 #include <map>
@@ -19,9 +20,23 @@ LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
  if(high<=low||high-low>64u*1024*1024||high+64u*1024*1024>UINT32_MAX)throw std::runtime_error("local guest memory layout");
  base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+64u*1024*1024);
  for(auto& region:module.image.regions)std::copy(region.data.begin(),region.data.end(),memory.begin()+(region.base-base));
+ for(auto range:module.mainExecutableRanges){if(!range.size)continue;mainRanges.push_back({range.base,range.size,size_t(mainExecutableBytes)});mainExecutableBytes+=range.size;}
+ mainCoverage.resize((mainExecutableBytes+63)/64);
+}
+void LocalGuest::note_instruction(uint32_t address,unsigned width){
+ for(const auto& range:mainRanges){
+   if(address<range.base||uint64_t(address)-range.base+width>range.size)continue;
+   size_t bit=range.bitOffset+address-range.base;
+   for(unsigned i=0;i<width;++i){size_t pos=bit+i;__atomic_fetch_or(&mainCoverage[pos/64],uint64_t(1)<<(pos%64),__ATOMIC_RELAXED);}
+   return;
+ }
+}
+uint64_t LocalGuest::covered_main_bytes(){
+ uint64_t count=0;for(auto& word:mainCoverage)count+=std::popcount(__atomic_load_n(&word,__ATOMIC_RELAXED));return count;
 }
 namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){localTls=p;}}
 void LocalGuest::attach(Bridge& bridge){
+ if(module.stackGuardAddress){std::random_device rng;uint32_t value=(uint32_t(rng())&0xffffff00u)|0x100u;auto offset=module.stackGuardAddress-base;for(unsigned i=0;i<4;++i)memory.at(offset+i)=uint8_t(value>>(8*i));}
  bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
@@ -73,7 +88,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(bytes<(thumb?2u:4u))return finish(-3);
   const uint8_t* data=checked(addr,unsigned(bytes));uint64_t loc=addr;auto& decoder=thumb?thumbDecoder:arm;
   if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(unsupported());
-  auto& ins=*decoder.ins;auto& a=ins.detail->arm;auto id=ins.id;
+  auto& ins=*decoder.ins;guest->note_instruction(addr,ins.size);auto& a=ins.detail->arm;auto id=ins.id;
   std::string_view name=ins.mnemonic;if(!name.empty()&&name.size()<=40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")==std::string_view::npos)mnemonic=name;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
   // Capstone may expose NOP as HINT instead of ARM_INS_NOP. Match only real NOP encodings.

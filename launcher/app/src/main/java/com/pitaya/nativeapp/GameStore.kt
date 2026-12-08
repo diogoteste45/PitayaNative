@@ -52,17 +52,18 @@ class GameStore(private val context: Context) {
                 val buffer=ByteArray(65536);var size=0L
                 while(true){val n=src.read(buffer);if(n<0)break;size+=n;total+=n;require(size<=256L*1024*1024&&total<=320L*1024*1024){"Limite de análise excedido"};dst.write(buffer,0,n)}
             }}}
+            fun staged(i:Int,source:String,name:String):File { val safe=name.map{if(it in 'a'..'z'||it in 'A'..'Z'||it in '0'..'9'||it in ".-_")it else '_'}.joinToString("");return File(modules,"module-"+i.toString().padStart(2,'0')+"-"+source+"-"+(if(safe.length<=120)safe else safe.substringBeforeLast(".").take(114)+".suprx")) }
             val pfs=if(game.tree!=null){
                 val saf=SafGameAccess(context,game.tree,game.documentId!!)
                 copy(saf.open("eboot.bin"),executable)
-                saf.modules().forEachIndexed{i,node->copy(saf.open(node),File(modules,"module-$i.suprx"))}
+                val seen=HashSet<String>();saf.modules().forEachIndexed{i,node->copy(saf.open(node),staged(i,if(seen.add(node.id))"saf" else "saf-repeat",node.name))}
                 runCatching{File(work,".asset-probe").writeText(saf.sampleAssets().toString())}
                 saf.hasPfs()
             }else{
                 copy(File(game.folder,"eboot.bin").inputStream(),executable)
                 val candidates=File(game.folder,"sce_module").listFiles()?.filter{it.isFile&&it.extension.equals("suprx",true)}?.sortedBy{it.name}.orEmpty()
-                require(candidates.size<=7){"Limite de módulos: 7"}
-                candidates.forEachIndexed{i,f->copy(f.inputStream(),File(modules,"module-$i.suprx"))}
+                require(candidates.size<=32){"Limite de candidatos: 32"}
+                candidates.forEachIndexed{i,f->copy(f.inputStream(),staged(i,"folder",f.name))}
                 runCatching{File(work,".asset-probe").writeText(AssetSample.local(game.folder).toString())}
                 File(game.folder,"sce_pfs").isDirectory
             }

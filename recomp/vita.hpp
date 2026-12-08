@@ -2,13 +2,21 @@
 #include "mapped.hpp"
 #include <filesystem>
 namespace pitaya {
-struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};};
+struct DataRef {uint32_t address,code,addend;};
+struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};std::vector<DataRef> dataRefs;bool dataRefsValid{};uint32_t tableOffset{},exportIndex{},entrySlot{},exportAttributes{},exportHashInfo{};bool exportUnavailable{},abiDataExport{};bool main_export()const{return !imported&&(library==0||(exportAttributes&0x8000u));}};
 struct TlsExport {uint32_t library,nid,offset;};
 struct TlsTemplate {uint32_t address{},memorySize{};std::vector<uint8_t> initial;};
 struct ModuleTlsRange {uint32_t base,size,offset;bool hasTemplate;};
-struct VitaModule {MappedElf image;std::string name;uint32_t moduleNid{};std::vector<Nid> symbols;TlsTemplate tls;bool inspectionOnly{};uint32_t tlsImportCount{},tlsExportCount{};std::vector<uint32_t> initializers;std::vector<ModuleTlsRange> tlsRanges;std::vector<TlsExport> tlsExports;uint32_t opaqueTlsExports{},exportHashRecords{},exportAlternateSetRecords{};};
+struct ExecutableRange {uint32_t base,size;};
+struct VitaModule {MappedElf image;std::string name;uint32_t moduleNid{};std::vector<Nid> symbols;TlsTemplate tls;bool inspectionOnly{};uint32_t tlsImportCount{},tlsExportCount{};std::vector<uint32_t> initializers,initializerModules;std::vector<ExecutableRange> mainExecutableRanges;std::vector<ModuleTlsRange> tlsRanges;std::vector<TlsExport> tlsExports;std::vector<std::string> exportIssues;uint32_t stackGuardAddress{},perfCapturePointer{};uint32_t opaqueTlsExports{},exportHashRecords{},exportAlternateSetRecords{};};
 VitaModule load_vita(std::span<const uint8_t> bytes,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 VitaModule load_guest_file(const std::filesystem::path& path,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
-VitaModule link_modules(std::vector<VitaModule> modules);
-VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory);
+std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex);
+struct ImportBinding {uint32_t owner,library,nid,address,target;bool variable;};
+struct LinkAudit {uint32_t functionBindings{},variableBindings{},rejectedImports{},unavailableExports{},plannedInitializers{},missingFunctionProviders{},providerChoices{},mainFunctionBindings{},mainVariableBindings{},mainRejectedImports{};std::string libcParamStatus="not_checked";std::vector<std::string> issues,choices;std::vector<ImportBinding> bindings;};
+VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit=nullptr);
+struct ModuleCandidate {std::filesystem::path path;std::string basename,source,digest;uint64_t size{};unsigned ordinal{},duplicateOf{};};
+std::string sha256(std::span<const uint8_t> data);
+std::vector<ModuleCandidate> discover_modules(const std::filesystem::path& directory);
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory,LinkAudit* audit=nullptr);
 }

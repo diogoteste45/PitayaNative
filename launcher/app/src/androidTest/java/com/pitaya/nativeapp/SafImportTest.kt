@@ -57,7 +57,7 @@ class SafImportTest{
       assertTrue(boot,boot.contains("status -6"))
       assertTrue(activity.nativeDiagnostics(3),activity.nativeDiagnostics(3).contains("nid=0xdeadbeef"))
       store.withAnalysisInput(game){input,modules,pfs->
-        assertTrue(pfs);assertTrue(File(modules,"module-0.suprx").isFile);assertFalse(File(input.parentFile,"Data").exists())
+        assertTrue(pfs);assertTrue(File(modules,"module-00-saf-sample.suprx").isFile);assertFalse(File(input.parentFile,"Data").exists())
         val rejected=activity.nativeLocalBoot(access,input.absolutePath,modules.absolutePath,store.saveRoot(game).absolutePath,store.saveRoot(game).absolutePath,"TEST00001")
         assertTrue(rejected,rejected.contains("module #1"))
         val report=activity.nativeDiagnostics(2)
