@@ -112,6 +112,12 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nati
  try{return e->NewStringUTF(pitaya::engine::boot_guest(a.p,s.p,t.p,saf_backend(e,backend)).c_str());}
  catch(...){return e->NewStringUTF("ERROR: falha nativa na inicialização do guest");}
 }
+extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeLocalBoot(JNIEnv* e,jobject,jobject backend,jstring input,jstring modules,jstring app,jstring save,jstring title){
+ Utf i(e,input),m(e,modules),a(e,app),s(e,save),t(e,title);
+ if(!i.p||!m.p||!a.p||!s.p||!t.p)return e->NewStringUTF("ERROR: caminhos inválidos");
+ try{return e->NewStringUTF(pitaya::engine::boot_local_guest(i.p,m.p,a.p,s.p,t.p,saf_backend(e,backend)).c_str());}
+ catch(...){return e->NewStringUTF("ERROR: falha local");}
+}
 extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeGuestBootProbe(JNIEnv* e,jobject,jobject backend,jstring save,jstring title){
  Utf s(e,save),t(e,title);
  if(!s.p||!t.p)return e->NewStringUTF("ERROR: probe paths");

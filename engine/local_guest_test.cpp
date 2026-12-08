@@ -1,0 +1,33 @@
+#include "local_guest.hpp"
+#include <iostream>
+using namespace pitaya;
+using namespace pitaya::engine;
+int main(){
+ VitaModule m;m.image.entry=0x1000;
+ // ARM mov r0,#42; push {r0,lr}; mov r0,#0; pop {r0,pc}.
+ m.image.regions.push_back({0x1000,5,{0x2a,0x00,0xa0,0xe3,0x01,0x40,0x2d,0xe9,0x00,0x00,0xa0,0xe3,0x01,0x80,0xbd,0xe8}});
+ // Thumb movs r0,#7; adds r0,#5; bx lr.
+ m.image.regions.push_back({0x2000,5,{0x07,0x20,0x05,0x30,0x70,0x47}});
+ // ARM MRC p15,0,r0,c13,c0,3; ldr r0,[r0]; bx lr.
+ m.image.regions.push_back({0x3000,5,{0x70,0x0f,0x1d,0xee,0x00,0x00,0x90,0xe5,0x1e,0xff,0x2f,0xe1}});
+ // Thumb CMP; ITE EQ; MOV r0,#1; MOV r0,#2; BX LR.
+ m.image.regions.push_back({0x7000,5,{0x00,0x28,0x0c,0xbf,0x01,0x20,0x02,0x20,0x70,0x47}});
+ m.tls.memorySize=16;m.tls.initial={0x34,0x12,0,0};
+ m.image.regions.push_back({0x4000,5,{0xf0,0x00,0xf0,0xe7}});
+ m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
+ LocalGuest guest(std::move(m));
+ Bridge b([](const std::string& s){std::cout<<s<<"\n";});guest.attach(b);
+ auto run=[&](uint32_t start,int expected,uint32_t value,uint32_t fault=0,uint32_t arg=0){
+   uint32_t r[16]{},f=0;r[0]=arg;r[13]=guest.base+uint32_t(guest.memory.size())-16;r[14]=0xffffffffu;
+   int status=b.execute(r,&f,64,start);
+   if(status!=expected||r[0]!=value||(fault&&r[15]!=fault)){std::cerr<<"start="<<std::hex<<start<<" status="<<std::dec<<status<<" r0="<<r[0]<<" pc="<<std::hex<<r[15]<<"\n";return false;}return true;
+ };
+ if(!run(0,0,42))return 1;
+ if(!run(0x2001,0,12))return 2;
+ if(!run(0x3000,0,0x1234))return 3;
+ if(!run(0x4000,-7,0,0x4000))return 4;
+ if(!run(0x5000,-6,0,0x5000))return 5;
+ if(!run(0x6000,-3,0,0x6000))return 6;
+ if(!run(0x7001,0,1)||!run(0x7001,0,2,0,9))return 7;
+ return 0;
+}

@@ -1,0 +1,169 @@
+#include "local_guest.hpp"
+#include <capstone/capstone.h>
+#include <capstone/arm.h>
+#include <algorithm>
+#include <bit>
+#include <map>
+#include <stdexcept>
+#include <chrono>
+namespace pitaya::engine {
+VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){
+ std::vector<VitaModule> modules;modules.push_back(load_guest_file(input));
+ std::vector<std::filesystem::path> files;
+ for(const auto& e:std::filesystem::directory_iterator(directory))if(e.is_regular_file()&&e.path().extension()==".suprx")files.push_back(e.path());
+ if(files.size()>7)throw std::runtime_error("module count");
+ std::sort(files.begin(),files.end());
+ for(const auto& file:files){
+  uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
+  next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
+  modules.push_back(load_guest_file(file,uint32_t(next),true));
+ }
+ return link_modules(std::move(modules));
+}
+LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
+ uint64_t low=UINT32_MAX,high=0;
+ for(auto& region:module.image.regions){low=std::min(low,uint64_t(region.base));high=std::max(high,uint64_t(region.base)+region.data.size());}
+ high=(high+4095)&~4095ULL;
+ if(high<=low||high-low>64u*1024*1024||high+64u*1024*1024>UINT32_MAX)throw std::runtime_error("local guest memory layout");
+ base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+64u*1024*1024);
+ for(auto& region:module.image.regions)std::copy(region.data.begin(),region.data.end(),memory.begin()+(region.base-base));
+}
+namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){localTls=p;}}
+void LocalGuest::attach(Bridge& bridge){
+ bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;
+ if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
+}
+namespace {
+struct Decoder {
+ csh h{};cs_insn* ins=nullptr;
+ explicit Decoder(bool thumb){if(cs_open(CS_ARCH_ARM,thumb?CS_MODE_THUMB:CS_MODE_ARM,&h)!=CS_ERR_OK)throw std::runtime_error("decoder");if(cs_option(h,CS_OPT_DETAIL,CS_OPT_ON)!=CS_ERR_OK||!(ins=cs_malloc(h))){cs_close(&h);throw std::runtime_error("decoder detail");}}
+ ~Decoder(){cs_free(ins,1);cs_close(&h);}
+};
+unsigned reg(unsigned x){if(x>=ARM_REG_R0&&x<=ARM_REG_R12)return x-ARM_REG_R0;if(x==ARM_REG_SP)return 13;if(x==ARM_REG_LR)return 14;if(x==ARM_REG_PC)return 15;throw std::runtime_error("register");}
+struct MemoryFault{};
+struct Unsupported{};
+}
+int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_t size,uint32_t budget,uint32_t start,decltype(&Bridge::call) call,void* ctx){
+ if(!ctx||!r||!flags||!mem||!call)return -4;
+ auto& bridge=*static_cast<Bridge*>(ctx);auto* guest=static_cast<LocalGuest*>(bridge.localGuest);if(!guest)return -4;
+ auto& module=guest->module;
+ Decoder arm(false),thumbDecoder(true);
+ std::map<uint32_t,Nid> imports;
+ for(auto& n:module.symbols)if(n.imported&&!n.variable){imports[n.address]=n;imports[n.address^1u]=n;}
+ uint32_t pc=start?start:module.image.entry;
+ auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+ unsigned itstate=0;
+ bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
+ auto finish=[&](int code){r[15]=pc;*flags=(*flags&0x0fffffffu)|(uint32_t(n)<<31)|(uint32_t(z)<<30)|(uint32_t(c)<<29)|(uint32_t(v)<<28);return code;};
+ auto nz=[&](uint32_t x){n=x>>31;z=x==0;};
+ auto add=[&](uint32_t a,uint32_t b,bool update){uint32_t x=a+b;if(update){nz(x);c=uint64_t(a)+b>UINT32_MAX;v=((~(a^b)&(a^x))>>31)!=0;}return x;};
+ auto sub=[&](uint32_t a,uint32_t b,bool update){uint32_t x=a-b;if(update){nz(x);c=a>=b;v=(((a^b)&(a^x))>>31)!=0;}return x;};
+ auto cond=[&](arm_cc cc){switch(cc){case ARM_CC_AL:return true;case ARM_CC_EQ:return z;case ARM_CC_NE:return !z;case ARM_CC_HS:return c;case ARM_CC_LO:return !c;case ARM_CC_MI:return n;case ARM_CC_PL:return !n;case ARM_CC_VS:return v;case ARM_CC_VC:return !v;case ARM_CC_HI:return c&&!z;case ARM_CC_LS:return !c||z;case ARM_CC_GE:return n==v;case ARM_CC_LT:return n!=v;case ARM_CC_GT:return !z&&n==v;case ARM_CC_LE:return z||n!=v;default:throw Unsupported{};}};
+ auto checked=[&](uint32_t addr,unsigned width){if(addr<base||uint64_t(addr)-base+width>size)throw MemoryFault{};return mem+(addr-base);};
+ auto read=[&](uint32_t addr,unsigned width){auto p=checked(addr,width);uint32_t result=0;for(unsigned i=0;i<width;++i)result|=uint32_t(p[i])<<(i*8);return result;};
+ auto write=[&](uint32_t addr,unsigned width,uint32_t value){auto p=checked(addr,width);for(unsigned i=0;i<width;++i)p[i]=uint8_t(value>>(i*8));};
+ try{
+ for(uint32_t ticks=0;ticks<budget;++ticks){
+  if(pc==0xffffffffu)return finish(0);
+  r[15]=pc;
+  if(bridge.exited)return finish(1);
+  if(!(ticks&1023)&&std::chrono::steady_clock::now()>=deadline)return finish(-5);
+  if(auto it=imports.find(pc);it!=imports.end()){
+   auto imp=it->second;if(imp.target){pc=imp.target;continue;}
+   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);if(status)return finish(status);pc=r[14];continue;
+  }
+  bool thumb=pc&1;uint32_t addr=pc&~1u;
+  if(!thumb&&(addr&3))return finish(-3);
+  size_t bytes=0;for(auto& region:module.image.regions)if((region.flags&1)&&addr>=region.base&&uint64_t(addr)-region.base<region.data.size()){bytes=std::min<size_t>(4,region.data.size()-(addr-region.base));break;}
+  if(bytes<(thumb?2u:4u))return finish(-3);
+  const uint8_t* data=checked(addr,unsigned(bytes));uint64_t loc=addr;auto& decoder=thumb?thumbDecoder:arm;
+  if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(-7);
+  auto& ins=*decoder.ins;auto& a=ins.detail->arm;auto id=ins.id;
+  uint32_t next=(addr+ins.size)|uint32_t(thumb);
+  if(id==ARM_INS_IT){
+   if(!thumb||itstate||ins.size!=2)throw Unsupported{};
+   unsigned mask=ins.bytes[0]&15,cc=ins.bytes[0]>>4;
+   if(!mask||cc>=14)throw Unsupported{};
+   itstate=(cc<<4)|mask;pc=next;continue;
+  }
+  bool insideIt=itstate!=0;
+  if(insideIt&&!thumb)throw Unsupported{};
+  auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
+  if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
+  if(!cond(cc)){pc=next;continue;}
+  // Narrow Thumb arithmetic uses implicit S only outside IT; comparison still sets flags.
+  bool update=a.update_flags;
+  if(insideIt&&ins.size==2&&id!=ARM_INS_CMP&&id!=ARM_INS_CMN&&id!=ARM_INS_TST&&id!=ARM_INS_TEQ)update=false;
+  auto rr=[&](unsigned index){return index==15?(thumb?addr+4:addr+8):r[index];};
+  auto shift=[&](uint32_t x,const cs_arm_op& o){unsigned amt=o.shift.value;switch(o.shift.type){
+   case ARM_SFT_INVALID:return x;
+   case ARM_SFT_LSL_REG:case ARM_SFT_LSR_REG:case ARM_SFT_ASR_REG:case ARM_SFT_ROR_REG:amt=rr(reg(amt))&255;break;default:break;}
+   switch(o.shift.type){
+   case ARM_SFT_LSL:case ARM_SFT_LSL_REG:return amt>=32?0u:x<<amt;
+   case ARM_SFT_LSR:case ARM_SFT_LSR_REG:return amt>=32?0u:x>>amt;
+   case ARM_SFT_ASR:case ARM_SFT_ASR_REG:return uint32_t(int32_t(x)>>std::min(amt,31u));
+   case ARM_SFT_ROR:case ARM_SFT_ROR_REG:return std::rotr(x,int(amt&31));
+   case ARM_SFT_RRX:return (uint32_t(c)<<31)|(x>>1);
+   default:throw Unsupported{};}};
+  auto value=[&](unsigned i){if(i>=a.op_count)throw Unsupported{};auto& o=a.operands[i];if(o.type==ARM_OP_IMM)return uint32_t(o.imm);if(o.type==ARM_OP_REG)return shift(rr(reg(o.reg)),o);throw Unsupported{};};
+  auto dest=[&](unsigned i){if(i>=a.op_count||a.operands[i].type!=ARM_OP_REG)throw Unsupported{};return reg(a.operands[i].reg);};
+  auto target=[&](uint32_t x){if(itstate)throw Unsupported{};next=x;};
+  auto set=[&](unsigned d,uint32_t x){if(d==15)target(x);else r[d]=x;};
+  switch(id){
+   case ARM_INS_MRC:{
+    if(ins.size!=4)throw Unsupported{};
+    uint32_t raw=uint32_t(ins.bytes[0])|(uint32_t(ins.bytes[1])<<8)|(uint32_t(ins.bytes[2])<<16)|(uint32_t(ins.bytes[3])<<24);
+    if(thumb)raw=(raw<<16)|(raw>>16);
+    if((raw&0x0fff0fffu)!=0x0e1d0f70u||((raw>>12)&15)==15)throw Unsupported{};
+    uint32_t off=0;if(!module.tlsRanges.empty()){
+      auto it=std::find_if(module.tlsRanges.begin(),module.tlsRanges.end(),[&](const auto& x){return addr>=x.base&&uint64_t(addr)-x.base<x.size;});
+      if(it==module.tlsRanges.end()||!it->hasTemplate)throw Unsupported{};off=it->offset;
+    }
+    if(!localTls)throw MemoryFault{};r[(raw>>12)&15]=localTls+off;break;}
+   case ARM_INS_NOP:break;
+   case ARM_INS_B:case ARM_INS_BL:case ARM_INS_BLX:case ARM_INS_BX:{
+    if(a.op_count!=1)throw Unsupported{};auto x=value(0);
+    if(id==ARM_INS_BL||id==ARM_INS_BLX)r[14]=next;
+    if(a.operands[0].type==ARM_OP_IMM)x=(x&~1u)|uint32_t(id==ARM_INS_BLX?!thumb:thumb);
+    target(x);break;}
+   case ARM_INS_CBZ:case ARM_INS_CBNZ:if((value(0)==0)==(id==ARM_INS_CBZ))target(value(1)|1u);break;
+   case ARM_INS_MOVW:case ARM_INS_MOVT:case ARM_INS_MOV:case ARM_INS_MVN:{
+    auto d=dest(0),x=value(1);if(id==ARM_INS_MOVT)x=(r[d]&65535u)|(x<<16);if(id==ARM_INS_MVN)x=~x;
+    if(update&&a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    if(update){if(d==15)throw Unsupported{};nz(x);}if(d==15)x=(x&~1u)|uint32_t(thumb);set(d,x);break;}
+   case ARM_INS_ADD:case ARM_INS_SUB:case ARM_INS_RSB:case ARM_INS_AND:case ARM_INS_ORR:case ARM_INS_EOR:case ARM_INS_BIC:case ARM_INS_MUL:{
+    if(a.op_count!=2&&a.op_count!=3)throw Unsupported{};auto d=dest(0),x=value(a.op_count==2?0:1),y=value(a.op_count-1);uint32_t out=0;
+    if(d==15||update&&(id==ARM_INS_AND||id==ARM_INS_ORR||id==ARM_INS_EOR||id==ARM_INS_BIC)&&a.operands[a.op_count-1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    switch(id){case ARM_INS_ADD:out=add(x,y,update);break;case ARM_INS_SUB:out=sub(x,y,update);break;case ARM_INS_RSB:out=sub(y,x,update);break;case ARM_INS_AND:out=x&y;break;case ARM_INS_ORR:out=x|y;break;case ARM_INS_EOR:out=x^y;break;case ARM_INS_BIC:out=x&~y;break;case ARM_INS_MUL:out=x*y;break;default:break;}
+    if(update)nz(out);set(d,out);break;}
+   case ARM_INS_CMP:case ARM_INS_CMN:case ARM_INS_TST:case ARM_INS_TEQ:{
+    auto x=value(0),y=value(1);if(id==ARM_INS_CMP)sub(x,y,true);else if(id==ARM_INS_CMN)add(x,y,true);else{if(a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};nz(id==ARM_INS_TST?x&y:x^y);}break;}
+   case ARM_INS_PUSH:case ARM_INS_POP:{
+    bool pop=id==ARM_INS_POP;uint32_t ptr=pop?r[13]:r[13]-4*a.op_count;
+    if(!a.op_count)throw Unsupported{};
+    for(unsigned i=0;i<a.op_count;++i){auto d=dest(i);if(d==13||(!pop&&d==15))throw Unsupported{};}
+    checked(ptr,4*a.op_count);
+    for(unsigned i=0;i<a.op_count;++i){auto d=dest(i);if(pop)set(d,read(ptr+4*i,4));else write(ptr+4*i,4,r[d]);}
+    r[13]=pop?ptr+4*a.op_count:ptr;break;}
+   case ARM_INS_LDR:case ARM_INS_LDRB:case ARM_INS_LDRH:case ARM_INS_LDRSB:case ARM_INS_LDRSH:case ARM_INS_STR:case ARM_INS_STRB:case ARM_INS_STRH:{
+    if(a.op_count<2||a.op_count>3||a.operands[1].type!=ARM_OP_MEM)throw Unsupported{};
+    auto d=dest(0);const auto& o=a.operands[1];auto b=reg(o.mem.base);uint32_t orig=rr(b);
+    if(b==15&&thumb)orig&=~3u;
+    uint32_t offset=uint32_t(o.mem.disp);
+    if(o.mem.index!=ARM_REG_INVALID){auto ix=shift(rr(reg(o.mem.index)),o);offset+=o.subtracted?0u-ix:ix;}
+    uint32_t at=orig+offset,wb=at;
+    if(a.op_count==3){if(!a.writeback||offset)throw Unsupported{};auto post=value(2);wb=orig+(a.operands[2].subtracted?0u-post:post);at=orig;}
+    if(a.writeback&&(b==15||b==d))throw Unsupported{};
+    bool store=id==ARM_INS_STR||id==ARM_INS_STRB||id==ARM_INS_STRH;
+    unsigned width=(id==ARM_INS_LDR||id==ARM_INS_STR)?4:(id==ARM_INS_LDRH||id==ARM_INS_LDRSH||id==ARM_INS_STRH)?2:1;
+    if(d==15&&(store||width!=4))throw Unsupported{};
+    if(store)write(at,width,r[d]);else{auto x=read(at,width);if(id==ARM_INS_LDRSB)x=uint32_t(int32_t(int8_t(x)));if(id==ARM_INS_LDRSH)x=uint32_t(int32_t(int16_t(x)));set(d,x);}
+    if(a.writeback)r[b]=wb;break;}
+   default:return finish(-7);
+  }
+  pc=next;
+ }
+ return finish(pc==0xffffffffu?0:-1);
+ }catch(const MemoryFault&){return finish(-2);}catch(...){return finish(-7);}
+}
+}
