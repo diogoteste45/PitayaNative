@@ -22,10 +22,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y cmake ninja-build g++-12 zlib1g-dev
           cmake -S . -B build-probe -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12
-          cmake --build build-probe --target pitaya-boot-probe local-guest-test --parallel 2
+          cmake --build build-probe --target pitaya-boot-probe local-guest-test pitaya-gxp-audit --parallel 2
           ctest --test-dir build-probe -R '^local-guest-test$' --output-on-failure
           cmake --install build-probe --prefix "$RUNNER_TEMP/host-probe" --component boot_probe
           test -x "$RUNNER_TEMP/host-probe/pitaya-boot-probe"
+          test -x "$RUNNER_TEMP/host-probe/pitaya-gxp-audit"
           test -f "$RUNNER_TEMP/host-probe/libpitaya_engine.so"
       - name: Validate clean return and real guest fault through full boot path
         run: |

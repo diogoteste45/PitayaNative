@@ -112,6 +112,25 @@ int main(int argc,char** argv){
  try{translate_spirv(packed);return 38;}catch(const std::exception&){}
  af.primary=makeAlpha(0,12,2);af.primary.back()=bgra(af.primary.back());
  auto alphaSwizzleFs=translate_spirv(af);if(!hasBgra(alphaSwizzleFs)||alphaSwizzleFs==afs)return 39;
+ // Independently constructed RGBA varying pipeline: matrix vertex
+ // forwards all four color components and fragment tests interpolated alpha.
+ Program cv=mv;cv.interface={};cv.interface[0]=0xf7;cv.interface[17]=0x10;cv.interface[19]=8;cv.interface[20]=7;
+ cv.defaultUniformBase=0;cv.defaultUniformWords=cv.defaultContainerWords=16;
+ cv.primary=makeMatrix(2);cv.primary[1]|=1ull<<44;
+ if(!color_matrix_vertex(cv)||matrix_vertex(cv)||texture_vertex(cv))return 44;
+ auto cvSpv=translate_spirv(cv);if(cvSpv==mvs)return 45;
+ cv.primary[1]^=1ull<<44;if(color_matrix_vertex(cv))return 46;
+ try{translate_spirv(cv);return 47;}catch(const std::exception&){}
+ Program cf=af;cf.flags=0x00181009;cf.parameters.clear();cf.texunits=0;cf.samplerQuery={};
+ cf.interface={};cf.interface[10]=1;cf.interface[11]=4;cf.interface[12]=1;cf.interface[16]=4;
+ cf.interface[20]=0x0f;cf.interface[22]=0xc0;cf.interface[23]=0x0e;cf.interface[28]=0x30;
+ cf.primary=makeAlpha(1,0,2);
+ if(!color_fragment(cf)||texture_fragment(cf))return 48;
+ auto cfSpv=translate_spirv(cf);bool cfKill=false,cfSample=false;
+ for(size_t i=5;i<cfSpv.size();i+=cfSpv[i]>>16){cfKill|=(cfSpv[i]&65535)==252;cfSample|=(cfSpv[i]&65535)==87;}
+ if(!cfKill||cfSample)return 49;
+ cf.primary[2]^=1ull<<41;if(color_fragment(cf))return 50;
+ try{translate_spirv(cf);return 51;}catch(const std::exception&){}
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
  if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
@@ -130,6 +149,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }

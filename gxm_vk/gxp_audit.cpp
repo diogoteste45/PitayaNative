@@ -1,0 +1,38 @@
+#include "gxp.hpp"
+#include "usse.hpp"
+#include "secondary_ir.hpp"
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <string>
+#include <exception>
+#include <cstring>
+using namespace pitaya::gxm;
+int main(int argc,char** argv){
+ if(argc!=2){std::cerr<<"usage: pitaya-gxp-audit <local plaintext file>\n";return 2;}
+ std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
+ if(!f){std::cerr<<"cannot read local input\n";return 2;}
+ auto n=f.tellg();if(n<0||n>512ll*1024*1024){std::cerr<<"input size limit\n";return 2;}
+ std::vector<uint8_t> bytes(static_cast<size_t>(n));f.seekg(0);
+ if(!f.read(reinterpret_cast<char*>(bytes.data()),n)){std::cerr<<"read failed\n";return 2;}
+ unsigned total=0,translated=0,secondary=0,decoded=0,prepared=0;
+ std::map<std::string,unsigned> blocked;
+ for(size_t i=0;i+156<=bytes.size();++i){
+   if(std::memcmp(bytes.data()+i,"GXP\0",4))continue;
+   Program p{};try{p=parse_gxp(std::span(bytes).subspan(i));}catch(const std::exception&){continue;}
+   ++total;
+   if(!p.secondary.empty()){
+     ++secondary;
+     try{(void)decode_secondary(p.secondary);++decoded;}catch(const std::exception&){}
+     try{(void)prepare_secondary_uniforms(p);++prepared;}catch(const std::exception&){}
+   }
+   try{(void)translate_spirv(p);++translated;}
+   catch(const UsseContextUnsupported& e){++blocked[context_name(e.category)];}
+   catch(const UsseUnsupported& e){++blocked["opcode_class_"+std::to_string(e.opcode)];}
+   catch(const std::exception&){++blocked["other"];}
+ }
+ std::cout<<"gxp_candidates="<<total<<"\ntranslated="<<translated<<"\nsecondary_total="<<secondary
+          <<"\nsecondary_decoded="<<decoded<<"\nsecondary_prepared="<<prepared<<"\n";
+ for(auto [k,v]:blocked)std::cout<<"blocked_"<<k<<"="<<v<<"\n";
+ return total?0:1;
+}

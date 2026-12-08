@@ -55,7 +55,7 @@ SecondaryIR decode_secondary(std::span<const uint64_t> words){
      unsigned dest=bits(w,22,6),s1=bits(w,6,6),s2=bits(w,0,6),mask=bits(w,39,4),op=bits(w,12,3);
      // All normal non-indexed banks are SA in the secondary phase.
      // High TEMP numbers may alias GPI; reject them instead of folding them into SA.
-     if((w&~allowed)||bits(w,32,2)==3||bits(w,30,2)==0||bits(w,28,2)==0||
+     if((w&~allowed)||bits(w,32,2)==3||(bits(w,30,2)==0&&s1>=60)||(bits(w,28,2)==0&&s2>=60)||
         (bits(w,32,2)==0&&dest>=60)||!mask||(mask&12)||op>1)reject("secondary VNMAD fields");
      unsigned full=bits(w,15,7)|(bits(w,34,2)<<7)|(bits(w,50,1)<<9)|(bits(w,53,2)<<10);
      auto tab=swizzle[bits(w,44,4)];std::array<uint32_t,4> result{};
@@ -68,7 +68,7 @@ SecondaryIR decode_secondary(std::span<const uint64_t> words){
    }else if(group==6){
      constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<50)|(1ull<<43)|(3ull<<41)|(3ull<<37)|(3ull<<35)|(3ull<<32)|(3ull<<30)|(127ull<<21)|(127ull<<7)|15ull;
      unsigned dest=bits(w,21,7),src=bits(w,7,7),mask=bits(w,0,4),op=bits(w,41,2);
-     if((w&~allowed)||bits(w,32,2)==3||bits(w,30,2)==0||(bits(w,32,2)==0&&dest>=124)||
+     if((w&~allowed)||bits(w,32,2)==3||(bits(w,30,2)==0&&src>=124)||(bits(w,32,2)==0&&dest>=124)||
         !mask||(mask&12)||op>1||dest>=127||src>=127)reject("secondary VCOMP fields");
      auto value=b.modify(b.read(2*src+bits(w,35,2)),bits(w,37,2));
      auto result=b.node(op?SecondaryOp::Rsqrt:SecondaryOp::Reciprocal,value);
@@ -93,6 +93,41 @@ std::array<float,SecondaryIR::registers> evaluate_secondary(const SecondaryIR& i
  }values.push_back(v);}
  auto out=input;for(unsigned i=0;i<out.size();++i)if(ir.outputs[i]!=SecondaryIR::invalid)out[i]=values.at(ir.outputs[i]);
  return out;
+}
+SecondaryUniformPlan prepare_secondary_uniforms(const Program& p){
+ SecondaryUniformPlan plan;plan.ir=decode_secondary(p.secondary);
+ constexpr unsigned regs=SecondaryIR::registers;
+ if(p.defaultUniformWords){
+   if(p.defaultUniformBase==UINT32_MAX||p.defaultContainerWords!=p.defaultUniformWords||
+      p.defaultUniformBase>=regs||p.defaultUniformWords>regs-p.defaultUniformBase)
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+   plan.uniformBase=p.defaultUniformBase;plan.uniformWords=p.defaultUniformWords;
+ }
+ if(!p.literals.empty()){
+   if(p.literalBase>=regs||!p.literalContainerWords||p.literalContainerWords>regs-p.literalBase)
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+   for(auto [offset,raw]:p.literals){
+     if(offset>=p.literalContainerWords)throw UsseContextUnsupported(UsseContext::secondary_program);
+     unsigned reg=p.literalBase+offset;
+     if(reg>=plan.uniformBase&&reg-plan.uniformBase<plan.uniformWords)
+       throw UsseContextUnsupported(UsseContext::secondary_program);
+     plan.literalBits.emplace(reg,raw);
+   }
+ }
+ for(const auto& n:plan.ir.nodes)if(n.op==SecondaryOp::Input){
+   bool uniform=n.a>=plan.uniformBase&&n.a-plan.uniformBase<plan.uniformWords;
+   if(!uniform&&!plan.literalBits.contains(n.a))
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+ }
+ return plan;
+}
+std::array<float,SecondaryIR::registers> run_secondary_uniforms(
+ const SecondaryUniformPlan& plan,std::span<const float> uniforms){
+ if(uniforms.size()!=plan.uniformWords)throw std::runtime_error("secondary uniform count");
+ std::array<float,SecondaryIR::registers> sa{};
+ for(unsigned i=0;i<uniforms.size();++i)sa[plan.uniformBase+i]=uniforms[i];
+ for(auto [reg,raw]:plan.literalBits)sa.at(reg)=std::bit_cast<float>(raw);
+ return evaluate_secondary(plan.ir,sa);
 }
 std::vector<uint32_t> secondary_compute_spirv(const SecondaryIR& ir){
  Writer s;auto main=s.id(),ext=s.id(),vt=s.id(),ft=s.id(),ut=s.id(),fn=s.id(),len=s.id(),arr=s.id(),block=s.id(),bp=s.id(),fp=s.id(),buf=s.id(),one=s.id();

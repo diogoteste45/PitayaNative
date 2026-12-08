@@ -2,6 +2,7 @@
 #include "runtime.hpp"
 #include "../gxm_vk/draw.hpp"
 #include "../gxm_vk/gxp.hpp"
+#include "../gxm_vk/secondary_ir.hpp"
 #include <map>
 #include <set>
 #include <array>
@@ -31,7 +32,7 @@ class Gxm {
  std::map<uint32_t,gxm::Program> programs;
  std::map<uint32_t,uint32_t> programAddresses;
  std::map<uint32_t,gxm::Parameter> uniformParameters;
- std::set<uint32_t> matrixPrograms;
+ std::set<uint32_t> matrixPrograms,colorVertices,colorFragments;
  uint32_t defaultUniform=0,fragmentUniform=0,cullMode=0,stencilRef=0;
  std::array<uint32_t,6> stencil{0x0e000000,0,0,0,255,255};
  struct Ring {uint32_t address=0,size=0,used=0;};
@@ -40,6 +41,7 @@ class Gxm {
  uint64_t heartbeatCount=0;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
  std::map<uint32_t,gxm::Blend> fragmentBlends;
+ std::map<uint32_t,gxm::SecondaryUniformPlan> fragmentSecondary;
  std::set<uint32_t> syncs,texturedFragments;
  std::map<uint32_t,uint32_t> strides;
  std::array<uint32_t,4> texture{};bool textureBound=false;

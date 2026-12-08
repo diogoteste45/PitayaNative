@@ -33,6 +33,24 @@ int main(int argc,char** argv){
  wrong=words;wrong[0]|=1ull<<49;if(!bad(wrong))return 6;
  std::array<uint64_t,3> endNop{vcomp(8,5,2,0,0,false),nmad(5,1,3,1,1,1),0xf804014000000000ull};
  out=evaluate_secondary(decode_secondary(endNop),input);if(out[10]!=-3||std::fabs(out[17]-1.f/99.f)>1e-6)return 7;
+ // Draw-time SA setup: DATA-relative literal and ordinary TEMP source
+ // are both remapped to their real secondary register addresses.
+ Program p{1,5,0x300,0x00180001};p.defaultUniformWords=p.defaultContainerWords=4;
+ p.defaultUniformBase=0;p.literalBase=4;p.literalContainerWords=4;p.literals.emplace(1,0x3f800000);
+ p.parameters.push_back({"value",1,0,4,14,1,0});p.interface[10]=1;p.interface[11]=4;p.interface[16]=4;
+ uint64_t pack=(8ull<<59)|(1ull<<55)|(6ull<<41)|(5ull<<38)|(15ull<<34)|(2ull<<32)|(3ull<<30)|(3ull<<28)|(3ull<<19)|(1ull<<16)|(2ull<<14)|(1ull<<1);
+ p.primary={0xfa44070000000000ull,pack};
+ p.secondary={nmad(0,0,2,1,1,1,1),vcomp(1,0,1,0,0,true)&~(3ull<<30)};
+ auto plan=prepare_secondary_uniforms(p);
+ std::array<float,4> uniform{.75f,.5f,.25f,1.f};
+ auto prepared=run_secondary_uniforms(plan,uniform);
+ if(prepared[0]!=.25f||prepared[2]!=4.f||prepared[1]!=.5f||prepared[5]!=1.f)return 9;
+ auto compiled=translate_spirv(p);Program plain=p;plain.secondary.clear();plain.literals.clear();
+ if(compiled!=translate_spirv(plain)||texture_fragment(p))return 10;
+ uniform[0]=.5f;prepared=run_secondary_uniforms(plan,uniform);if(prepared[0]!=.5f||prepared[2]!=2.f)return 11;
+ auto invalid=p;invalid.literals.clear();try{prepare_secondary_uniforms(invalid);return 12;}catch(const std::exception&){}
+ invalid=p;invalid.literalBase=0;try{prepare_secondary_uniforms(invalid);return 13;}catch(const std::exception&){}
+ invalid=p;invalid.secondary[0]|=1ull<<49;try{translate_spirv(invalid);return 14;}catch(const std::exception&){}
  if(argc==2){auto spirv=secondary_compute_spirv(ir);std::ofstream f(std::string(argv[1])+"/secondary.comp.spv",std::ios::binary);f.write(reinterpret_cast<const char*>(spirv.data()),spirv.size()*4);if(!f)return 8;}
  std::cout<<"Secondary IR arithmetic, lane aliasing and strict rejection passed\n";
 }
