@@ -212,8 +212,9 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    if(!matrix&&!uv&&a[3]!=1){(void)gxm::translate_spirv(it->second);return unsupportedValue;}
    require(a[3]==(uv?2u:1u),"vertex attribute count mismatch");
    mem.view(a[2],size_t(a[3])*8);mem.view(a[4],4);mem.view(a[6],4);
+   if(matrix&&word(a[4])==20)stride=20;
    require(word(a[2])==0&&word(a[2]+4)==(matrix?0x309u:0x409u)&&word(a[4])==stride,"unsupported stream0 position");
-   if(uv)require(word(a[2]+8)==0x00100000&&word(a[2]+12)==0x00040209,"unsupported TEXCOORD layout");
+   if(uv)require(word(a[2]+8)==(stride==20?0x000c0000u:0x00100000u)&&word(a[2]+12)==0x00040209,"unsupported TEXCOORD layout");
    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();vertices.emplace(id,std::move(code));uniformSizes[id]=uniformSizes.at(a[1]);strides.emplace(id,stride);if(matrix)matrixPrograms.insert(id);put(a[6],id);return 0;
  }
  case 0x4ED2E49D:{
@@ -322,7 +323,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    auto b=mem.view(a[3],size_t(a[4])*2);std::vector<uint16_t> idx;idx.reserve(a[4]);uint16_t max=0;
    for(unsigned i=0;i<a[4];++i){uint16_t k=uint16_t(b[2*i])|uint16_t(b[2*i+1])<<8;require(k<64000,"vertex index range");idx.push_back(k);max=std::max(max,k);}
    auto stride=strides.at(vs);bool sampled=texturedFragments.contains(fs);
-   require(sampled==(stride==24)&&(!sampled||textureBound),"shader interface or texture mismatch");
+   require(sampled==(stride==24||stride==20)&&(!sampled||textureBound),"shader interface or texture mismatch");
    auto data=mem.view(stream,size_t(max+1)*stride);std::vector<float> v;v.reserve(size_t(max+1)*stride/4);
    for(size_t i=0;i<data.size();i+=4){uint32_t x=0;for(unsigned j=0;j<4;++j)x|=uint32_t(data[i+j])<<(j*8);float f=std::bit_cast<float>(x);require(std::isfinite(f),"nonfinite vertex");v.push_back(f);}
    draw={vertices.at(vs),fragments.at(fs),std::move(v),std::move(idx),width,height,false};draw.stride=stride;
