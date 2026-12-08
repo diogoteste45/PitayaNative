@@ -49,7 +49,8 @@ std::string compatibility_report(VitaModule& module){
  std::ostringstream out;out<<"pitaya-compat-v1\nloader=ok\n";
  out<<"tls_memory_bytes="<<module.tls.memorySize<<"\ntls_export_count="<<module.tlsExportCount<<"\ntls_export_opaque="<<module.opaqueTlsExports<<"\ntls_export_validated="<<module.tlsExports.size()<<"\ntls_import_count="<<module.tlsImportCount<<"\n";
  try{
-   auto a=analyze_cfg(module);
+   auto baseline=analyze_cfg(module,false);auto a=analyze_cfg(module);
+   out<<"baseline_covered_executable_bytes="<<baseline.coveredBytes<<"\nbaseline_executable_bytes="<<baseline.executableBytes<<"\n";
    out<<"decoded_instructions="<<a.decoded<<"\nlifted_instructions="<<a.lifted<<"\ncovered_executable_bytes="<<a.coveredBytes<<"\nexecutable_bytes="<<a.executableBytes<<"\nblocked_targets="<<a.blockedTargets<<"\ncfg_truncated="<<a.truncated<<"\n";
    out<<"lifted_share_basis_points="<<(a.decoded?10000*a.lifted/a.decoded:0)<<"\ncovered_byte_share_basis_points="<<(a.executableBytes?10000*a.coveredBytes/a.executableBytes:0)<<"\n";
    out<<"unsupported_instruction_count\tmnemonic\n";
