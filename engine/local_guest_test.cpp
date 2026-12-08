@@ -71,6 +71,9 @@ int main(){
  // ARM and Thumb prefetch hints against an unmapped address; no architectural fault.
  m.image.regions.push_back({0x11700,5,{0x00,0xf0,0xd0,0xf5,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x11800,5,{0x90,0xf8,0x00,0xf0,0x70,0x47}});
+ // Independently assembled Thumb VFP IA/DB lists and A32 upper D registers.
+ {Region region{0x11900,5,{}};for(uint16_t h:{0xecb0,0x0b04,0xeca1,0x0b04,0xf101,0x0110,0xed30,0x2a04,0xed21,0x2a04,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
+ m.image.regions.push_back({0x11a00,5,{0x04,0x0b,0xd0,0xec,0x04,0x0b,0xc1,0xec,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -146,6 +149,14 @@ int main(){
  for(auto pc:{0x11700u,0x11801u}){
    uint32_t regs[16]{},flags=0x90000000;regs[0]=0xfffffff0;regs[14]=0xffffffffu;
    if(b.execute(regs,&flags,16,pc)||regs[0]!=0xfffffff0||flags!=0x90000000)return 64;
+ }
+ {auto in=b.kernel.memory.allocate(16,8),out=b.kernel.memory.allocate(48,8);
+ auto src=b.kernel.memory.view(in,16);for(unsigned i=0;i<16;++i)src[i]=uint8_t(0x80+i);
+ uint32_t regs[16]{},flags=0x90000000;regs[0]=in;regs[1]=out;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,64,0x11901)||regs[0]!=in||regs[1]!=out+16||flags!=0x90000000)return 65;
+ regs[0]=in;regs[1]=out+32;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,64,0x11a00)||regs[0]!=in||regs[1]!=out+32||flags!=0x90000000)return 66;
+ auto dest=b.kernel.memory.view(out,48);for(unsigned i=0;i<48;++i)if(dest[i]!=src[i%16])return 67;
  }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;

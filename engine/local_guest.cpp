@@ -374,6 +374,24 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
       if(id==ARM_INS_VLDR)fp.put(d.offset+i,4,rawRead(at+i,4));
       else rawWrite(at+i,4,uint32_t(fp.get(d.offset+i,4)));
     }break;}
+   case ARM_INS_VLDMIA:case ARM_INS_VLDMDB:case ARM_INS_VSTMIA:case ARM_INS_VSTMDB:{
+    // Decode the architectural register list; double transfers count words.
+    uint32_t w=raw32();
+    bool load=id==ARM_INS_VLDMIA||id==ARM_INS_VLDMDB,db=id==ARM_INS_VLDMDB||id==ARM_INS_VSTMDB;
+    bool wb=w&(1u<<21),p=w&(1u<<24),u=w&(1u<<23),d=w&(1u<<8);
+    unsigned rn=(w>>16)&15,vd=(w>>12)&15,hi=(w>>22)&1,words=w&255;
+    unsigned first=d?(vd+16*hi)*8:(2*vd+hi)*4,total=words*4;
+    if((w&0x0e000e00u)!=0x0c000a00u||rn==15||bool(w&(1u<<20))!=load||p!=db||u==db||
+       (db&&!wb)||!words||(d&&((words&1)||words>32))||(!d&&words>32)||first+total>(d?256u:128u))throw Unsupported{};
+    uint32_t orig=r[rn],at=db?orig-total:orig;
+    if(at&3)throw MemoryFault{};checked(at,total);
+    std::lock_guard lk(guest->memoryGuard);
+    for(unsigned i=0;i<total;i+=4){
+      if(load)fp.put(first+i,4,rawRead(at+i,4));
+      else rawWrite(at+i,4,uint32_t(fp.get(first+i,4)));
+    }
+    if(wb)r[rn]=db?at:orig+total;
+    break;}
    case ARM_INS_VPUSH:case ARM_INS_VPOP:{
     if(!a.op_count)throw Unsupported{};
     std::array<FpReg,32> regs{};unsigned total=0;
