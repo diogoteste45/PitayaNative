@@ -114,6 +114,22 @@ int main(){
  {uint32_t regs[16]{};auto invoke=[&](uint32_t lib,uint32_t nid){return Bridge::call(&b,lib,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
  if(invoke(0x859a24b1,0x9dcb4b7a)||regs[0]!=Bridge::guestProcessId||!Bridge::direct_import_status(0x9dcb4b7a))return 26;
  Bridge::currentThread=9;bool ok=!invoke(0x859a24b1,0x9dcb4b7a)&&regs[0]==Bridge::guestProcessId&&!invoke(0,0xcd248267)&&regs[0]==Bridge::guestProcessId;Bridge::currentThread=1;if(!ok)return 27;}
+ // Fios list query with six AAPCS words; identity resolve with seven.
+ {auto stack=b.kernel.memory.allocate(16,4),count=b.kernel.memory.allocate(4,4),ids=b.kernel.memory.allocate(8,4),in=b.kernel.memory.allocate(32,4),out=b.kernel.memory.allocate(32,4);
+ auto put=[&](uint32_t at,uint32_t v){auto bytes=b.kernel.memory.view(at,4);for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(v>>(8*i));};
+ auto callFios=[&](uint32_t nid,uint32_t* regs){return Bridge::call(&b,0xc2ed82d7,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
+ uint32_t regs[16]{};regs[0]=Bridge::guestProcessId;regs[2]=127;regs[3]=ids;regs[13]=stack;put(stack,2);put(stack+4,count);put(count,77);put(ids,0x12345678);
+ if(callFios(0x1dd808d1,regs)||regs[0]||readWord(count)||readWord(ids)!=0x12345678)return 42;
+ regs[0]=Bridge::guestProcessId+1;put(count,77);
+ if(callFios(0x1dd808d1,regs)||!regs[0]||readWord(count)!=77)return 43;
+ regs[0]=Bridge::guestProcessId;regs[3]=0;put(stack,0);put(stack+4,count);
+ if(callFios(0x1dd808d1,regs)||regs[0]||readWord(count))return 44;
+ const char path[]="app0:/test.bin";auto input=b.kernel.memory.view(in,sizeof(path));std::copy_n(path,sizeof(path),input.begin());
+ regs[0]=Bridge::guestProcessId;regs[1]=0;regs[2]=in;regs[3]=out;put(stack,32);put(stack+4,0);put(stack+8,127);
+ if(callFios(0x61c4aac4,regs)||regs[0]||!std::equal(input.begin(),input.end(),b.kernel.memory.view(out,sizeof(path)).begin()))return 45;
+ regs[0]=Bridge::guestProcessId;put(stack,2);put(out,0xabcdef01);
+ if(callFios(0x61c4aac4,regs)||!regs[0]||readWord(out)!=0xabcdef01)return 46;
+ }
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;
