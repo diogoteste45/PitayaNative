@@ -21,7 +21,7 @@ class Gxm {
  std::array<uint32_t,3> nextUsseOffset{0,4096,4096};
  struct ColorSurface {uint32_t address,width,height,stride;};
  std::map<uint32_t,ColorSurface> colorSurfaces;
- struct DepthSurface {uint32_t address,stride;float clear=1.f;};
+ struct DepthSurface {uint32_t address,stride,format,layout;float clear=1.f;};
  std::map<uint32_t,DepthSurface> depthSurfaces;
  uint32_t sceneDepth=0,depthCompare=1;bool depthWrite=true;
  std::map<uint32_t,gxm::Program> programs;

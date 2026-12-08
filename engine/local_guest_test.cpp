@@ -245,6 +245,19 @@ int main(){
  if(invoke(0x828c68e8,{p0})||invoke(0x828c68e8,{p1})||invoke(0xb627de66,{}))return 109;
  k.memory.release(p0);k.memory.release(p1);
  }
+ // Packed/tiled depth surface setup and validation, not a rendered frame.
+ {auto& k=b.kernel;auto params=k.memory.allocate(20,4),desc=k.memory.allocate(20,4);
+ constexpr unsigned stride=960,height=544,bytes=stride*height*4;auto data=k.memory.allocate(bytes,4096);
+ auto put=[&](uint32_t p,uint32_t v){auto dst=k.memory.view(p,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,6> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(params+4,2);put(params+16,0x1000000);
+ if(invoke(0xb0f1e4ec,{params})||invoke(0xc61e34fc,{data,bytes,3}))return 110;
+ if(invoke(0xca9d41d1,{desc,0x1266000,0x11000,stride,data,0})||readWord(desc+4)!=data||readWord(desc+12)!=0x3f800000u)return 111;
+ if(invoke(0xca9d41d1,{desc,0x1266000,0x11000,959,data,0})!=0x805b0003u||invoke(0xca9d41d1,{desc,0x1266000,0x11000,stride,data+bytes,0})!=0x805b0004u)return 112;
+ if(invoke(0x32f280f0,{desc,0x3f000000})||readWord(desc+12)!=0x3f000000u)return 113;
+ if(invoke(0x828c68e8,{data})||invoke(0xb627de66,{}))return 114;
+ k.memory.release(data);
+ }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

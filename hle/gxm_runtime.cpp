@@ -92,7 +92,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0xB627DE66:
    if(context||target||patcher||!syncs.empty()||scene||ended)return unsupportedValue;
    for(auto& table:mappings)if(!table.empty())return unsupportedValue;
-   init={};colorSurfaces.clear();surface=0;initialized=false;nextUsseOffset={0,4096,4096};return 0;
+   init={};colorSurfaces.clear();depthSurfaces.clear();surface=0;initialized=false;nextUsseOffset={0,4096,4096};return 0;
  case 0xE84CE5B4: {
    require(!context,"one context supported");mem.view(a[0],44);mem.view(a[1],4);
    for(unsigned i=0;i<5;++i){auto p=word(a[0]+i*8),size=word(a[0]+i*8+4);require(p&&size>=2048&&size<=16*1024*1024,"invalid context buffer");mem.view(p,size);}
@@ -174,10 +174,24 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  // Public ABI and enums: VitaSDK include/psp2/gxm.h, db/360/SceGxm.yml.
  case 0xCA9D41D1:{
-   require(a[0]&&a[1]==0x00044000u&&a[2]==0&&a[3]&&a[3]<=4096&&a[4]&&!(a[4]&3)&&!a[5],"only linear DF32 depth-only surface supported");
-   auto b=mem.view(a[0],20);mem.view(a[4],size_t(a[3])*4);
-   std::fill(b.begin(),b.end(),0);put(a[0]+4,a[4]);put(a[0]+12,0x3f800000u);
-   depthSurfaces[a[0]]={a[4],a[3],1.f};return 0;
+   if(a.size()<6||!a[0]||!a[4])return invalidPointer;
+   // Describe packed S8D24 and float depth storage without claiming that
+   // the renderer can yet consume packed stencil or write tiled GPU memory.
+   if((a[1]!=0x00044000u&&a[1]!=0x01266000u)||(a[2]!=0&&a[2]!=0x11000u)||a[5])return unsupportedValue;
+   if(!a[3]||a[3]>4096||(a[2]&&(a[3]&31)))return invalidValue;
+   if((a[0]|a[4])&3u)return invalidAlignment;
+   if(depthSurfaces.size()>=64&&!depthSurfaces.contains(a[0]))return int32_t(0x805b0002u);
+   try{
+     auto b=mem.view(a[0],20);size_t bytes=size_t(a[3])*4;
+     if(target){auto rows=a[2]?(height+31u)&~31u:height;bytes*=rows;}
+     mem.view(a[4],bytes);
+     if(!mappings[0].empty()){
+       auto it=mappings[0].upper_bound(a[4]);if(it==mappings[0].begin())return invalidPointer;--it;
+       if(!(it->second.attributes&2)||uint64_t(a[4])+bytes>uint64_t(it->first)+it->second.size||!mem.allocation_contains(a[4],bytes))return invalidPointer;
+     }
+     depthSurfaces[a[0]]={a[4],a[3],a[1],a[2],1.f};
+     std::fill(b.begin(),b.end(),0);put(a[0]+4,a[4]);put(a[0]+12,0x3f800000u);return 0;
+   }catch(const std::out_of_range&){return invalidPointer;}
  }
  case 0x32F280F0:{
    auto it=depthSurfaces.find(a[0]);float clear=std::bit_cast<float>(a[1]);
@@ -204,7 +218,12 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
     if(!mappings[0].empty()){auto region=mappings[0].upper_bound(color.address);require(region!=mappings[0].begin(),"unmapped scene color surface");--region;
       require((region->second.attributes&2)&&uint64_t(color.address)+length<=uint64_t(region->first)+region->second.size&&mem.allocation_contains(color.address,length),"invalid color surface mapping");}}
    surface=a[6];
-   if(a[7]){auto it=depthSurfaces.find(a[7]);require(it!=depthSurfaces.end()&&it->second.stride>=width,"invalid depth surface");mem.view(it->second.address,size_t(it->second.stride)*height*4);}
+   if(a[7]){auto it=depthSurfaces.find(a[7]);require(it!=depthSurfaces.end()&&it->second.stride>=width,"invalid depth surface");
+     auto& d=it->second;auto rows=d.layout?(height+31u)&~31u:height;size_t bytes=size_t(d.stride)*rows*4;mem.view(d.address,bytes);
+     if(!mappings[0].empty()){auto region=mappings[0].upper_bound(d.address);require(region!=mappings[0].begin(),"unmapped depth surface");--region;
+       require((region->second.attributes&2)&&uint64_t(d.address)+bytes<=uint64_t(region->first)+region->second.size&&mem.allocation_contains(d.address,bytes),"invalid depth mapping");}
+     if(d.format!=0x00044000u||d.layout)return unsupportedValue; // packed/tiled rendering not implemented
+   }
    sceneDepth=a[7];scene=true;sceneSync=a[5];draw={};return 0;
  case 0xBC059AFC:{
    require(scene&&a[0]==context&&a[1]==0&&a[2]==0&&a[4]>=3&&a[4]<=65535&&a[4]%3==0&&vs&&fs&&stream&&draw.indices.empty(),"unsupported indexed draw");
