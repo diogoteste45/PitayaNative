@@ -19,6 +19,24 @@ int main(int argc,char** argv){
  auto tvs=translate_spirv(tv),tfs=translate_spirv(tf);if(tvs==vs||tfs==fs)return 6;
  tf.interface[21]=0;try{translate_spirv(tf);return 7;}catch(const std::exception&){}
 
+ // Independently assembled homogeneous position shader: two VMUL
+ // pairs read PA and unity ROM; UV is forwarded separately.
+ Program xyz=tv;xyz.flags=0x00190004;xyz.interface[0]=0x37;
+ auto mulPair=[](unsigned pair){
+   unsigned sw=pair?0x928:0x688;
+   return (1ull<<59)|(1ull<<55)|(uint64_t((sw>>10)&3)<<53)|(uint64_t((sw>>9)&1)<<50)|(1ull<<48)|(1ull<<44)|(3ull<<39)|(uint64_t((sw>>7)&3)<<34)|(1ull<<32)|(2ull<<30)|(1ull<<28)|(uint64_t(pair)<<22)|(uint64_t(sw&127)<<15)|(uint64_t(pair)<<6)|1;
+ };
+ xyz.primary={0xfa44070000000000ull,mov(5,0,3,1,2)|(2ull<<18)|(2ull<<6),mulPair(0),mulPair(1),0xfb275000a0200000ull};
+ if(!position3_vertex(xyz)||!texture_vertex(xyz))return 40;
+ auto xyzVs=translate_spirv(xyz);bool insertW=false;
+ for(size_t i=5;i<xyzVs.size();i+=xyzVs[i]>>16)if((xyzVs[i]&65535)==82&&(xyzVs[i]>>16)==6&&xyzVs[i+5]==3)insertW=true;
+ if(!insertW||xyzVs==tvs)return 41;
+ for(auto [index,bit]:{std::pair{2u,48u},std::pair{3u,12u},std::pair{3u,22u},std::pair{3u,0u}}){
+   xyz.primary[index]^=1ull<<bit;
+   if(position3_vertex(xyz))return 42;
+   try{translate_spirv(xyz);return 43;}catch(const std::exception&){}
+   xyz.primary[index]^=1ull<<bit;
+ }
  // Independently assembled ISA fields for position3/UV/matrix dataflow.
  Program mv=tv;mv.flags=0x00190000;mv.interface[0]=0x37;mv.parameters.push_back({"transform",1,0,4,14,4,0});
  auto makeMatrix=[&](unsigned gpi){
@@ -112,6 +130,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
