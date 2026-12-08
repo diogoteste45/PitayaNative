@@ -23,6 +23,8 @@ namespace {std::mutex lock;std::filesystem::path logFile;DiagnosticState diagnos
 std::string boot_local_guest(const std::filesystem::path& input,const std::filesystem::path& modules,const std::filesystem::path& app,const std::filesystem::path& save,const std::string& title,const hle::AppBackend& source){
  static std::mutex bootMutex;std::unique_lock guard(bootMutex,std::try_to_lock);
  if(!guard.owns_lock())return "ERROR: outro guest em execução";
+ // Always collect static evidence before strict execution, even if the linker rejects.
+ prepare(input,modules);
  try{
   LocalGuest guest(load_local_modules(input,modules));
   Bridge bridge([](const std::string& s){log(s);});guest.attach(bridge);
@@ -44,7 +46,12 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
   auto [status,result]=run(0,20000000u);bridge.finish_threads();
   std::string report="Execução local: status "+std::to_string(status)+", retorno "+std::to_string(result)+"; quadros SceDisplay="+std::to_string(bridge.kernel.display.frames.load())+".";
   log(report);return report;
- }catch(const std::exception& e){log(std::string("[LOCAL] loader/runtime rejected: ")+e.what());return "ERROR: carregamento local recusado; consulte os logs.";}
+ }catch(const std::exception& e){
+  auto reason=loader_rejection(e.what());
+  log("[LOCAL] loader/runtime rejected: "+reason);
+  {std::lock_guard guard(lock);if(!logFile.empty()){std::ofstream file(logFile.parent_path()/"compatibility.txt",std::ios::app);file<<"runtime_loader=failed\nruntime_reason="<<reason<<"\n";}}
+  return "ERROR: "+reason;
+ }
 }
 std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==3)return diagnostics.fault_text();if(kind==2){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/"compatibility.txt";std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
 std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
@@ -266,6 +273,7 @@ std::string prepare(const std::filesystem::path& in,const std::filesystem::path&
  log("Compatibility report generated; no guest execution");
  if(report.find("loader=ok\n")!=std::string::npos)return "Relatório de compatibilidade pronto. Exporte o ZIP.";
  if(report.find("reason=unrecognized executable header\n")!=std::string::npos)return "eboot.bin com cabeçalho desconhecido: não é ELF/SELF reconhecido. A pasta foi importada, mas a recompilação está bloqueada.";
- return "Formato não suportado. Exporte o ZIP para ver a categoria.";
+ auto at=report.find("reason=");auto end=at==std::string::npos?at:report.find('\n',at);
+ return at==std::string::npos?"Formato não suportado. Exporte o ZIP.":"ERROR: "+report.substr(at+7,end-at-7);
 }
 }
