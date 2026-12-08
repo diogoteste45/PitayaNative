@@ -406,7 +406,7 @@ class MainActivity : Activity() {
                 setPadding(dp(12),0,0,0);addView(text(title(game,meta),17f,ink,true))
                 addView(text(meta["TITLE_ID"]?:"PS Vita • dump local",12f,muted))
                 addView(text(games.state(game),10f,if(generated)mint else pink,true))
-                runCatching{File(game.folder,".pitaya-analysis-status").takeIf{it.isFile&&it.length()<=4096}?.readText()?.take(240)}.getOrNull()?.let{addView(text(it,11f,muted))}
+                runCatching{File(game.folder,".pitaya-analysis-status").takeIf{it.isFile&&it.length()<=4096}?.readText()?.take(2048)}.getOrNull()?.let{addView(text(it,11f,muted))}
             },LinearLayout.LayoutParams(0,-2,1f))
             c.addView(r);gap(c,12)
             pair(c,action("Iniciar",true,!busy){boot(game)},action("Detalhes",false,!busy){details(game,meta)})
@@ -445,7 +445,7 @@ class MainActivity : Activity() {
             val app=if(access==null)game.folder.absolutePath else save.absolutePath
             if(expected==null){
                 val result=games.withAnalysisInput(game){input,modules,_->nativeLocalBoot(access,input.absolutePath,modules.absolutePath,app,save.absolutePath,title)}
-                File(game.folder,".pitaya-analysis-status").writeText(result.take(512))
+                File(game.folder,".pitaya-analysis-status").writeText(result.take(2048))
                 return@task result
             }
             val actual=games.withAnalysisInput(game){input,modules,_->
@@ -477,7 +477,7 @@ class MainActivity : Activity() {
             File(filesDir,"compatibility.txt").writeText("pitaya-compat-v1\nloader=failed\nreason=local_input_unavailable\ncfg_status=unavailable\nimport_status=unavailable\ngxp_status=unavailable\n")
             "ERROR: não foi possível ler os arquivos para análise."
         }
-        File(game.folder,".pitaya-analysis-status").writeText(result.take(512))
+        File(game.folder,".pitaya-analysis-status").writeText(result.take(2048))
         return result
     }
     private fun compile(game:Game){task("Analisando compatibilidade…"){analyze(game)}}

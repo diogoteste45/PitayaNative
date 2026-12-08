@@ -160,7 +160,7 @@ std::string module_inventory(const VitaModule& main,const std::vector<VitaModule
 }
 std::string compatibility_file(const std::filesystem::path& input,const std::filesystem::path& moduleDirectory){
  try{
-   auto module=load_guest_file(input,0x81000000u,false,true);std::vector<VitaModule> libraries;
+   auto module=load_guest_file(input,0x81000000u,false,true);std::vector<VitaModule> libraries;std::vector<unsigned> libraryOrdinals;
    unsigned candidates=0,rejected=0;std::map<std::string,unsigned> reasons;
    if(!moduleDirectory.empty()&&std::filesystem::is_directory(moduleDirectory)){
      std::vector<std::filesystem::path> paths;
@@ -176,7 +176,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
          auto size=std::filesystem::file_size(p);if(size>64*1024*1024||total+size>64*1024*1024)throw std::runtime_error("guest file size limit");total+=size;
          auto m=load_guest_file(p,0x85000000u,true,true);uint64_t mapped=0;for(auto& r:m.image.regions)mapped+=r.data.size();
          if(mapped>64*1024*1024||mappedTotal+mapped>64*1024*1024)throw std::runtime_error("guest file size limit");mappedTotal+=mapped;
-         libraries.push_back(std::move(m));
+         libraries.push_back(std::move(m));libraryOrdinals.push_back(candidates);
        }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
      }
    }
@@ -187,8 +187,9 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }catch(const std::exception&){mainCoverage="main_cfg_status=structural_failure\n";}
    auto inventory=module_inventory(module,libraries);
    unsigned badExports=0;
+   inventory+="export_inspection_address_space=per-module analysis mapping; runtime reason uses strict group mapping\n";
    auto inspectExports=[&](const VitaModule& m,size_t ordinal){for(size_t i=0;i<m.symbols.size();++i){auto issue=export_issue(m,m.symbols[i],ordinal,i);if(!issue.empty()){if(badExports<128)inventory+="export_inspection_issue="+loader_rejection(issue)+"\n";++badExports;}}};
-   inspectExports(module,0);for(size_t i=0;i<libraries.size();++i)inspectExports(libraries[i],i+1);
+   inspectExports(module,0);for(size_t i=0;i<libraries.size();++i)inspectExports(libraries[i],libraryOrdinals[i]);
    inventory+="export_inspection_invalid_count="+std::to_string(badExports)+"\n";
    std::string report;
    try{

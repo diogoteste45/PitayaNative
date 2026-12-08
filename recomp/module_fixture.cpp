@@ -41,6 +41,21 @@ int main(int argc,char** argv){
  auto versioned=link_modules({a,b,b2});if(versioned.symbols[0].target!=0x810020e0u)return 15;
  a.symbols[0].version=0;auto noConsumer=a;noConsumer.symbols.clear();
  if(link_modules({noConsumer,b,b2}).symbols.size()!=2)return 16;
+ // Genuine relocated export table: changing only the symbol address tests
+ // zero, outside, Thumb alignment, ARM alignment, and truncated code.
+ auto bad=fixture(true);auto setBad=[&](size_t pos,uint32_t v){for(unsigned i=0;i<4;++i)bad.at(pos+i)=uint8_t(v>>(8*i));};
+ setBad(388+24,226);auto armBad=load_vita(bad,0x81001000u,true);
+ auto issue=export_issue(armBad,armBad.symbols[0],1,0);if(issue.find("rule=arm_misaligned")==std::string::npos)return 23;
+ try{link_modules({a,armBad});return 24;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("rule=arm_misaligned")==std::string::npos)return 25;}
+ auto unused=a;unused.symbols.clear();auto deferred=link_modules({unused,armBad});
+ if(deferred.exportIssues.size()!=1||!deferred.symbols[0].exportUnavailable)return 26;
+ setBad(388+24,225);auto thumb=load_vita(bad,0x81001000u,true);if(!export_issue(thumb,thumb.symbols[0],1,0).empty()||link_modules({a,thumb}).symbols[0].target!=0x810010e1u)return 27;
+ auto zero=armBad;zero.symbols[0].address=0;if(export_issue(zero,zero.symbols[0],1,0).find("rule=zero_address")==std::string::npos)return 28;
+ auto outside=armBad;outside.symbols[0].address=0x90000000;if(export_issue(outside,outside.symbols[0],1,0).find("rule=outside_mapped_segment")==std::string::npos)return 29;
+ auto truncated=armBad;truncated.image.regions[0].data.resize(255);truncated.symbols[0].address=0x810010ffu;if(export_issue(truncated,truncated.symbols[0],1,0).find("rule=truncated_entry")==std::string::npos)return 30;
+ auto data=armBad;data.image.regions[0].flags=6;data.symbols[0].address=0x810010e0;
+ if(export_issue(data,data.symbols[0],1,0).find("rule=non_executable_segment")==std::string::npos)return 31;
+ data.symbols[0].variable=true;if(!export_issue(data,data.symbols[0],1,0).empty())return 32;
  // Inspection must expose normal function candidates without claiming executable TLS/init support.
  auto withInit=fixture(true);
  auto put=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;++i)withInit.at(p+i)=uint8_t(v>>(8*i));};

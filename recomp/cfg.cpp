@@ -146,6 +146,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   std::map<uint32_t,unsigned> decodedWidths;
   size_t decoded=0,linked=0,pointerSeeds=0;
   for(const auto& n:symbols){
+    if(n.exportUnavailable)continue;
     if(n.variable){if(n.imported&&!n.target&&!analysis)throw std::runtime_error("variable imports unsupported");continue;}
     if(n.imported){auto [it,ok]=imports.emplace(n.address&~1u,n);if(!ok&&(it->second.nid!=n.nid||it->second.library!=n.library))throw std::runtime_error("ambiguous import address");}
     else if(n.nid!=0x935CD196u && n.nid!=0x79F8E492u && n.nid!=0x913482A9u) {
