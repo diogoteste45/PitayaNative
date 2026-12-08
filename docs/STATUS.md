@@ -1,5 +1,16 @@
 # Pitaya Native — engine status, 2026-12-07
 
+## PR #5 — local diagnostics follow-up (2026-12-08)
+
+- A text-only physical-device diagnostic from PR #4 reached static analysis (13,166 decoded instructions; 42,926 / 3,582,528 executable bytes reached, 1.19%) but strict module linking rejected a TLS export. The parser had read PRX2 hash metadata at +12 as a TLS count; corrected u16 variable/TLS counts at +8/+10 in c31f47d. New fixtures distinguish hash-only records from actual TLS exports; native ARM64 and desktop CI passed for that correction. This is a plausible root cause, not a claim that the physical game now links.
+- PR #5 retains per-module TLS initialization and two-thread fixtures. Unknown library TLS export metadata is counted but never bound; consumers requiring unsupported TLS imports still reject. Function providers are matched by library/NID, preferring exact known library versions. Unreferenced duplicate exports no longer reject the group, but unresolved referenced ambiguity and variable relocations do.
+- CFG discovery adds conservative adjacent executable-pointer tables in non-executable data, with before/after counters on the same main image. Original synthetic fixture: 4/12 -> 12/12 reachable bytes. Thumb NOP/NOP.W, DMB, BKPT trap, and checked local TBB/TBH paths have original fixtures. Runtime logs indirect targets; the local interpreter does not need them precompiled. No post-change real-game coverage measurement exists.
+- Public VitaSDK 3.60 NID labels are generated from a pinned public ABI database with MIT attribution, not from game files. Added bounded memcpy_s and six GXM metadata queries (no GPU rendering claim for those queries). Names in reports do not mean an import is implemented.
+- GXP diagnostics now separate contextual rejection causes per shader and opcode failures, without raw instructions, shader bytes or game filenames. General secondary programs, shader interfaces, and the previously failing commercial shaders remain unsupported/unmeasured. Existing fixture shader translation and rendering are not general commercial-game GPU support.
+- New system-Vulkan offscreen 32x32 triangle uses a classic render pass, readback and verified green/blue sample pixels. No dynamic rendering, maintenance4 or memory-budget extension required. The diagnostic exports measured CPU wall time and actual draw/barrier/readback counters; no device FPS claim. The last physical diagnostic measured only GPU discovery, so new physical rendering is unverified.
+- Read-only local asset sample checks up to 16 file headers and exports only numeric counts. Unknown headers and absence of PFS metadata cannot establish encryption or plaintext. No decryption or key handling.
+- Exact CI evidence for each final code revision is attached to [PR #5](https://github.com/diogoteste45/PitayaNative/pull/5); do not infer final green from earlier commits. No proprietary input, shader, save or executable uploaded. Do not merge or call a package validated while required jobs are pending/failed.
+
 ## Device-reported TLS rejection — follow-up to 9698827 (2026-12-08)
 
 User-supplied text diagnostic: Android 16, Xiaomi 25062RN2DL; AOT and import fixtures loaded/executed, local loader rejected TLS exports before guest entry. No Vulkan test or guest fault in that capture. No commercial executable bytes in the supplied ZIP.

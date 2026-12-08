@@ -1,5 +1,14 @@
 # Engine blockers and actual attempts
 
+## PR #5 — remaining blockers
+
+- Corrected PRX2 TLS count/hash field parsing must be retested on the physical device. Unknown actual TLS export encodings remain unbound; cross-module TLS imports and data/variable relocations remain rejected. Exact-version export resolution is conservative, not a complete Vita library loader.
+- Main-image CFG metrics now remain comparable across link outcomes. Synthetic pointer-table gains do not establish a real-game improvement. More ARM/Thumb instructions, dynamic control-flow handling and HLE remain needed.
+- Contextual USSE diagnostics are not new general shader translations. No shader-specific guessing or commercial shader bytes in CI.
+- The offscreen Vulkan triangle verifies a separate host probe, not a guest frame. Physical Adreno 610 correctness/performance and complete guest presentation remain unverified.
+- Local header sampling is inconclusive for unknown assets; neither metadata absence nor a readable asset proves every file plaintext. Only already-readable assets are accepted.
+- CI must pass all required jobs for the final revision. The actual game boot remains unverified.
+
 ## Local TLS / device follow-up (2026-12-08)
 
 - Physical log at 9698827 stops at TLS exports. New parser accepts validated in-template offsets/addresses; arbitrary TLS export descriptor layouts, cross-module TLS imports, variable import relocation semantics, unsupported relocation encodings and cyclic initializers remain explicit blockers. The actual PCSE00640 executable was not supplied with this diagnostic, so its next loader failure is unknown. Retest on the device with the new APK only after CI.

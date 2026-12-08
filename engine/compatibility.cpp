@@ -154,7 +154,10 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
      }
    }
    // Compare the same main image even when the group eventually links.
-   auto mainBefore=analyze_cfg(module,false),mainAfter=analyze_cfg(module);
+   std::string mainCoverage;
+   try{auto mainBefore=analyze_cfg(module,false),mainAfter=analyze_cfg(module);
+     mainCoverage="main_baseline_covered_executable_bytes="+std::to_string(mainBefore.coveredBytes)+"\nmain_covered_executable_bytes="+std::to_string(mainAfter.coveredBytes)+"\nmain_executable_bytes="+std::to_string(mainAfter.executableBytes)+"\n";
+   }catch(const std::exception&){mainCoverage="main_cfg_status=structural_failure\n";}
    auto inventory=module_inventory(module,libraries);
    std::string report;
    try{
@@ -163,7 +166,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }catch(const std::exception& e){
      report=compatibility_report(module)+inventory+"runtime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }
-   report+="main_baseline_covered_executable_bytes="+std::to_string(mainBefore.coveredBytes)+"\nmain_covered_executable_bytes="+std::to_string(mainAfter.coveredBytes)+"\nmain_executable_bytes="+std::to_string(mainAfter.executableBytes)+"\n";
+   report+=mainCoverage;
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
    unsigned initCount=0,tlsCount=0;for(const auto& m:libraries){if(m.image.entry)++initCount;if(m.tls.memorySize||m.tlsImportCount||m.tlsExportCount)++tlsCount;}
    for(size_t i=0;i<libraries.size();++i){const auto& m=libraries[i];report+="module_tls ordinal="+std::to_string(i+1)+" bytes="+std::to_string(m.tls.memorySize)+" exports="+std::to_string(m.tlsExportCount)+" opaque="+std::to_string(m.opaqueTlsExports)+" hash_records="+std::to_string(m.exportHashRecords)+" alternate_set_records="+std::to_string(m.exportAlternateSetRecords)+" imports="+std::to_string(m.tlsImportCount)+"\n";}
