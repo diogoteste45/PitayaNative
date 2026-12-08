@@ -154,6 +154,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0x7595D9AA,"sceKernelExitProcess");
   imports.name(0xC053DC6B,"_sceKernelExitProcessForUser");
   imports.name(0x0FB972F9,"sceKernelGetThreadId");
+  imports.name(0x9DCB4B7A,"sceKernelGetProcessId");
+  imports.name(0xCD248267,"sceKernelGetCurrentProcess");
   imports.name(0xBACA6891,"sceKernelGetThreadTLSAddr");
   imports.name(0xB295EB61,"sceKernelGetTLSAddr");
   bind(0xB0F1E4EC,"sceGxmInitialize",1,[this](auto a){return gxm.invoke(0xB0F1E4EC,a);});
@@ -233,6 +235,26 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);
     auto n=::pread64(f->fd,dest.data(),dest.size(),int64_t(offset));
     return n<0?io_error(errno):int32_t(n);
+  });
+  // AAPCS passes signed 64-bit offset on the stack, as for pread.
+  bind(0x8FFFF5A8,"sceIoPwrite",6,[this](auto a)->int32_t{
+    uint64_t offset=uint64_t(a[4])|(uint64_t(a[5])<<32);
+    if(a[2]>16*1024*1024||offset>uint64_t(INT64_MAX)||a[2]>uint64_t(INT64_MAX)-offset)return io_error(EINVAL);
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    std::lock_guard lk(f->lock);
+    int flags=::fcntl(f->fd,F_GETFL);if(flags<0)return io_error(errno);
+    if((flags&O_ACCMODE)==O_RDONLY)return io_error(EBADF);
+    // Linux pwrite with O_APPEND ignores the supplied offset. Reject this
+    // unsupported combination rather than silently writing the wrong bytes.
+    if(flags&O_APPEND)return io_error(EINVAL);
+    if(!a[2])return 0;
+    auto src=memory.view(a[1],a[2]);auto n=::pwrite64(f->fd,src.data(),src.size(),int64_t(offset));
+    return n<0?io_error(errno):int32_t(n);
+  });
+  bind(0x16512F59,"sceIoSyncByFd",2,[this](auto a)->int32_t{
+    if(a[1])return io_error(EINVAL); // only documented default mode
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    std::lock_guard lk(f->lock);return ::fsync(f->fd)<0?io_error(errno):0;
   });
   bind(0x57F8CD25,"sceIoGetstatByFd",2,[this](auto a)->int32_t{
     std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}

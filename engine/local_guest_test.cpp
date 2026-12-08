@@ -67,6 +67,10 @@ int main(){
  put(stack,opt);put(opt,3);uint32_t regs[16]{};regs[0]=work;regs[1]=name;regs[2]=0x2000;regs[13]=stack;
  if(Bridge::call(&b,0xcae9ace6,0xda6ec8ef,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0]==0)return 24;
  put(opt,4);regs[0]=work;if(Bridge::call(&b,0xcae9ace6,0xda6ec8ef,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0]||!readWord(work+16))return 25;}
+ // Process identity is independent of thread identity, including public aliases.
+ {uint32_t regs[16]{};auto invoke=[&](uint32_t lib,uint32_t nid){return Bridge::call(&b,lib,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
+ if(invoke(0x859a24b1,0x9dcb4b7a)||regs[0]!=Bridge::guestProcessId||!Bridge::direct_import_status(0x9dcb4b7a))return 26;
+ Bridge::currentThread=9;bool ok=!invoke(0x859a24b1,0x9dcb4b7a)&&regs[0]==Bridge::guestProcessId&&!invoke(0,0xcd248267)&&regs[0]==Bridge::guestProcessId;Bridge::currentThread=1;if(!ok)return 27;}
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;

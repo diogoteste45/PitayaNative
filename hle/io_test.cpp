@@ -22,6 +22,7 @@ int main(){
  if(call(0x52315AD7,{uint32_t(fd),buf,1,0,0,1})!=0||k.seek(fd,0,1)!=6)return 39;
  if(call(0x52315AD7,{uint32_t(fd),buf,2,0,0xffffffffu,0xffffffffu})!=int32_t(0x80010016u))return 40;
  if(k.seek(fd,0,0)!=0||call(0xFDB32293,{uint32_t(fd),buf,6})!=6||std::string(b.begin(),b.end())!="pitaya")return 45;
+ if(call(0x8FFFF5A8,{uint32_t(fd),buf,1,0,0,0})!=int32_t(0x80010009u))return 46;
  if(call(0xC70B8886,{uint32_t(fd)}))return 4;
  if(call(0x57F8CD25,{uint32_t(fd),fdStat})!=int32_t(0x80010009u))return 41;
  if(call(0x6C60AC61,{put("ux0:/app/../hello.txt"),1,0})!=int32_t(0x8001000du))return 5;
@@ -30,7 +31,15 @@ int main(){
  auto wf=call(0x6C60AC61,{save,0x603,0600});if(wf<=0)return 7;
  if(call(0x34EFD876,{uint32_t(wf),buf,6})!=6||k.seek(wf,0,0)!=0)return 8;
  std::fill(b.begin(),b.end(),0);if(call(0xFDB32293,{uint32_t(wf),buf,6})!=6||std::string(b.begin(),b.end())!="pitaya")return 9;
+ auto patch=put("XY");
+ if(call(0x8FFFF5A8,{uint32_t(wf),patch,2,0,2,0})!=2||k.seek(wf,0,1)!=6)return 47;
+ if(call(0x16512F59,{uint32_t(wf),0})||call(0x16512F59,{uint32_t(wf),1})!=int32_t(0x80010016u))return 48;
+ if(call(0x52315AD7,{uint32_t(wf),buf,6,0,0,0})!=6||std::string(b.begin(),b.end())!="piXYya")return 49;
+ if(call(0x8FFFF5A8,{uint32_t(wf),patch,2,0,0xffffffffu,0xffffffffu})!=int32_t(0x80010016u))return 50;
+ // Restore the buffer expected by the remaining original fixtures.
+ std::copy_n("pitaya",6,b.begin());
  if(call(0xC70B8886,{uint32_t(wf)}))return 10;
+ if(call(0x16512F59,{uint32_t(wf),0})!=int32_t(0x80010009u))return 51;
  auto st=k.memory.allocate(0x160,8);if(call(0xBCA5B623,{save,st})||k.memory.view(st+8,1)[0]!=6)return 11;
  if(call(0xE20ED0F3,{save})||std::filesystem::exists(dir/"save.bin"))return 12;
  if(call(0x6C60AC61,{path,0x402,0})>=0)return 13;

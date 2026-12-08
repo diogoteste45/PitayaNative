@@ -76,3 +76,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - [Vita3K public loader lifecycle behavior](https://github.com/Vita3K/Vita3K/blob/master/vita3k/kernel/src/load_self.cpp) establishes precedence of explicit module_start export over header RVA. Original validation/selection and fixtures; no implementation copied.
 
 - PR #11: [VitaSDK public work-area size and attributes](https://github.com/vitasdk/vita-headers/blob/c00157c2abd6dfa05c126e7f2f4efb29e8431ba6/include/psp2common/kernel/threadmgr.h), [NIDs](https://github.com/vitasdk/vita-headers/blob/c00157c2abd6dfa05c126e7f2f4efb29e8431ba6/db/360/SceLibKernel.yml), [public reverse-engineered work-area field offsets](https://github.com/Vita3K/Vita3K/blob/master/vita3k/kernel/include/kernel/types.h). Original implementation; no copied code.
+
+- Process and I/O ABI: [VitaSDK thread manager](https://docs.vitasdk.org/group__SceThreadMgrUser.html), [process manager](https://docs.vitasdk.org/group__SceProcessmgrUser.html), [file control](https://docs.vitasdk.org/group__SceFcntlUser.html), pinned public 3.60 NID database. Original implementations and fixtures; no game content committed.

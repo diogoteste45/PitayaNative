@@ -29,6 +29,8 @@ struct Bridge {
   std::mutex threadLock;
   std::unordered_map<uint32_t,std::shared_ptr<Thread>> threads;
   uint32_t nextThread=2,mainTls=0,mainModuleTls=0;
+  // One isolated guest process namespace per Bridge, independent of Android PID.
+  static constexpr uint32_t guestProcessId=0x10000u;
   using TlsInit=bool(*)(uint8_t*,size_t);
   using TlsSet=void(*)(uint32_t);
   size_t moduleTlsSize=0;TlsInit moduleTlsInit=nullptr;TlsSet moduleTlsSet=nullptr;
