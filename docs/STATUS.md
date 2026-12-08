@@ -218,3 +218,6 @@ Physical baseline: Fios 26 unresolved imports, libc 19, libc_m 19, face 2, Fios_
 
 ### Shared libc/thread batch 2
 Add UTC guest tm conversion (9 ABI words), normalized mktime with 32/64-bit outputs, per-thread pending signals and bounded wait, and current priority query. Duplicate signals return a generic invalid argument (exact Vita error not verified), wait is bounded by bridge policy (5s) and callback variants/real priority scheduling remain unsupported. Timezone remains UTC; no host struct bytes copied. Synthetic tests validate date normalization and signal consumption. Retail progress beyond 1/7 still unverified.
+
+### Memory instruction batch
+The physical diagnostic's static CFG had a remaining Thumb STR at 0x8136a9e4. Add T32 immediate-8 writeback decode shared by local and AOT paths (pre/post, add/subtract, byte/half/word and signed loads), and local LDM/STM addressing modes with validated register lists and full bounds. Original synthetic fixtures verify decrementing store/incrementing load and multiple transfers. No claim that this closes all runtime instruction gaps; fresh device diagnostics required.

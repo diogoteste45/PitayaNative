@@ -55,6 +55,10 @@ int main(){
  put(0,0x30);put(4,0x32505350);put(8,5);put(44,0xf040);put(64,0x34);
  m.image.regions.push_back({0xf000,6,std::move(data)});
  m.symbols.push_back({0,0x70fba1e7,0xf000,false,true});}
+ // T32 STR r1,[r0,#-4]!; LDR r2,[r0],#4; BX LR.
+ m.image.regions.push_back({0x11000,5,{0x40,0xf8,0x04,0x1d,0x50,0xf8,0x04,0x2b,0x70,0x47}});
+ // A32 STMIA r0!,{r1,r2}; LDMDB r0!,{r3,r4}; BX LR.
+ m.image.regions.push_back({0x11100,5,{0x06,0x00,0xa0,0xe8,0x18,0x00,0x30,0xe9,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
@@ -96,6 +100,10 @@ int main(){
  {auto checkShift=[&](uint32_t start,uint32_t x,uint32_t y,uint32_t initial,uint32_t expected,uint32_t flagsExpected){uint32_t regs[16]{},flags=initial;regs[0]=x;regs[1]=y;regs[14]=0xffffffffu;return !b.execute(regs,&flags,64,start)&&regs[0]==expected&&(flags&0xf0000000u)==flagsExpected;};
  if(!checkShift(0xee01,0x80000000,0,0,0,0x60000000)||!checkShift(0xee05,0x80000000,0,0,0,0x60000000)||!checkShift(0xee09,0x80000000,0,0,0xffffffffu,0xa0000000))return 40;
  if(!checkShift(0xee0d,0x80000001,32,0,0x80000001,0xa0000000)||!checkShift(0xee11,0xffffffffu,0,0x20000000,0,0x60000000))return 41;}
+ {auto ptr=b.kernel.memory.allocate(16,4);uint32_t regs[16]{},flags=0x20000000;regs[0]=ptr+4;regs[1]=0x12345678;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,64,0x11001)||regs[0]!=ptr+4||regs[2]!=regs[1]||readWord(ptr)!=regs[1]||flags!=0x20000000)return 54;
+ regs[0]=ptr;regs[1]=0x12345678;regs[2]=0xaabbccdd;
+ if(b.execute(regs,&flags,64,0x11100)||regs[0]!=ptr||regs[3]!=regs[1]||regs[4]!=regs[2]||readWord(ptr+4)!=regs[2])return 55;}
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

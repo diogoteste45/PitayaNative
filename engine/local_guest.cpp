@@ -1,5 +1,6 @@
 #include "local_guest.hpp"
 #include "pair_transfer.hpp"
+#include "thumb_indexed.hpp"
 #include <capstone/capstone.h>
 #include <capstone/arm.h>
 #include <algorithm>
@@ -306,6 +307,25 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(update)nz(out);set(d,out);break;}
    case ARM_INS_CMP:case ARM_INS_CMN:case ARM_INS_TST:case ARM_INS_TEQ:{
     auto x=value(0),y=value(1);if(id==ARM_INS_CMP)sub(x,y,true);else if(id==ARM_INS_CMN)add(x,y,true);else{if(a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};nz(id==ARM_INS_TST?x&y:x^y);}break;}
+   case ARM_INS_LDM:case ARM_INS_STM:case ARM_INS_LDMIB:case ARM_INS_STMIB:
+   case ARM_INS_LDMDA:case ARM_INS_STMDA:case ARM_INS_LDMDB:case ARM_INS_STMDB:{
+    if(a.op_count<2)throw Unsupported{};
+    auto b=dest(0);if(b==15)throw Unsupported{};
+    bool load=id==ARM_INS_LDM||id==ARM_INS_LDMIB||id==ARM_INS_LDMDA||id==ARM_INS_LDMDB;
+    bool dec=id==ARM_INS_LDMDA||id==ARM_INS_LDMDB||id==ARM_INS_STMDA||id==ARM_INS_STMDB;
+    bool before=id==ARM_INS_LDMIB||id==ARM_INS_LDMDB||id==ARM_INS_STMIB||id==ARM_INS_STMDB;
+    unsigned count=a.op_count-1;uint32_t original=r[b],at=original+uint32_t(dec?-4*int(count)+(before?0:4):(before?4:0));
+    unsigned previous=0;
+    for(unsigned i=1;i<a.op_count;++i){auto d=dest(i);if((i>1&&d<=previous)||(a.writeback&&d==b)||(!load&&d==15)||(d==15&&i+1!=a.op_count))throw Unsupported{};previous=d;}
+    if(at&3u)throw MemoryFault{};checked(at,count*4);
+    std::lock_guard lk(guest->memoryGuard);
+    if(load){
+      std::array<uint32_t,16> values{};
+      for(unsigned i=1;i<a.op_count;++i)values[i-1]=rawRead(at+4*(i-1),4);
+      for(unsigned i=1;i<a.op_count;++i)if(dest(i)==15)set(15,values[i-1]);
+      for(unsigned i=1;i<a.op_count;++i)if(dest(i)!=15)r[dest(i)]=values[i-1];
+    }else for(unsigned i=1;i<a.op_count;++i)rawWrite(at+4*(i-1),4,r[dest(i)]);
+    if(a.writeback)r[b]=original+uint32_t(dec?-4*int(count):4*int(count));break;}
    case ARM_INS_PUSH:case ARM_INS_POP:{
     bool pop=id==ARM_INS_POP;uint32_t ptr=pop?r[13]:r[13]-4*a.op_count;
     if(!a.op_count)throw Unsupported{};
@@ -327,6 +347,14 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     else{rawWrite(at,4,r[p.rt]);rawWrite(at+4,4,r[p.rt2]);}
     if(p.wb)r[p.rn]=updated;break;}
    case ARM_INS_LDR:case ARM_INS_LDRB:case ARM_INS_LDRH:case ARM_INS_LDRSB:case ARM_INS_LDRSH:case ARM_INS_STR:case ARM_INS_STRB:case ARM_INS_STRH:{
+    if(thumb&&ins.size==4&&a.writeback){
+      uint32_t raw=(uint32_t(ins.bytes[1])<<24)|(uint32_t(ins.bytes[0])<<16)|(uint32_t(ins.bytes[3])<<8)|ins.bytes[2];
+      ThumbIndexed x;if(!decode_thumb_indexed(raw,x))throw Unsupported{};
+      uint32_t old=r[x.rn],updated=x.up?old+x.offset:old-x.offset,at=x.pre?updated:old;
+      if(x.load){auto v=read(at,x.width);if(x.sign){uint32_t sign=1u<<(x.width*8-1);v=(v^sign)-sign;}r[x.rt]=v;}
+      else write(at,x.width,r[x.rt]);
+      r[x.rn]=updated;break;
+    }
     if(a.op_count<2||a.op_count>3||a.operands[1].type!=ARM_OP_MEM)throw Unsupported{};
     auto d=dest(0);const auto& o=a.operands[1];auto b=reg(o.mem.base);uint32_t orig=rr(b);
     if(b==15&&thumb)orig&=~3u;
