@@ -1,6 +1,7 @@
 #include "gxp.hpp"
 #include "usse.hpp"
 #include "secondary_ir.hpp"
+#include "sample_ir.hpp"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -15,7 +16,7 @@ int main(int argc,char** argv){
  auto n=f.tellg();if(n<0||n>512ll*1024*1024){std::cerr<<"input size limit\n";return 2;}
  std::vector<uint8_t> bytes(static_cast<size_t>(n));f.seekg(0);
  if(!f.read(reinterpret_cast<char*>(bytes.data()),n)){std::cerr<<"read failed\n";return 2;}
- unsigned total=0,translated=0,secondary=0,decoded=0,prepared=0;
+ unsigned total=0,translated=0,secondary=0,decoded=0,prepared=0,samples=0,samplesDecoded=0;
  std::map<std::string,unsigned> blocked;
  for(size_t i=0;i+156<=bytes.size();++i){
    if(std::memcmp(bytes.data()+i,"GXP\0",4))continue;
@@ -26,6 +27,7 @@ int main(int argc,char** argv){
      try{(void)decode_secondary(p.secondary);++decoded;}catch(const std::exception&){}
      try{(void)prepare_secondary_uniforms(p);++prepared;}catch(const std::exception&){}
    }
+   for(auto w:p.primary)if((w>>59)==28){++samples;if(decode_dependent_sample(p,w))++samplesDecoded;}
    try{(void)translate_spirv(p);++translated;}
    catch(const UsseContextUnsupported& e){++blocked[context_name(e.category)];}
    catch(const UsseUnsupported& e){++blocked["opcode_class_"+std::to_string(e.opcode)];}
@@ -33,6 +35,7 @@ int main(int argc,char** argv){
  }
  std::cout<<"gxp_candidates="<<total<<"\ntranslated="<<translated<<"\nsecondary_total="<<secondary
           <<"\nsecondary_decoded="<<decoded<<"\nsecondary_prepared="<<prepared<<"\n";
- for(auto [k,v]:blocked)std::cout<<"blocked_"<<k<<"="<<v<<"\n";
+ std::cout<<"dependent_samples="<<samples<<"\ndependent_samples_decoded="<<samplesDecoded<<"\n";
+ for(auto [k,v]:blocked]std::cout<<"blocked_"<<k<<"="<<v<<"\n";
  return total?0:1;
 }
