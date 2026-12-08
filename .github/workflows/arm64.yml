@@ -2,6 +2,7 @@ name: ARM64 native host
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
