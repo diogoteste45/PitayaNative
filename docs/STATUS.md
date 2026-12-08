@@ -233,3 +233,9 @@ On physical hardware Fios, libc, libc_m, face, Fios_m and smart completed in 13,
 
 ## Physical diagnostic — all seven starts
 Device log confirms 7/7 successful module initializers in 229 ms; main reached 74 executable bytes, then stopped at SceLibKernel sceKernelLoadStartModule (0xcae9ace6/0x2dcc4afa), status -6. No actual frame. Archive inspection confirmed multiple user-provided ELF/SELF inputs with plaintext segment markers; add explicit generic alternate executable selection in launcher, with folder/SAF tests and no changes to native protection rejection or source files. Alternative input compatibility has not been validated on device. No external loader execution or synthetic module success.
+
+## Local VFP/NEON foundation
+Port architecture review identified a missing local CPU state: AOT had FP registers but the local execution path did not. Add an isolated 256-byte aliased S/D/Q register file, FPSCR comparison flags, immediate/register VMOV, scalar FP arithmetic, basic vector lane arithmetic, VFP memory/stack transfer, VCMP and VMRS. Reuse an existing original synthetic AOT fixture to check bit-exact local parity. FP exception flags, nondefault FPSCR modes, full NEON coverage and FP register context across separate entry invocations remain incomplete. No retail completion or performance claim. Keep builds on GitHub Actions; no game data in the repo.
+
+## Physical diagnostic fe0df89 — first VFP instruction in main
+Explicit alternate input reached main with all seven initializers completed (199 ms), 290 distinct decoded main bytes of 3,582,384, no SceDisplay frames. Thumb VMOV at 0x81002d61 is a core-to-single register bit transfer; original local engine lacked VFP. Integrate the already tested VFP branch with the current main and add independently encoded core/S transfer regression with NaN payload and flag preservation. No game bytes or assets in public CI; further runtime and graphics compatibility remain unverified.
