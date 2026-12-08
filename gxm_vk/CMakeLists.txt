@@ -1,4 +1,4 @@
-add_library(pitaya_gxp STATIC gxp.cpp usse.cpp secondary_ir.cpp sample_ir.cpp texture.cpp shader_cache.cpp)
+add_library(pitaya_gxp STATIC gxp.cpp usse.cpp secondary_ir.cpp sample_ir.cpp primary_ir.cpp texture.cpp shader_cache.cpp)
 target_include_directories(pitaya_gxp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if(NOT ANDROID)
   add_executable(pitaya-gxp-audit gxp_audit.cpp)
