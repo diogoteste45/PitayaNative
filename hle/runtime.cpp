@@ -45,6 +45,13 @@ void Memory::release(uint32_t a){
   after=freeRanges.lower_bound(p);if(after!=freeRanges.end()&&p+n==after->first){n+=after->second;freeRanges.erase(after);}
   freeRanges.emplace(p,n);
 }
+bool Memory::allocation_contains(uint32_t a,size_t n){
+  std::lock_guard guard(lock);
+  if(a<base||!n)return false;
+  size_t p=a-base;auto it=live.upper_bound(p);
+  if(it==live.begin())return false;--it;
+  return p-it->first<it->second&&n<=it->second-(p-it->first);
+}
 std::span<uint8_t> Memory::view(uint32_t a,size_t n){
   auto data=external.empty()?std::span<uint8_t>(bytes):external;
   if(a<base||uint64_t(a)-base>data.size()||n>data.size()-(a-base))throw std::out_of_range("guest memory");

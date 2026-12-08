@@ -15,8 +15,26 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  std::lock_guard lock(mutex);
  constexpr int32_t invalid=int32_t(0x805b0000u);
  auto require=[&](bool yes,const char* reason){if(!yes)throw std::runtime_error(reason);};
- if(n==0xB0F1E4EC){require(!initialized&&a.size()>=1,"GXM already initialized");mem.view(a[0],20);
-   require(word(a[0])==0&&word(a[0]+4)==1&&word(a[0]+8)==0&&word(a[0]+12)==0&&word(a[0]+16)>=0x40000,"unsupported GXM queue/initialization parameters");initialized=true;return 0;}
+ constexpr int32_t invalidValue=int32_t(0x805b0003u),invalidPointer=int32_t(0x805b0004u),invalidAlignment=int32_t(0x805b0005u),unsupportedValue=int32_t(0x805b0009u);
+ if(n==0xB0F1E4EC){
+   if(initialized)return int32_t(0x805b0001u);
+   if(a.empty()||!a[0]||(a[0]&3))return invalidPointer;
+   try{
+     mem.view(a[0],20);
+     InitConfig candidate{word(a[0]),word(a[0]+4),word(a[0]+8),word(a[0]+12),word(a[0]+16)};
+     if(candidate.flags!=0&&candidate.flags!=0x10000&&candidate.flags!=0x20000)return invalidValue;
+     if(candidate.parameterBytes<0x40000||candidate.parameterBytes>64u*1024*1024||(candidate.parameterBytes&0x3ffff))return invalidValue;
+     if(!candidate.pending||candidate.pending>16||uint64_t(candidate.pending)*candidate.dataSize>512||bool(candidate.callback)!=bool(candidate.dataSize))return invalidValue;
+     if(candidate.callback){
+       uint32_t entry=candidate.callback&~1u;
+       if(!(candidate.callback&1u)&&(entry&3u))return invalidAlignment;
+       mem.view(entry,(candidate.callback&1u)?2:4);
+     }
+     // Keep the actual swap configuration. The backend captures translated
+     // commands instead of exposing a hardware parameter buffer to the guest.
+     init=candidate;initialized=true;return 0;
+   }catch(const std::out_of_range&){return invalidPointer;}
+ }
  // Public metadata queries work before context creation. Return guest
  // addresses only after validating the original GXP table.
  if(n==0xD5D5FCCD||n==0x06FF9151){
@@ -44,6 +62,37 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  require(initialized,"GXM not initialized");
  switch(n){
+ case 0xC61E34FC:case 0xFA437510:case 0x008402C6:{
+   if(a.size()<3||!a[0]||!a[1])return invalidPointer;
+   if((a[0]|a[1])&4095u)return invalidAlignment;
+   unsigned stage=n==0xC61E34FC?0:n==0xFA437510?1:2;
+   if(!stage&&(!a[2]||(a[2]&~3u)))return invalidValue;
+   if(stage&&(!a[2]||(a[2]&3)))return invalidPointer;
+   if(!mem.allocation_contains(a[0],a[1]))return invalidPointer;
+   auto& table=mappings[stage];auto next=table.lower_bound(a[0]);
+   if(table.size()>=1024||(next!=table.end()&&uint64_t(a[0])+a[1]>next->first)||
+      (next!=table.begin()&&uint64_t(std::prev(next)->first)+std::prev(next)->second.size>a[0]))return invalidValue;
+   uint32_t offset=0;
+   try{
+     if(stage){
+       mem.view(a[2],4);
+       offset=nextUsseOffset[stage];
+       if(uint64_t(offset)+a[1]>0x10000000u)return int32_t(0x805b0002u);
+     }
+     table.emplace(a[0],Mapping{a[1],stage?1u:a[2],offset});
+     if(stage){put(a[2],offset);nextUsseOffset[stage]+=a[1];}
+     return 0;
+   }catch(const std::out_of_range&){return invalidPointer;}
+ }
+ case 0x828C68E8:case 0x099134F5:case 0x80CCEDBB:{
+   unsigned stage=n==0x828C68E8?0:n==0x099134F5?1:2;
+   if(a.empty()||!a[0])return invalidPointer;
+   return mappings[stage].erase(a[0])?0:invalidPointer;
+ }
+ case 0xB627DE66:
+   if(context||target||patcher||!syncs.empty()||scene||ended)return unsupportedValue;
+   for(auto& table:mappings)if(!table.empty())return unsupportedValue;
+   init={};initialized=false;nextUsseOffset={0,4096,4096};return 0;
  case 0xE84CE5B4: {
    require(!context,"one context supported");mem.view(a[0],44);mem.view(a[1],4);
    for(unsigned i=0;i<5;++i){auto p=word(a[0]+i*8),size=word(a[0]+i*8+4);require(p&&size>=2048&&size<=16*1024*1024,"invalid context buffer");mem.view(p,size);}
@@ -150,7 +199,8 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    }return 0;
  }
  case 0xFE300E2F:require(scene&&a[0]==context&&!a[1]&&!a[2]&&!draw.indices.empty(),"invalid EndScene");scene=false;ended=true;return 0;
- case 0xEC5C26B5:require(ended&&!draw.queued&&syncs.contains(a[0])&&a[1]==sceneSync&&!a[2],"unsupported display queue entry");draw.queued=true;if(draw.matrixEnabled){require(capturedFrames.size()<32,"matrix capture limit");capturedFrames.push_back(draw);ended=false;}return 0;
+ case 0xEC5C26B5:if(init.callback)return unsupportedValue; // callback delivery not yet implemented
+   require(ended&&!draw.queued&&syncs.contains(a[0])&&a[1]==sceneSync&&!a[2],"unsupported display queue entry");draw.queued=true;if(draw.matrixEnabled){require(capturedFrames.size()<32,"matrix capture limit");capturedFrames.push_back(draw);ended=false;}return 0;
  default:return invalid;
  }
 }

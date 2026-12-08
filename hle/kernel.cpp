@@ -240,6 +240,13 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   imports.name(0xBACA6891,"sceKernelGetThreadTLSAddr");
   imports.name(0xB295EB61,"sceKernelGetTLSAddr");
   bind(0xB0F1E4EC,"sceGxmInitialize",1,[this](auto a){return gxm.invoke(0xB0F1E4EC,a);});
+  bind(0xC61E34FC,"sceGxmMapMemory",3,[this](auto a){return gxm.invoke(0xC61E34FC,a);});
+  bind(0xFA437510,"sceGxmMapVertexUsseMemory",3,[this](auto a){return gxm.invoke(0xFA437510,a);});
+  bind(0x008402C6,"sceGxmMapFragmentUsseMemory",3,[this](auto a){return gxm.invoke(0x008402C6,a);});
+  bind(0x828C68E8,"sceGxmUnmapMemory",1,[this](auto a){return gxm.invoke(0x828C68E8,a);});
+  bind(0x099134F5,"sceGxmUnmapVertexUsseMemory",1,[this](auto a){return gxm.invoke(0x099134F5,a);});
+  bind(0x80CCEDBB,"sceGxmUnmapFragmentUsseMemory",1,[this](auto a){return gxm.invoke(0x80CCEDBB,a);});
+  bind(0xB627DE66,"sceGxmTerminate",0,[this](auto a){return gxm.invoke(0xB627DE66,a);});
   bind(0xE84CE5B4,"sceGxmCreateContext",2,[this](auto a){return gxm.invoke(0xE84CE5B4,a);});
   bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});
   bind(0x5032658,"sceGxmShaderPatcherCreate",2,[this](auto a){return gxm.invoke(0x5032658,a);});

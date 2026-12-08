@@ -209,6 +209,25 @@ int main(){
  if(invoke(0x19e40ae1,{})||invoke(0x31d87805,{0x15,0,0,0})||invoke(0x53099b7a,{0x15,0,0,0})!=0x805a1001u)return 92;
  if(invoke(0x54060df6,{out,0,0,0})!=0x80550502u)return 93;
  }
+ // GXM real configuration shape: two pending swaps, guest callback and
+ // four-byte data, default parameter buffer; no callback execution claimed.
+ {auto& kernel=b.kernel;auto params=kernel.memory.allocate(20,4),out=kernel.memory.allocate(4,4);
+ auto data=kernel.memory.allocate(3*4096,4096);
+ auto put=[&](uint32_t p,uint32_t v){auto dst=kernel.memory.view(p,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(kernel.imports.invoke(nid,args));};
+ put(params+4,2);put(params+8,0x2001);put(params+12,4);put(params+16,0x1000000);
+ if(invoke(0xb0f1e4ec,{params,0,0,0})||invoke(0xb0f1e4ec,{params,0,0,0})!=0x805b0001u)return 94;
+ if(invoke(0xc61e34fc,{data,4096,3,0})||invoke(0xc61e34fc,{data,4096,3,0})!=0x805b0003u)return 95;
+ if(invoke(0xc61e34fc,{data+1,4096,1,0})!=0x805b0005u||invoke(0xc61e34fc,{data+8192,8192,1,0})!=0x805b0004u)return 96;
+ if(invoke(0xfa437510,{data+4096,4096,out,0}))return 97;auto first=readWord(out);
+ if(invoke(0xfa437510,{data+8192,4096,out,0})||readWord(out)!=first+4096)return 98;
+ if(invoke(0x008402c6,{data+4096,4096,out,0})||!readWord(out))return 99;
+ if(invoke(0xb627de66,{})!=0x805b0009u)return 100;
+ if(invoke(0x828c68e8,{data,0,0,0})||invoke(0x828c68e8,{data,0,0,0})!=0x805b0004u||
+    invoke(0x099134f5,{data+4096,0,0,0})||invoke(0x099134f5,{data+8192,0,0,0})||invoke(0x80ccedbb,{data+4096,0,0,0}))return 101;
+ if(invoke(0xb627de66,{}))return 102;kernel.memory.release(data);
+ put(params+4,16);put(params+12,64);if(invoke(0xb0f1e4ec,{params,0,0,0})!=0x805b0003u)return 103;
+ }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;
