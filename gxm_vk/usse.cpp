@@ -7,6 +7,8 @@
 #include <initializer_list>
 #include <sstream>
 #include <iomanip>
+#include <optional>
+#include <algorithm>
 namespace pitaya::gxm {
 namespace {
 struct Writer{
@@ -31,26 +33,63 @@ std::vector<uint32_t> shader(bool fragment,const std::array<float,4>& color){
  s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});if(!fragment){value=s.id();s.op(61,{vec,value,in});}
  s.op(62,{out,value});s.op(253,{});s.op(56,{});return s.finish();
 }
-std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false){
+struct AlphaTest {float reference;unsigned comparison;};
+struct ColorMath {unsigned op=0;bool halfInputs=false;std::optional<AlphaTest> alpha;};
+std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={}){
+
  Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id();
  auto pin=s.id(),pout=s.id(),uv=s.id(),color=s.id();
  auto pinpos=fragment?0:s.id(),pos=fragment?0:s.id(),uvout=fragment?0:s.id();
  auto image=fragment?s.id():0,sampled=fragment?s.id():0,ptr=fragment?s.id():0,sampler=fragment?s.id():0;
  auto block=matrix?s.id():0,blockPtr=matrix?s.id():0,uniform=matrix?s.id():0,vecPtr=matrix?s.id():0,integer=matrix?s.id():0;
+ auto boolType=alpha?s.id():0,threshold=alpha?s.id():0;
+ auto fblock=math?s.id():0,fblockPtr=math?s.id():0,funiform=math?s.id():0,fvecPtr=math?s.id():0,fint=math?s.id():0;
+ auto idx0=math?s.id():0,idx1=math&&math->op==3?s.id():0;
+ auto ext=math&&math->op==3?s.id():0;
  std::array<uint32_t,4> indices{};if(matrix)for(auto& i:indices)i=s.id();
- s.op(17,{1});s.op(14,{0,1});
+ s.op(17,{1});if(ext)s.op(11,{ext,0x4c534c47,0x6474732e,0x3035342e,0});s.op(14,{0,1});
  if(fragment)s.op(15,{4,main,0x6e69616d,0,uv,color});
  else s.op(15,{0,main,0x6e69616d,0,pos,uv,color,uvout});
  if(fragment){s.op(16,{main,7});s.op(71,{uv,30,0});s.op(71,{color,30,0});s.op(71,{sampler,34,0});s.op(71,{sampler,33,0});}
  else{s.op(71,{pos,30,0});s.op(71,{uv,30,1});s.op(71,{color,11,0});s.op(71,{uvout,30,0});}
+ if(math){s.op(71,{fblock,2});s.op(72,{fblock,0,35,64});if(idx1)s.op(72,{fblock,1,35,80});}
  if(matrix){s.op(71,{block,2});for(unsigned i=0;i<4;++i)s.op(72,{block,i,35,i*16});}
  s.op(19,{voidType});s.op(33,{fn,voidType});s.op(22,{f,32});s.op(23,{v2,f,2});s.op(23,{v4,f,4});
+ if(math){
+   s.op(21,{fint,32,0});s.op(43,{fint,idx0,0});
+   if(idx1){s.op(43,{fint,idx1,1});s.op(30,{fblock,v4,v4});}else s.op(30,{fblock,v4});
+   s.op(32,{fblockPtr,9,fblock});s.op(32,{fvecPtr,9,v4});s.op(59,{fblockPtr,funiform,9});
+ }
+ if(alpha){s.op(20,{boolType});s.op(43,{f,threshold,std::bit_cast<uint32_t>(alpha->reference)});}
  if(matrix){s.op(21,{integer,32,0});for(unsigned i=0;i<4;++i)s.op(43,{integer,indices[i],i});s.op(30,{block,v4,v4,v4,v4});s.op(32,{blockPtr,9,block});s.op(32,{vecPtr,9,v4});s.op(59,{blockPtr,uniform,9});}
  s.op(32,{pin,1,v2});s.op(32,{pout,3,v4});s.op(59,{pin,uv,1});s.op(59,{pout,color,3});
  if(fragment){s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{ptr,0,sampled});s.op(59,{ptr,sampler,0});}
  else{auto uvptr=s.id();s.op(32,{pinpos,1,v4});s.op(32,{uvptr,3,v2});s.op(59,{pinpos,pos,1});s.op(59,{uvptr,uvout,3});}
  s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});auto tc=s.id();s.op(61,{v2,tc,uv});
- if(fragment){auto tex=s.id(),value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});s.op(62,{color,value});}
+ if(fragment){
+   auto tex=s.id(),value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});
+   if(math){
+     auto loadUniform=[&](uint32_t idx){auto ptr=s.id(),v=s.id();s.op(65,{fvecPtr,ptr,funiform,idx});s.op(61,{v4,v,ptr});return v;};
+     auto narrow=[&](uint32_t v){auto out=s.id();s.op(116,{v4,out,v});return out;};
+     auto u=loadUniform(idx0),v=math->halfInputs?narrow(value):value;
+     if(math->halfInputs)u=narrow(u);
+     auto result=s.id();
+     if(math->op==3){auto add=loadUniform(idx1);if(math->halfInputs)add=narrow(add);s.op(12,{v4,result,ext,50,v,u,add});}
+     else s.op(math->op==1?133:129,{v4,result,v,u});
+     value=result;
+   }
+   if(alpha){
+     auto channel=s.id(),pass=s.id(),discard=s.id(),keep=s.id(),rounded=s.id();
+     s.op(81,{f,channel,value,3});
+     s.op(uint16_t(alpha->comparison),{boolType,pass,channel,threshold});
+     s.op(247,{keep,0});s.op(250,{pass,keep,discard});s.op(248,{discard});s.op(252,{});
+     s.op(248,{keep});
+     // Guest writes packed F16 color; quantize without requiring shaderFloat16.
+     s.op(116,{v4,rounded,value});value=rounded;
+   }
+   if(math&&!alpha){auto rounded=s.id();s.op(116,{v4,rounded,value});value=rounded;}
+   s.op(62,{color,value});
+ }
  else{auto value=s.id();s.op(61,{v4,value,pos});
   if(matrix){std::array<uint32_t,4> dots{};for(unsigned i=0;i<4;++i){auto p=s.id(),row=s.id();dots[i]=s.id();s.op(65,{vecPtr,p,uniform,indices[i]});s.op(61,{v4,row,p});s.op(148,{f,dots[i],row,value});}value=s.id();s.op(80,{v4,value,dots[0],dots[1],dots[2],dots[3]});}
   s.op(62,{color,value});s.op(62,{uvout,tc});}
@@ -103,15 +142,141 @@ bool matrix_vertex(const Program& p){
  if(repeated_matrix_flow(p))return true;
  return p.primary==std::vector<uint64_t>{0xfa44070000000000ull,0x38800d2183080080ull,0x40c00d9caf818002ull,0x40c00dbcffb9860eull,0x18b18f80cf491104ull,0x18b18f80cf451102ull,0x18b18181c0011100ull,0x18b18181c042d101ull,0xfb275000a0200000ull};
 }
+static std::optional<AlphaTest> alpha_test_flow(const Program& p){
+ // A nondependent 2-D F32 RGBA fetch supplies PA0..3. Decode
+ // VTST subtraction into a predicate, conditional KILL, then FP32->FP16
+ // pack back to PA0..1. No fixture shader substitution or ignored discard.
+ std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+ std::array<uint8_t,32> query{};query[0]=1;query[1]=3;
+ if(p.flags!=0x00180809u||p.minor<5||p.interface!=iface||p.samplerQuery!=query||p.texunits!=1||
+    p.parameters.size()!=1||p.parameters[0].category!=2||p.parameters[0].resource||p.parameters[0].arraySize!=1||
+    !p.secondary.empty()||p.primary.size()!=6)return {};
+ auto start=p.primary[0],test=p.primary[1],kill=p.primary[2],end=p.primary[3],phase=p.primary[4],pack=p.primary[5];
+ // These control forms delimit the per-pixel test and final color phase.
+ if(start!=0xfa44010000000000ull||phase!=0xfa44070000000000ull||end!=0xf804014000000000ull)return {};
+ constexpr uint64_t testAllowed=(31ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(3ull<<42)|(3ull<<40)|(1ull<<39)|(7ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(15ull<<14)|(127ull<<7)|127ull;
+ if((test&~testAllowed)||field(test,59,5)!=9||!field(test,47,1)||!field(test,46,1)||
+    field(test,36,3)!=1||field(test,30,2)!=2||field(test,28,2)!=1||!field(test,48,1)||
+    field(test,14,4)!=14||field(test,7,7)!=1||!field(test,39,1))return {};
+ unsigned predicate=field(test,34,2);
+ if(predicate>1||(kill&~0x0fffffffull)!=(0xf9300006f0000000ull|(uint64_t(predicate+1)<<41)))return {};
+ unsigned sign=field(test,42,2),zero=field(test,40,2);
+ unsigned compare=0;
+ if(sign==2&&zero==2)compare=186; // ordered >
+ else if(sign==2&&zero==1)compare=190; // ordered >=
+ else if(sign==1&&zero==2)compare=184;
+ else if(sign==1&&zero==1)compare=188;
+ else return {};
+ float reference=0;
+ switch(field(test,0,7)){case 0:case 1:break;case 2:case 3:reference=1;break;case 12:reference=0.5f;break;default:return {};}
+ constexpr uint64_t packAllowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+ if((pack&~packAllowed)||field(pack,59,5)!=8||field(pack,41,3)!=6||field(pack,38,3)!=5||
+    field(pack,34,4)!=15||field(pack,32,2)!=2||field(pack,30,2)!=2||field(pack,28,2)!=2||
+    field(pack,21,7)||field(pack,8,6)||field(pack,1,6)!=1||
+    field(pack,7,1)||field(pack,0,1)||field(pack,16,2)!=1||field(pack,14,2)!=2||field(pack,19,2)!=3)return {};
+ // Literals are not read by this dataflow; all inputs are PA and constant ROM.
+ return AlphaTest{reference,compare};
+}
+// Validate a complete, bounded arithmetic dataflow over the actual PA/SA
+// and internal banks. Only recognized operations are lowered; parameter names
+// do not select an operation. Two half-word pairs form one RGBA value.
+static std::optional<ColorMath> color_math_flow(const Program& p){
+ if(p.flags!=0x00180805u&&p.flags!=0x00180809u)return {};
+ std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+ std::array<uint8_t,32> query{};query[0]=1;query[1]=3;
+ unsigned words=p.defaultUniformWords;
+ if((words!=4&&words!=8)||p.defaultUniformBase!=0||p.defaultContainerWords!=words||
+    p.minor<5||p.interface!=iface||p.samplerQuery!=query||p.texunits!=1||
+    !p.secondary.empty()||p.parameters.size()!=words/4+1)return {};
+ std::array<bool,2> uniforms{};std::optional<Parameter> sampler;
+ for(auto& v:p.parameters){
+   if(v.category==2){if(sampler||v.resource||v.arraySize!=1)return {};sampler=v;}
+   else{
+     if(v.category!=1||v.type||v.components!=4||v.container!=14||v.arraySize!=1||v.resource%4||v.resource>=words||uniforms[v.resource/4])return {};
+     uniforms[v.resource/4]=true;
+   }
+ }
+ if(!sampler)return {};
+ constexpr uint64_t pkAllowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+ auto packGpi=[&](uint64_t w,unsigned bank,unsigned pair)->int{
+   if((w&~pkAllowed)||field(w,59,5)!=8||field(w,41,3)!=6||field(w,38,3)!=6||field(w,34,4)!=15||
+      field(w,32,2)||field(w,30,2)!=bank||field(w,28,2)!=bank||field(w,21,7)<124||
+      field(w,8,6)!=pair||field(w,1,6)!=pair+1||field(w,7,1)||field(w,0,1)||
+      field(w,16,2)!=1||field(w,14,2)!=2||field(w,19,2)!=3)return -1;
+   return int(field(w,21,7)-64); // r124..127 -> doubled GPI aliases r60..63
+ };
+ constexpr uint64_t nmadAllowed=(31ull<<59)|(1ull<<55)|(3ull<<53)|(1ull<<50)|(15ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(127ull<<15)|(7ull<<12)|(63ull<<6)|63ull;
+ auto nmad=[&](uint64_t w,unsigned group,unsigned mask,unsigned db,unsigned dn,unsigned b1,unsigned s1,unsigned b2,unsigned s2)->unsigned{
+   unsigned sw=field(w,15,7)|(field(w,34,2)<<7)|(field(w,50,1)<<9)|(field(w,53,2)<<10);
+   if((w&~nmadAllowed)||field(w,59,5)!=group||field(w,39,4)!=mask||field(w,32,2)!=db||field(w,22,6)!=dn||
+      field(w,30,2)!=b1||field(w,6,6)!=s1||field(w,28,2)!=b2||field(w,0,6)!=s2||field(w,44,4)!=4||
+      (mask==3?(sw&63)!=8:sw!=0x688)||field(w,12,3)>1)return 0;
+   return field(w,12,3)+1; // MUL/ADD
+ };
+ constexpr uint64_t madAllowed=(1ull<<58)|(1ull<<55)|(1ull<<53)|(7ull<<45)|(1ull<<44)|(1ull<<43)|(15ull<<39)|(1ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(3ull<<20)|(3ull<<18)|(63ull<<12)|(63ull<<6)|63ull;
+ auto mad=[&](uint64_t w,bool h,unsigned mask,unsigned dn,unsigned b0,unsigned s0,unsigned b1,unsigned s1,unsigned b2,unsigned s2){
+   return !(w&~madAllowed)&&field(w,58,1)==h&&field(w,39,4)==mask&&field(w,32,2)==2&&field(w,22,6)==dn&&
+      field(w,34,1)==b0&&field(w,12,6)==s0&&field(w,30,2)==b1&&field(w,6,6)==s1&&field(w,28,2)==b2&&field(w,0,6)==s2&&
+      (field(w,18,2)+4*field(w,53,1))==4&&(field(w,20,2)+4*field(w,44,1))==4&&field(w,45,3)==4;
+ };
+ if(p.flags==0x00180805u){
+   if(p.primary.size()!=words/4+4||p.primary[0]!=0xfa44070000000000ull||p.primary[1]!=0xf800094000000000ull||!p.literals.empty())return {};
+   int u=packGpi(p.primary[2],3,0),add=words==8?packGpi(p.primary[3],3,2):-1,v=packGpi(p.primary[words/4+2],2,0);
+   if(u<0||v<0||u==v||(words==8&&(add<0||add==u||add==v)))return {};
+   unsigned op=words==4?nmad(p.primary.back(),2,15,2,0,0,unsigned(v),0,unsigned(u)):
+     (mad(p.primary.back(),true,5,0,0,unsigned(v),0,unsigned(u),0,unsigned(add))?3:0);
+   if(op)return ColorMath{op,true,{}};return {};
+ }
+ if(p.primary.size()!=8||p.primary[0]!=0xfa44010000000000ull)return {};
+ unsigned op=0;
+ if(words==4){op=nmad(p.primary[1],1,3,2,0,3,0,2,0);if(!op||op!=nmad(p.primary[2],1,3,2,1,3,1,2,1))return {};}
+ else{if(!mad(p.primary[1],false,3,0,1,0,3,0,3,2)||!mad(p.primary[2],false,3,1,1,1,3,1,3,3))return {};op=3;}
+ // The first two operations completely update PA0..3, then the
+ // separately validated alpha test reads the computed alpha.
+ Program tail=p;tail.parameters={*sampler};tail.primary.erase(tail.primary.begin()+1,tail.primary.begin()+3);
+ auto alpha=alpha_test_flow(tail);if(!alpha)return {};
+ return ColorMath{op,false,alpha};
+}
 bool texture_fragment(const Program& p){
+ if(color_math_flow(p))return true;
+ if(alpha_test_flow(p))return true;
  std::array<uint8_t,32> expected{};expected[10]=1;expected[11]=4;expected[12]=1;expected[14]=1;expected[16]=4;expected[21]=0xf9;expected[28]=0x40;
  std::array<uint8_t,32> query{};query[0]=2;query[1]=3;
  return p.flags==0x00180801u&&p.minor>=5&&p.interface==expected&&p.samplerQuery==query&&p.texunits==1&&p.parameters.size()==1
  &&p.parameters[0].category==2&&p.parameters[0].resource==0&&p.parameters[0].arraySize==1&&p.secondary.empty()&&p.literals.empty();
 }
+// A uniform-only fragment has no sampled inputs: copy the declared SA
+// float4 to packed F16 output. This is a real color uniform, not a fake clear.
+static bool uniform_color_flow(const Program& p){
+ if(p.flags!=0x00180001u||p.texunits||p.defaultUniformWords!=4||p.defaultContainerWords!=4||p.defaultUniformBase||
+    p.parameters.size()!=1||!p.secondary.empty()||!p.literals.empty()||p.primary.size()!=2||
+    p.primary.front()!=0xfa44070000000000ull)return false;
+ const auto& v=p.parameters[0];
+ if(v.category!=1||v.type||v.components!=4||v.container!=14||v.arraySize!=1||v.resource)return false;
+ std::array<uint8_t,20> iface{};iface[10]=1;iface[11]=4;iface[16]=4;
+ if(!std::equal(iface.begin(),iface.end(),p.interface.begin())||p.samplerQuery!=std::array<uint8_t,32>{})return false;
+ auto w=p.primary.back();
+ constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+ return !(w&~allowed)&&field(w,59,5)==8&&field(w,41,3)==6&&field(w,38,3)==5&&field(w,34,4)==15&&
+   field(w,32,2)==2&&field(w,30,2)==3&&field(w,28,2)==3&&!field(w,21,7)&&!field(w,8,6)&&
+   field(w,1,6)==1&&!field(w,7,1)&&!field(w,0,1)&&field(w,16,2)==1&&field(w,14,2)==2&&field(w,19,2)==3;
+}
+static std::vector<uint32_t> uniform_color_shader(){
+ Writer s;auto main=s.id(),vt=s.id(),fn=s.id(),flt=s.id(),vec=s.id(),outp=s.id(),out=s.id();
+ auto block=s.id(),bp=s.id(),uniform=s.id(),vp=s.id(),integer=s.id(),zero=s.id();
+ s.op(17,{1});s.op(14,{0,1});s.op(15,{4,main,0x6e69616d,0,out});s.op(16,{main,7});
+ s.op(71,{out,30,0});s.op(71,{block,2});s.op(72,{block,0,35,64});
+ s.op(19,{vt});s.op(33,{fn,vt});s.op(22,{flt,32});s.op(23,{vec,flt,4});s.op(21,{integer,32,0});s.op(43,{integer,zero,0});
+ s.op(30,{block,vec});s.op(32,{bp,9,block});s.op(32,{vp,9,vec});s.op(32,{outp,3,vec});s.op(59,{bp,uniform,9});s.op(59,{outp,out,3});
+ s.op(54,{vt,main,0,fn});s.op(248,{s.id()});auto ptr=s.id(),value=s.id(),rounded=s.id();
+ s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
+}
 static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
+ if(uniform_color_flow(p))return uniform_color_shader();
+ if(auto math=color_math_flow(p))return texture_shader(true,false,math->alpha,math);
+ if(auto alpha=alpha_test_flow(p))return texture_shader(true,false,alpha);
  if(texture_fragment(p)){
   if(p.primary.size()!=1||p.primary[0]!=0xfa44070000000000ull)throw UsseContextUnsupported(UsseContext::sample_stream);
   return texture_shader(true);

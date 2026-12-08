@@ -8,14 +8,14 @@
 namespace pitaya::gxm {
 namespace {
 using Bytes=std::vector<uint8_t>;
-constexpr uint64_t schema=3,limit=1024*1024,slots=64;
+constexpr uint64_t schema=5,limit=1024*1024,slots=64;
 std::mutex cacheMutex;
 std::atomic<uint64_t> serial{0};
 void put(Bytes& b,uint64_t v,unsigned n=4){for(unsigned i=0;i<n;++i)b.push_back(uint8_t(v>>(8*i)));}
 uint64_t get(const Bytes& b,size_t p,unsigned n=4){uint64_t v=0;for(unsigned i=0;i<n;++i)v|=uint64_t(b[p+i])<<(8*i);return v;}
 uint64_t checksum(std::span<const uint8_t> b){uint64_t h=14695981039346656037ull;for(auto v:b){h^=v;h*=1099511628211ull;}return h;}
 Bytes key(const Program& p){
- Bytes b;put(b,schema,8);put(b,p.major);put(b,p.minor);put(b,p.sdk);put(b,p.flags);put(b,p.texunits);
+ Bytes b;put(b,schema,8);put(b,p.major);put(b,p.minor);put(b,p.sdk);put(b,p.flags);put(b,p.texunits);put(b,p.defaultUniformWords);put(b,p.defaultUniformBase);put(b,p.defaultContainerWords);
  for(const auto* s:{&p.primary,&p.secondary}){put(b,s->size());for(auto v:*s)put(b,v,8);}
  put(b,p.parameters.size());for(const auto& v:p.parameters){put(b,v.name.size());b.insert(b.end(),v.name.begin(),v.name.end());put(b,v.category);put(b,v.type);put(b,v.components);put(b,v.container);put(b,v.arraySize);put(b,v.resource);}
  put(b,p.literals.size());for(auto [a,v]:p.literals){put(b,a);put(b,v);}

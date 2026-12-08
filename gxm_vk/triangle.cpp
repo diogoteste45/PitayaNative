@@ -356,17 +356,34 @@ struct Triangle::Impl : VulkanDispatch {
     VkVertexInputBindingDescription binding{0,guestDraw.stride,VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attribute[]={{0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0},{1,0,VK_FORMAT_R32G32_SFLOAT,16}};
     if(guestDraw.matrixEnabled){attribute[0].format=VK_FORMAT_R32G32B32_SFLOAT;if(guestDraw.stride==20)attribute[1].offset=12;}
-    if(guestDraw.queued){vertex.vertexBindingDescriptionCount=1;vertex.pVertexBindingDescriptions=&binding;vertex.vertexAttributeDescriptionCount=sampled()?2:1;vertex.pVertexAttributeDescriptions=attribute;}
+    if(guestDraw.queued){vertex.vertexBindingDescriptionCount=1;vertex.pVertexBindingDescriptions=&binding;vertex.vertexAttributeDescriptionCount=guestDraw.stride>=20?2:1;vertex.pVertexAttributeDescriptions=attribute;}
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     auto re=renderExtent();VkViewport viewport{0,0,float(re.width),float(re.height),0,1};VkRect2D rect{{0,0},re};VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=vp.scissorCount=1;vp.pViewports=&viewport;vp.pScissors=&rect;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};raster.polygonMode=VK_POLYGON_MODE_FILL;raster.cullMode=VK_CULL_MODE_NONE;raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;raster.lineWidth=1;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     ds.depthTestEnable=guestDraw.depthEnabled;ds.depthWriteEnable=guestDraw.depthEnabled&&guestDraw.depthWrite;ds.depthCompareOp=VkCompareOp(guestDraw.depthCompare);
-    VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
+    VkPipelineColorBlendAttachmentState blend{};
+    const auto& g=guestDraw.blend;
+    if(g.mask&1)blend.colorWriteMask|=VK_COLOR_COMPONENT_A_BIT;
+    if(g.mask&2)blend.colorWriteMask|=VK_COLOR_COMPONENT_R_BIT;
+    if(g.mask&4)blend.colorWriteMask|=VK_COLOR_COMPONENT_G_BIT;
+    if(g.mask&8)blend.colorWriteMask|=VK_COLOR_COMPONENT_B_BIT;
+    constexpr VkBlendFactor factors[]={VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_SRC_COLOR,VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
+      VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_FACTOR_DST_COLOR,VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,
+      VK_BLEND_FACTOR_DST_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,VK_BLEND_FACTOR_SRC_ALPHA_SATURATE};
+    if(g.mask>15||g.colorFunc>5||g.alphaFunc>5||g.colorSrc>10||g.colorDst>9||g.alphaSrc>9||g.alphaDst>9)throw std::runtime_error("invalid GXM blend state");
+    blend.blendEnable=g.colorFunc||g.alphaFunc;
+    blend.colorBlendOp=g.colorFunc?VkBlendOp(g.colorFunc-1):VK_BLEND_OP_ADD;
+    blend.alphaBlendOp=g.alphaFunc?VkBlendOp(g.alphaFunc-1):VK_BLEND_OP_ADD;
+    blend.srcColorBlendFactor=g.colorFunc?factors[g.colorSrc]:VK_BLEND_FACTOR_ONE;
+    blend.dstColorBlendFactor=g.colorFunc?factors[g.colorDst]:VK_BLEND_FACTOR_ZERO;
+    blend.srcAlphaBlendFactor=g.alphaFunc?factors[g.alphaSrc]:VK_BLEND_FACTOR_ONE;
+    blend.dstAlphaBlendFactor=g.alphaFunc?factors[g.alphaDst]:VK_BLEND_FACTOR_ZERO;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
     if(!guestDraw.queued||sampled())initTexture();
     if(fsr)initFsr(props);
-    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};if(!guestDraw.queued||sampled()){pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;}VkPushConstantRange matrixRange{VK_SHADER_STAGE_VERTEX_BIT,0,64};if(guestDraw.matrixEnabled){pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&matrixRange;}check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"pipeline layout");
+    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};if(!guestDraw.queued||sampled()){pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;}std::array<VkPushConstantRange,2> ranges{};if(guestDraw.matrixEnabled)ranges[pl.pushConstantRangeCount++]={VK_SHADER_STAGE_VERTEX_BIT,0,64};if(guestDraw.fragmentUniformBytes)ranges[pl.pushConstantRangeCount++]={VK_SHADER_STAGE_FRAGMENT_BIT,64,guestDraw.fragmentUniformBytes};pl.pPushConstantRanges=ranges.data();check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"pipeline layout");
     VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> cached;std::error_code cacheError;
     if(!cachePath.empty()){
@@ -411,7 +428,7 @@ struct Triangle::Impl : VulkanDispatch {
     if(fsr&&!gxmFsr())runFsr();
     VkClearValue clear[2]{};clear[0].color.float32[0]=0.035f;clear[0].color.float32[1]=0.045f;clear[0].color.float32[2]=0.07f;clear[0].color.float32[3]=1;clear[1].depthStencil={guestDraw.clearDepth,0};
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};rp.renderPass=gxmFsr()?scenePass:pass;rp.framebuffer=gxmFsr()?sceneFrame:frames.at(i);rp.renderArea={{0,0},renderExtent()};rp.clearValueCount=guestDraw.depthEnabled?2:1;rp.pClearValues=clear;
-    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.matrixEnabled)vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,guestDraw.matrix.data());if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);++totalDraws;
+    vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);if(guestDraw.matrixEnabled)vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,64,guestDraw.matrix.data());if(guestDraw.fragmentUniformBytes)vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,64,guestDraw.fragmentUniformBytes,guestDraw.fragmentUniform.data());if(guestDraw.queued){VkDeviceSize offset=0;vkCmdBindVertexBuffers(cmd,0,1,&vertexBuffer,&offset);vkCmdBindIndexBuffer(cmd,indexBuffer,0,VK_INDEX_TYPE_UINT16);if(sampled())vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDrawIndexed(cmd,uint32_t(guestDraw.indices.size()),1,0,0,0);}else{vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdDraw(cmd,3,1,0,0);}vkCmdEndRenderPass(cmd);++totalDraws;
     if(gxmFsr()){
       VkImageMemoryBarrier sceneBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};sceneBarrier.oldLayout=sceneBarrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;sceneBarrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;sceneBarrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;sceneBarrier.srcQueueFamilyIndex=sceneBarrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;sceneBarrier.image=sceneColor.image;sceneBarrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
       trackedBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&sceneBarrier);
@@ -448,6 +465,7 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t 
 }
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver,bool fsr){
  if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24&&!(draw.matrixEnabled&&draw.stride==20))||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
+ if(draw.fragmentUniformBytes!=0&&draw.fragmentUniformBytes!=16&&draw.fragmentUniformBytes!=32)throw std::runtime_error("invalid fragment uniform size");
  if(!draw.texRgba.empty()&&((draw.stride!=24&&!(draw.matrixEnabled&&draw.stride==20))||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
  p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;s.fsr=fsr;if(preserve)s.guestDraw=draw;else s.guestDraw=std::move(draw);if(!s.guestDraw.texRgba.empty()){s.texWidth=s.guestDraw.texWidth;s.texHeight=s.guestDraw.texHeight;s.guestPixels=s.guestDraw.texRgba;}});
 }

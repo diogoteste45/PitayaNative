@@ -1,4 +1,5 @@
 #include "usse.hpp"
+#include "draw.hpp"
 #include "shader_cache.hpp"
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,55 @@ int main(int argc,char** argv){
    mv.primary=makeMatrix(1);mv.primary[index]^=1ull<<bit;if(matrix_vertex(mv))return 17;
    try{translate_spirv(mv);return 18;}catch(const std::exception&){}
  }
+ // Synthetic alpha-test shader, with a variable comparison and constant-ROM source.
+ Program af{1,5,0x300,0x00180809};af.parameters.push_back({"sampler",2,0,4,0,1,0});af.texunits=1;
+ af.interface[10]=1;af.interface[11]=4;af.interface[12]=1;af.interface[14]=1;af.interface[16]=4;af.interface[21]=0xf9;af.interface[28]=0xc0;af.samplerQuery[0]=1;af.samplerQuery[1]=3;
+ auto makeAlpha=[](unsigned predicate,unsigned constant,unsigned zero){
+   uint64_t test=(9ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(2ull<<42)|(uint64_t(zero)<<40)|(1ull<<39)|(1ull<<36)|(uint64_t(predicate)<<34)|(1ull<<32)|(2ull<<30)|(1ull<<28)|(14ull<<14)|(1ull<<7)|constant;
+   uint64_t kill=0xf9300006f0000000ull|(uint64_t(predicate+1)<<41);
+   uint64_t pack=(8ull<<59)|(1ull<<55)|(6ull<<41)|(5ull<<38)|(15ull<<34)|(2ull<<32)|(2ull<<30)|(2ull<<28)|(3ull<<19)|(1ull<<16)|(2ull<<14)|(1ull<<1);
+   return std::vector<uint64_t>{0xfa44010000000000ull,test,kill,0xf804014000000000ull,0xfa44070000000000ull,pack};
+ };
+ af.primary=makeAlpha(0,12,2);if(!texture_fragment(af))return 19;
+ auto afs=translate_spirv(af);
+ bool discard=false,compare=false,quantize=false;
+ for(size_t i=5;i<afs.size();i+=afs[i]>>16){unsigned op=afs[i]&65535;discard|=op==252;compare|=op==186;quantize|=op==116;}
+ if(!discard||!compare||!quantize||afs==tfs)return 20;
+ af.primary=makeAlpha(1,12,2);if(translate_spirv(af)!=afs)return 21;
+ af.primary=makeAlpha(0,0,1);if(translate_spirv(af)==afs)return 22;
+ for(auto [index,bit]:{std::pair{1u,14u},std::pair{1u,36u},std::pair{2u,41u},std::pair{5u,19u}}){
+   af.primary=makeAlpha(0,12,2);af.primary[index]^=1ull<<bit;
+   if(texture_fragment(af))return 23;
+   try{translate_spirv(af);return 24;}catch(const std::exception&){}
+ }
+ // Original texture/uniform dataflow fixtures: register allocation varies
+ // independently of game code. Only exact semantic operands are accepted.
+ Program tint=af;tint.flags=0x00180805;tint.defaultUniformWords=tint.defaultContainerWords=4;tint.defaultUniformBase=0;
+ tint.parameters.push_back({"tint",1,0,4,14,1,0});
+ auto pack=[](unsigned bank,unsigned pair,unsigned gpi){return (8ull<<59)|(1ull<<55)|(6ull<<41)|(6ull<<38)|(15ull<<34)|(uint64_t(bank)<<30)|(uint64_t(bank)<<28)|(uint64_t(gpi+124)<<21)|(3ull<<19)|(1ull<<16)|(2ull<<14)|(uint64_t(pair)<<8)|(uint64_t(pair+1)<<1);};
+ auto nm=[](unsigned group,unsigned mask,unsigned db,unsigned dn,unsigned b1,unsigned s1,unsigned b2,unsigned s2,unsigned op){
+   unsigned sw=0x688;
+   return (uint64_t(group)<<59)|(1ull<<55)|(uint64_t((sw>>10)&3)<<53)|(uint64_t((sw>>9)&1)<<50)|(4ull<<44)|(uint64_t(mask)<<39)|(uint64_t((sw>>7)&3)<<34)|(uint64_t(db)<<32)|(uint64_t(b1)<<30)|(uint64_t(b2)<<28)|(uint64_t(dn)<<22)|(uint64_t(sw&127)<<15)|(uint64_t(op)<<12)|(uint64_t(s1)<<6)|s2;
+ };
+ tint.primary={0xfa44070000000000ull,0xf800094000000000ull,pack(3,0,2),pack(2,0,0),nm(2,15,2,0,0,60,0,62,0)};
+ auto tintFs=translate_spirv(tint);if(!texture_fragment(tint)||tintFs==afs)return 28;
+ tint.primary[4]^=1ull<<12;auto addFs=translate_spirv(tint);if(addFs==tintFs)return 29;
+ tint.primary[4]^=1ull<<6;try{translate_spirv(tint);return 30;}catch(const std::exception&){}
+ tint.flags=0x00180809;tint.primary=makeAlpha(0,12,2);
+ tint.primary.insert(tint.primary.begin()+1,{nm(1,3,2,0,3,0,2,0,0),nm(1,3,2,1,3,1,2,1,0)});
+ auto tintAlphaFs=translate_spirv(tint);if(tintAlphaFs==tintFs||tintAlphaFs==afs)return 31;
+ // A non-textured float4 uniform output fixture. No arbitrary solid color.
+ Program clear{1,5,0x300,0x00180001};clear.defaultUniformWords=clear.defaultContainerWords=4;clear.defaultUniformBase=0;
+ clear.parameters.push_back({"background",1,0,4,14,1,0});clear.interface[10]=1;clear.interface[11]=4;clear.interface[16]=4;
+ uint64_t uniformPack=(8ull<<59)|(1ull<<55)|(6ull<<41)|(5ull<<38)|(15ull<<34)|(2ull<<32)|(3ull<<30)|(3ull<<28)|(3ull<<19)|(1ull<<16)|(2ull<<14)|(1ull<<1);
+ clear.primary={0xfa44070000000000ull,uniformPack};
+ auto clearFs=translate_spirv(clear);if(texture_fragment(clear)||clearFs==fs)return 32;
+ clear.primary[1]^=1ull<<30;try{translate_spirv(clear);return 33;}catch(const std::exception&){}
+ // Independent blend descriptor with separate RGB and alpha equations.
+ auto blend=decode_blend(0x29453207u);
+ if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
+ if(decode_blend(0x00000010u)||decode_blend(0x0000600fu)||decode_blend(0x00b0000fu))return 26;
+ auto opaque=decode_blend(15);if(!opaque||opaque->colorFunc||opaque->alphaFunc)return 27;
  if(vs[0]!=0x07230203||fs[0]!=0x07230203)return 1;
  f.literals[0]=0x3c000000u;if(fs==translate_spirv(f))return 2;
  f.primary[1]|=1ull<<56;try{translate_spirv(f);return 3;}catch(const UsseUnsupported& e){if(e.opcode!=7||e.index!=1||std::string(e.what()).find("0x")!=std::string::npos)return 13;std::cout<<e.what()<<"\n";}
@@ -46,6 +96,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
