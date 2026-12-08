@@ -243,6 +243,89 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(a.operands[0].neon_lane>=0||a.operands[1].neon_lane>=0)throw Unsupported{};
     if(d.width&&s.width)fp.move(d,s);else throw Unsupported{};
     break;}
+   case ARM_INS_VDUP:{
+    if(a.op_count!=2||a.operands[1].type!=ARM_OP_REG)throw Unsupported{};
+    auto d=fpOperand(0);if(d.width!=8&&d.width!=16)throw Unsupported{};
+    unsigned lane=name.ends_with(".8")?1:name.ends_with(".16")?2:name.ends_with(".32")?4:0;
+    if(!lane)throw Unsupported{};
+    auto src=fpreg(a.operands[1].reg);uint64_t element;
+    if(!src.width){auto rt=dest(1);if(rt==15)throw Unsupported{};element=r[rt];}
+    else{
+      // The scalar-element form encodes the element size and lane in imm4.
+      // Read before writing, including when the destination aliases the source.
+      uint32_t w=raw32();unsigned imm=(w>>16)&15,encoded=imm&1?1:imm&2?2:imm&4?4:0;
+      if(src.width!=8||encoded!=lane)throw Unsupported{};
+      unsigned index=imm/(2*lane);if(index>=8/lane)throw Unsupported{};
+      element=fp.get(src.offset+index*lane,lane);
+    }
+    for(unsigned off=0;off<d.width;off+=lane)fp.put(d.offset+off,lane,element);
+    break;}
+   case ARM_INS_VAND:case ARM_INS_VORR:case ARM_INS_VEOR:case ARM_INS_VBIC:
+   case ARM_INS_VORN:case ARM_INS_VMVN:case ARM_INS_VBSL:case ARM_INS_VBIT:case ARM_INS_VBIF:{
+    bool unary=id==ARM_INS_VMVN;
+    if(a.op_count!=(unary?2:3))throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1),y=unary?x:fpOperand(2);
+    if((d.width!=8&&d.width!=16)||x.width!=d.width||y.width!=d.width)throw Unsupported{};
+    for(unsigned off=0;off<d.width;off+=8){
+      auto l=fp.get(x.offset+off,8),h=fp.get(y.offset+off,8),old=fp.get(d.offset+off,8);
+      uint64_t result;
+      switch(id){
+        case ARM_INS_VAND:result=l&h;break;
+        case ARM_INS_VORR:result=l|h;break;
+        case ARM_INS_VEOR:result=l^h;break;
+        case ARM_INS_VBIC:result=l&~h;break;
+        case ARM_INS_VORN:result=l|~h;break;
+        case ARM_INS_VMVN:result=~l;break;
+        case ARM_INS_VBSL:result=(old&l)|(~old&h);break;
+        case ARM_INS_VBIT:result=(h&l)|(~h&old);break;
+        default:result=(~h&l)|(h&old);break;
+      }
+      fp.put(d.offset+off,8,result);
+    }break;}
+   case ARM_INS_VLD1:case ARM_INS_VST1:{
+    // Full, contiguous register-list structure transfer, including architectural
+    // post-index modes. Do not mistake element or replicate forms for full lists.
+    uint32_t w=raw32();
+    if((thumb?(w&0xff800000u)!=0xf9000000u:(w&0xff800000u)!=0xf4000000u))throw Unsupported{};
+    unsigned type=(w>>8)&15,count=type==7?1:type==10?2:type==6?3:type==2?4:0;
+    unsigned first=(((w>>22)&1)*16)+((w>>12)&15),rn=(w>>16)&15,rm=w&15;
+    unsigned alignCode=(w>>4)&3;
+    bool load=id==ARM_INS_VLD1;
+    if(!count||first+count>32||rn==15||bool(w&(1u<<21))!=load)throw Unsupported{};
+    unsigned length=count*8,at=r[rn];
+    if(alignCode){unsigned alignment=4u<<alignCode;if(alignment>length)throw Unsupported{};if(at&(alignment-1))throw MemoryFault{};}
+    checked(at,length);
+    uint32_t increment=rm==13?length:rm==15?0:r[rm];
+    std::lock_guard lk(guest->memoryGuard);
+    for(unsigned off=0;off<length;off+=4){
+      if(load)fp.put(first*8+off,4,rawRead(at+off,4));
+      else rawWrite(at+off,4,uint32_t(fp.get(first*8+off,4)));
+    }
+    if(rm!=15)r[rn]=at+increment;
+    break;}
+   case ARM_INS_VEXT:{
+    if(a.op_count!=4||a.operands[3].type!=ARM_OP_IMM)throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1),y=fpOperand(2);
+    unsigned lane=name.ends_with(".8")?1:name.ends_with(".16")?2:name.ends_with(".32")?4:name.ends_with(".64")?8:0;
+    if(!lane||(d.width!=8&&d.width!=16)||x.width!=d.width||y.width!=d.width||a.operands[3].imm<0||unsigned(a.operands[3].imm)>=d.width/lane)throw Unsupported{};
+    unsigned start=unsigned(a.operands[3].imm)*lane;std::array<uint8_t,16> result{};
+    for(unsigned i=0;i<d.width;++i){unsigned j=start+i;result[i]=uint8_t(j<d.width?fp.get(x.offset+j,1):fp.get(y.offset+j-d.width,1));}
+    for(unsigned i=0;i<d.width;++i)fp.put(d.offset+i,1,result[i]);
+    break;}
+   case ARM_INS_VZIP:case ARM_INS_VUZP:case ARM_INS_VTRN:{
+    if(a.op_count!=2)throw Unsupported{};
+    auto x=fpOperand(0),y=fpOperand(1);
+    unsigned lane=name.ends_with(".8")?1:name.ends_with(".16")?2:name.ends_with(".32")?4:0;
+    if(!lane||(x.width!=8&&x.width!=16)||x.width!=y.width||x.offset==y.offset)throw Unsupported{};
+    unsigned count=x.width/lane;std::array<uint64_t,32> result{};
+    auto get=[&](unsigned pos){return pos<count?fp.get(x.offset+pos*lane,lane):fp.get(y.offset+(pos-count)*lane,lane);};
+    for(unsigned i=0;i<count;++i){
+      if(id==ARM_INS_VZIP){result[2*i]=get(i);result[2*i+1]=get(count+i);}
+      else if(id==ARM_INS_VUZP){result[i]=get(2*i);result[count+i]=get(2*i+1);}
+      else{unsigned j=i&~1u;result[i]=get((i&1?count:0)+j);result[count+i]=get((i&1?count:0)+j+1);}
+    }
+    for(unsigned i=0;i<count;++i){fp.put(x.offset+i*lane,lane,result[i]);fp.put(y.offset+i*lane,lane,result[count+i]);}
+    break;}
    case ARM_INS_VADD:case ARM_INS_VSUB:case ARM_INS_VMUL:case ARM_INS_VDIV:
    case ARM_INS_VSQRT:case ARM_INS_VABS:case ARM_INS_VNEG:{
     bool unary=id==ARM_INS_VSQRT||id==ARM_INS_VABS||id==ARM_INS_VNEG;

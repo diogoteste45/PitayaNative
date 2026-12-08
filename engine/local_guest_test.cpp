@@ -63,6 +63,9 @@ int main(){
  {Region region{0x11300,5,{}};for(uint16_t h:{0xeeb7,0x0a00,0xeef8,0x0a00,0xef87,0x2f58,0xed2d,0x0b08,0xeeb0,0x0a08,0xef80,0x2f50,0xecbd,0x0b08,0xee10,0x0a10,0xee10,0x1a90,0xee12,0x2a10,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
  // Thumb VMOV s0,r0; VMOV r1,s0; VMOV s1,r2; VMOV r3,s1; BX LR.
  {Region region{0x11400,5,{}};for(uint16_t h:{0xee00,0x0a10,0xee10,0x1a10,0xee00,0x2a90,0xee10,0x3a90,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
+ // Original assembled Thumb fixture: broadcast core and vector-lane values,
+ // full-list NEON load/store with post-index, and overlapping logical ops.
+ {Region region{0x11500,5,{}};for(uint16_t h:{0xeee0,0x1b10,0xee82,0x2b30,0xeea4,0x3b10,0xf900,0x0a0d,0xf900,0x274d,0xf900,0x4a8d,0xf924,0x6a0d,0xffb7,0x8c06,0xff08,0x9118,0xffb0,0xa589,0xef28,0xb119,0xef08,0xc11a,0xef1a,0xd118,0xf900,0x820d,0xf900,0xca0d,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -123,6 +126,16 @@ int main(){
  if(status||regs[0]!=0x3f800000u||regs[1]!=0xc0000000u||regs[2]!=0x3fc00000u||regs[13]!=sp||flags!=0x60000000)return 59;}
  {uint32_t regs[16]{},flags=0x80000000;regs[0]=0x3f333333;regs[2]=0x7fc12345;regs[14]=0xffffffffu;
  if(b.execute(regs,&flags,64,0x11401)||regs[1]!=regs[0]||regs[3]!=regs[2]||flags!=0x80000000)return 60;}
+ {auto out=b.kernel.memory.allocate(88,16),in=b.kernel.memory.allocate(16,16);
+ auto source=b.kernel.memory.view(in,16);for(unsigned i=0;i<16;++i)source[i]=uint8_t(0x30+i);
+ uint32_t regs[16]{},flags=0x60000000;regs[0]=out;regs[1]=0x123456a5;regs[2]=0x8765abcd;regs[3]=0x76543210;regs[4]=in;regs[14]=0xffffffffu;
+ auto status=b.execute(regs,&flags,128,0x11501);
+ if(status||regs[0]!=out+88||regs[4]!=in+16||flags!=0x60000000)return 61;
+ auto data=b.kernel.memory.view(out,88);
+ for(unsigned i=0;i<88;++i){
+   uint8_t expected=i<16?0xa5:i<24?(i%2?0xab:0xcd):i<40?uint8_t(regs[3]>>(8*(i%4))):i<48?0x33:i<56?0:i<64?0xff:i<80?0x33:0xcc;
+   if(data[i]!=expected)return 62;
+ }}
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

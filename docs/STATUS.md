@@ -239,3 +239,6 @@ Port architecture review identified a missing local CPU state: AOT had FP regist
 
 ## Physical diagnostic fe0df89 — first VFP instruction in main
 Explicit alternate input reached main with all seven initializers completed (199 ms), 290 distinct decoded main bytes of 3,582,384, no SceDisplay frames. Thumb VMOV at 0x81002d61 is a core-to-single register bit transfer; original local engine lacked VFP. Integrate the already tested VFP branch with the current main and add independently encoded core/S transfer regression with NaN payload and flag preservation. No game bytes or assets in public CI; further runtime and graphics compatibility remain unverified.
+
+## Physical diagnostic 2ae4aa6 — NEON memory routines
+Seven starts remain successful; VMOV is passed and 12,656 of 3,582,384 main executable bytes reached (previously 290). New stop is local VDUP.8 at 0x814e7d91, no game frames. Implement local core/lane VDUP, logical vector ops, contiguous full-list VLD1/VST1 including post-index, VEXT and ZIP/UZP/TRN. Synthetic Thumb fixture uses independently assembled instructions and validates 88 bytes, flags and writeback. Unsupported lane/replicate structure transfers still stop explicitly. Earlier build emulator failure was ADB port 5554 connection refused, not a reported guest regression. No device claim until new diagnostic.
