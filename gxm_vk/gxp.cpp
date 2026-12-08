@@ -15,18 +15,23 @@ Program parse_gxp(std::span<const uint8_t> b){
  auto u=[&](size_t p){return uint32_t(read(b,p,4));};
  Program result{b[4],b[5],uint16_t(read(b,6,2)),u(20)};
  result.texunits=u(28);result.defaultUniformWords=u(100);
+ uint32_t dataBase=UINT32_MAX,dataWords=0;
  auto containers=u(144);
  if(containers){
    uint64_t start=148ull+u(148);
    if(containers>256||start<prefix||start+uint64_t(containers)*8>b.size())throw std::runtime_error("GXP container table out of range");
    for(unsigned i=0;i<containers;++i){
      auto pos=start+i*8;
-     if(read(b,pos,2)==14){
+     auto index=read(b,pos,2);auto base=uint32_t(read(b,pos+4,2)),words=uint32_t(read(b,pos+6,2));
+     if(index==16){if(result.literalBase!=UINT32_MAX)throw std::runtime_error("duplicate literal container");result.literalBase=base;result.literalContainerWords=words;}
+     if(index==19){if(dataBase!=UINT32_MAX)throw std::runtime_error("duplicate data container");dataBase=base;dataWords=words;}
+     if(index==14){
        if(result.defaultUniformBase!=UINT32_MAX)throw std::runtime_error("duplicate default uniform container");
        result.defaultUniformBase=uint32_t(read(b,pos+4,2));result.defaultContainerWords=uint32_t(read(b,pos+6,2));
      }
    }
  }
+ if(result.literalBase==UINT32_MAX){result.literalBase=dataBase;result.literalContainerWords=dataWords;}
  auto table=[&](size_t offset,std::array<uint8_t,32>& out){
    if(!u(offset))return;auto start=uint64_t(offset)+u(offset);
    if(start<prefix||start+out.size()>b.size())throw std::runtime_error("GXP interface table out of range");
