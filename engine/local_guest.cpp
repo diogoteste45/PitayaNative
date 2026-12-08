@@ -7,20 +7,7 @@
 #include <stdexcept>
 #include <chrono>
 namespace pitaya::engine {
-VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){
- std::vector<VitaModule> modules;
- try{modules.push_back(load_guest_file(input));}catch(const std::exception& e){throw std::runtime_error("module #0: "+std::string(e.what()));}
- std::vector<std::filesystem::path> files;
- for(const auto& e:std::filesystem::directory_iterator(directory))if(e.is_regular_file()&&e.path().extension()==".suprx")files.push_back(e.path());
- if(files.size()>7)throw std::runtime_error("module count");
- std::sort(files.begin(),files.end());
- for(const auto& file:files){
-  uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
-  next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
-  try{modules.push_back(load_guest_file(file,uint32_t(next),true));}catch(const std::exception& e){throw std::runtime_error("module #"+std::to_string(modules.size())+": "+e.what());}
- }
- return link_modules(std::move(modules));
-}
+VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){return load_module_group(input,directory);}
 LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
  uint64_t low=UINT32_MAX,high=0;
  for(auto& region:module.image.regions){low=std::min(low,uint64_t(region.base));high=std::max(high,uint64_t(region.base)+region.data.size());}
