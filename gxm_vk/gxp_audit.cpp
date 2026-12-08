@@ -2,6 +2,7 @@
 #include "usse.hpp"
 #include "secondary_ir.hpp"
 #include "sample_ir.hpp"
+#include "shader_cache.hpp"
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -10,7 +11,7 @@
 #include <cstring>
 using namespace pitaya::gxm;
 int main(int argc,char** argv){
- if(argc!=2){std::cerr<<"usage: pitaya-gxp-audit <local plaintext file>\n";return 2;}
+ if(argc!=2&&argc!=3){std::cerr<<"usage: pitaya-gxp-audit <local plaintext file> [private-cache-dir]\n";return 2;}
  std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
  if(!f){std::cerr<<"cannot read local input\n";return 2;}
  auto n=f.tellg();if(n<0||n>512ll*1024*1024){std::cerr<<"input size limit\n";return 2;}
@@ -37,5 +38,6 @@ int main(int argc,char** argv){
           <<"\nsecondary_decoded="<<decoded<<"\nsecondary_prepared="<<prepared<<"\n";
  std::cout<<"dependent_samples="<<samples<<"\ndependent_samples_decoded="<<samplesDecoded<<"\n";
  for(auto [k,v]:blocked)std::cout<<"blocked_"<<k<<"="<<v<<"\n";
+ if(argc==3){auto warm=warm_shader_cache(bytes,argv[2]);std::cout<<"cache_warm_translated="<<warm.translated<<"\ncache_warm_hits="<<warm.hits<<"\ncache_warm_limited="<<warm.limited<<"\n";}
  return total?0:1;
 }
