@@ -20,7 +20,7 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
  int status=-4;try{status=run(regs,flags,guestMemory,guestBase,guestSize,budget,start,call,this);}catch(...){status=-4;}
  if(status<0&&fault){
    std::ostringstream s;s<<"status="<<status<<" thread="<<currentThread<<" pc=0x"<<std::hex<<regs[15]<<" library=0x"<<threadLastLibrary<<" nid=0x"<<threadLastNid<<" flags=0x"<<*flags;
-   for(unsigned i=0;i<13;i++)s<<" r"<<i<<"=0x"<<regs[i];
+   for(unsigned i=0;i<13;i++)s<<" r"<<std::dec<<i<<"=0x"<<std::hex<<regs[i];
    s<<" sp=0x"<<regs[13]<<" lr=0x"<<regs[14];fault(s.str());
  }
  return status;
