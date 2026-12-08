@@ -11,6 +11,10 @@ int main(){
  Kernel k(65536);k.mount(dir,dir);
  auto put=[&](std::string s){auto a=k.memory.allocate(s.size()+1,4);auto b=k.memory.view(a,s.size()+1);std::copy(s.begin(),s.end(),b.begin());b.back()=0;return a;};
  auto call=[&](uint32_t nid,std::initializer_list<uint32_t> a){return k.imports.invoke(nid,{a.begin(),a.size()});};
+ // Firmware revision validation is stateless, including repeated requests.
+ if(call(0x50F2F2AA,{0x01800001u})||call(0x50F2F2AA,{0x02100002u})||call(0x50F2F2AA,{0x02100002u}))return 81;
+ for(auto revision:{0u,0x017fffffu,0x01800000u,0x02100000u})
+   if(call(0x50F2F2AA,{revision})!=int32_t(0x80020005u))return 82;
  auto path=put("ux0:/app/hello.txt"),buf=k.memory.allocate(16,4);
  // RTC date conversion and clock API regressions.
  auto dt=k.memory.allocate(16,4),ticks=k.memory.allocate(8,8);
