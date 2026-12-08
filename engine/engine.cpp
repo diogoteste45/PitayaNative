@@ -101,9 +101,11 @@ bool run_watchdog_probe(){
   uint32_t regs[16]{},flags=0;regs[14]=0xffffffffu;
   if(bridge.execute(regs,&flags,100)!=0||regs[0]!=42)return false;
   std::string fault;bridge.fault=[&](const std::string& value){fault=value;diagnostics.fault(value);};
-  watchdog(1);auto result=bridge.execute(regs,&flags,UINT32_MAX,base+32);watchdog(10000);
+  // A 1 ms deadline may expire before the fixture reaches its import on a
+  // scheduled emulator. Keep the real watchdog, but allow the short prefix.
+  watchdog(100);auto result=bridge.execute(regs,&flags,UINT32_MAX,base+32);watchdog(10000);
   bool ok=result==-5&&fault.find("pc=0x81000024")!=std::string::npos&&fault.find("nid=0xdeadbeef")!=std::string::npos&&fault.find("library=0x11223344")!=std::string::npos;
-  if(ok)log("Synthetic guest watchdog and TLS verified");return ok;
+  if(ok)log("Synthetic guest watchdog and TLS verified");else log("Synthetic watchdog verification failed: "+fault);return ok;
 }
 static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr,int mode=0){
   void* handle=dlopen(library,RTLD_NOW|RTLD_LOCAL);

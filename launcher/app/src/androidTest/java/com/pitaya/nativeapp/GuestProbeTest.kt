@@ -8,6 +8,12 @@ import android.os.Process
 
 @RunWith(AndroidJUnit4::class)
 class GuestProbeTest {
+ @Test fun numericCheckpointSchemaMatchesFullRegisterSet(){
+  val snapshot="status=-5 thread=1 pc=0x81000024 library=0x11223344 nid=0xdeadbeef flags=0x0 "+(0..12).joinToString(" "){"r$it=0x0"}+" sp=0x0 lr=0xffffffff"
+  assertTrue(GuestProbeClient.validSnapshot(snapshot))
+  assertFalse(GuestProbeClient.validSnapshot(snapshot.replace(" r12=0x0","")))
+  assertFalse(GuestProbeClient.validSnapshot(snapshot+" path=private"))
+ }
  @Test fun nativeProcessDeathKeepsLauncherAliveAndCheckpoint(){
   val context=InstrumentationRegistry.getInstrumentation().targetContext
   val launcherPid=Process.myPid()
