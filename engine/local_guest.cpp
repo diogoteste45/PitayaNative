@@ -2,6 +2,7 @@
 #include <capstone/capstone.h>
 #include <capstone/arm.h>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <random>
 #include <atomic>
@@ -62,8 +63,9 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  unsigned itstate=0;
  std::set<uint32_t> indirectTargets;
  std::string mnemonic="decode",detail;const cs_insn* decoded=nullptr;
+ struct TraceEntry {uint32_t pc;std::string mnemonic;};std::array<TraceEntry,8> recent{};size_t traced=0;
  auto unsupported=[&](){std::ostringstream out;out<<"[LOCAL] unsupported at "<<std::hex<<pc<<": "<<mnemonic;if(!detail.empty())out<<"\n[LOCAL] decode_detail "<<detail;
- if(decoded&&decoded->detail){const auto& a=decoded->detail->arm;out<<"\n[LOCAL] decode_detail mode="<<(pc&1?"thumb":"arm")<<" id="<<unsigned(decoded->id)<<" operands="<<unsigned(a.op_count)<<" cc="<<unsigned(a.cc)<<" flags="<<unsigned(a.update_flags);for(unsigned i=0;i<std::min<unsigned>(a.op_count,8);++i){const auto& o=a.operands[i];out<<" op"<<i<<"_type="<<unsigned(o.type);if(o.type==ARM_OP_REG)out<<" op"<<i<<"_reg="<<unsigned(o.reg);out<<" op"<<i<<"_shift="<<unsigned(o.shift.type);}}bridge.record(out.str());return -7;};
+ if(decoded&&decoded->detail){const auto& a=decoded->detail->arm;out<<"\n[LOCAL] decode_detail mode="<<(pc&1?"thumb":"arm")<<" id="<<unsigned(decoded->id)<<" operands="<<unsigned(a.op_count)<<" cc="<<unsigned(a.cc)<<" flags="<<unsigned(a.update_flags);for(unsigned i=0;i<std::min<unsigned>(a.op_count,8);++i){const auto& o=a.operands[i];out<<" op"<<i<<"_type="<<unsigned(o.type);if(o.type==ARM_OP_REG)out<<" op"<<i<<"_reg="<<unsigned(o.reg);out<<" op"<<i<<"_shift="<<unsigned(o.shift.type);}}out<<"\n[LOCAL] recent_decode";for(size_t i=traced>recent.size()?traced-recent.size():0;i<traced;++i){const auto& entry=recent[i%recent.size()];out<<" 0x"<<std::hex<<entry.pc<<":"<<entry.mnemonic;}bridge.record(out.str());return -7;};
  bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
  auto finish=[&](int code){r[15]=pc;*flags=(*flags&0x0fffffffu)|(uint32_t(n)<<31)|(uint32_t(z)<<30)|(uint32_t(c)<<29)|(uint32_t(v)<<28);return code;};
  auto nz=[&](uint32_t x){n=x>>31;z=x==0;};
@@ -91,6 +93,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(unsupported());
   auto& ins=*decoder.ins;decoded=&ins;guest->note_instruction(addr,ins.size);auto& a=ins.detail->arm;auto id=ins.id;
   std::string_view name=ins.mnemonic;if(!name.empty()&&name.size()<=40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")==std::string_view::npos)mnemonic=name;
+  recent[traced%recent.size()]={pc,mnemonic};++traced;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
   // A32 SUB/SUBS: architectural operand fields, including S and condition.
   // Exclude extra-load/multiply encodings; never match by mnemonic alone.
