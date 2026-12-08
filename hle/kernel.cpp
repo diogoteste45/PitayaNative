@@ -237,13 +237,20 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     return captureDisplay(a);
   });
   bind(0x7A410B64,"sceDisplaySetFrameBuf",2,[captureDisplay](auto a){return captureDisplay(a);});
-  bind(0x5795E898,"sceDisplayWaitVblankStart",0,[this](auto)->int32_t{
+  // Vcount is the nominal refresh clock, independent of framebuffer submissions.
+  auto vblankCount=[this](){
     using namespace std::chrono;
-    auto now=steady_clock::now();auto ns=duration_cast<nanoseconds>(now-vblankEpoch).count();
-    auto pulse=ns/1000000000LL*60+(ns%1000000000LL)*60/1000000000LL+1;
-    std::this_thread::sleep_until(vblankEpoch+nanoseconds(pulse/60*1000000000LL+(pulse%60)*1000000000LL/60));return 0;
+    auto ns=duration_cast<nanoseconds>(steady_clock::now()-vblankEpoch).count();
+    return uint64_t(ns/1000000000LL)*60+uint64_t(ns%1000000000LL)*60/1000000000ULL;
+  };
+  bind(0x5795E898,"sceDisplayWaitVblankStart",0,[this,vblankCount](auto)->int32_t{
+    using namespace std::chrono;
+    const auto pulse=vblankCount()+1;
+    // Round up the fractional period so GetVcount cannot still report the old pulse.
+    const auto deadline=vblankEpoch+nanoseconds(pulse/60*1000000000ULL+((pulse%60)*1000000000ULL+59)/60);
+    std::this_thread::sleep_until(deadline);return 0;
   });
-  bind(0xB6FDE0BA,"sceDisplayGetVcount",0,[this](auto){return int32_t(display.frames.load());});
+  bind(0xB6FDE0BA,"sceDisplayGetVcount",0,[vblankCount](auto){return int32_t(uint32_t(vblankCount()));});
   bind(0x4B675D05,"sceKernelDelayThread",1,[](auto a){if(a[0]>1000000)return unsupported;std::this_thread::sleep_for(std::chrono::microseconds(a[0]));return 0;});
   imports.bind(0x1BD67366,[this](auto a){return imports.invoke(0x0D76458E,a);});
   imports.bind(0x0C7B834B,[this](auto a){return imports.invoke(0x45389B6B,a);});
