@@ -253,8 +253,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
     if(thumb&&((instruction->size==2&&instruction->bytes[0]==0x00&&instruction->bytes[1]==0xbf)||(instruction->size==4&&instruction->bytes[0]==0xaf&&instruction->bytes[1]==0xf3&&instruction->bytes[2]==0x00&&instruction->bytes[3]==0x80)))id=ARM_INS_NOP;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
-    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB&&id!=ARM_INS_LDRD&&id!=ARM_INS_STRD&&id!=ARM_INS_LDRH&&id!=ARM_INS_STRH&&id!=ARM_INS_LDRSB&&id!=ARM_INS_LDRSH))fail();
-    auto cond=(id==ARM_INS_IT||id==ARM_INS_CLREX||(thumb&&member==itMembers.end()&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH)))?std::string("true"):condition(a.cc);std::string op;bool falls=true;
+    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_VLDMIA&&id!=ARM_INS_VLDMDB&&id!=ARM_INS_VSTMIA&&id!=ARM_INS_VSTMDB&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB&&id!=ARM_INS_LDRD&&id!=ARM_INS_STRD&&id!=ARM_INS_LDRH&&id!=ARM_INS_STRH&&id!=ARM_INS_LDRSB&&id!=ARM_INS_LDRSH))fail();
+    auto cond=(id==ARM_INS_IT||id==ARM_INS_CLREX||((!thumb||member==itMembers.end())&&(id==ARM_INS_PLD||id==ARM_INS_PLI))||(thumb&&member==itMembers.end()&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH)))?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
     auto go=[](uint32_t target){return fmt::format("pc={}u;break;",target);};
@@ -347,11 +347,28 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       if(store){auto t=val(1);if(a.operands[1].type!=ARM_OP_REG||d==b||d==t)fail();op=d+"=s.strex("+address+","+t+");if(s.fault)return finish(-2);";}
       else op=d+"=s.ldrex("+address+");if(s.fault)return finish(-2);";
     }
-    else if(id==ARM_INS_NOP){}
+    else if(id==ARM_INS_NOP||id==ARM_INS_PLD||id==ARM_INS_PLI){}
     else if(id==ARM_INS_DMB){op="std::atomic_thread_fence(std::memory_order_seq_cst);";}
     else if(id==ARM_INS_BKPT){op="return finish(-9);";falls=cond!="true";}
     else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
       auto dest=dst();op=dest+"="+(id==ARM_INS_MOVT?"("+dest+"&65535u)|("+val(1)+"<<16)":val(1))+";";
+    }
+    else if((id==ARM_INS_VLDMIA||id==ARM_INS_VLDMDB||id==ARM_INS_VSTMIA||id==ARM_INS_VSTMDB)&&instruction->size==4){
+      uint32_t w=0;for(unsigned i=0;i<4;++i)w|=uint32_t(instruction->bytes[i])<<(8*i);
+      if(thumb)w=(w<<16)|(w>>16);
+      bool load=id==ARM_INS_VLDMIA||id==ARM_INS_VLDMDB,db=id==ARM_INS_VLDMDB||id==ARM_INS_VSTMDB;
+      bool wb=w&(1u<<21),p=w&(1u<<24),u=w&(1u<<23),d=w&(1u<<8);
+      unsigned rn=(w>>16)&15,vd=(w>>12)&15,hi=(w>>22)&1,words=w&255;
+      unsigned first=d?(vd+16*hi)*8:(2*vd+hi)*4,total=words*4;
+      if((w&0x0e000e00u)!=0x0c000a00u||rn==15||bool(w&(1u<<20))!=load||p!=db||u==db||
+        (db&&!wb)||!words||(d&&((words&1)||words>32))||(!d&&words>32)||first+total>(d?256u:128u))fail();
+      op=fmt::format("{{uint32_t original=s.r[{}];uint32_t addr=original{};if((addr&3u)||!s.valid(addr,{}))return finish(-2);",rn,db?"-"+std::to_string(total)+"u":"",total);
+      for(unsigned i=0;i<total;i+=4){
+        if(load)op+=fmt::format("s.fput({},4,s.read(addr+{}u,4));",first+i,i);
+        else op+=fmt::format("s.write(addr+{}u,s.fget({},4),4);",i,first+i);
+      }
+      if(wb)op+=fmt::format("s.r[{}]={};",rn,db?"addr":"original+"+std::to_string(total)+"u");
+      op+="}";
     }
     else if((id==ARM_INS_VPUSH||id==ARM_INS_VPOP)&&a.op_count){
       const bool pop=id==ARM_INS_VPOP;
@@ -467,6 +484,17 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         op=fmt::format("s.vector_bin({},{},{},{},{},{},{});",d.offset,x.offset,y.offset,d.size,lane,id==ARM_INS_VADD?0:id==ARM_INS_VSUB?1:2,fl?"true":"false");
       }
     }
+    else if(id==ARM_INS_VMOV&&instruction->size==4&&a.op_count>=3){
+      uint32_t w=0;for(unsigned i=0;i<4;++i)w|=uint32_t(instruction->bytes[i])<<(8*i);
+      if(thumb)w=(w<<16)|(w>>16);
+      if((w&0x0fe00ed0u)!=0x0c400a10u)fail();
+      unsigned lo=(w>>12)&15,hi=(w>>16)&15,m=(w>>5)&1,vm=w&15;
+      bool toCore=w&(1u<<20),doubleReg=w&(1u<<8);
+      unsigned offset=doubleReg?(vm+16*m)*8:(2*vm+m)*4;
+      if(lo==15||hi==15||(toCore&&lo==hi)||(!doubleReg&&offset>120))fail();
+      if(toCore)op=fmt::format("{{auto bits=s.fget({},8);s.r[{}]=uint32_t(bits);s.r[{}]=uint32_t(bits>>32);}}",offset,lo,hi);
+      else op=fmt::format("s.fput({},8,uint64_t(s.r[{}])|(uint64_t(s.r[{}])<<32));",offset,lo,hi);
+    }
     else if((id==ARM_INS_VMOV||id==ARM_INS_FCONSTS||id==ARM_INS_FCONSTD)&&a.op_count==2){
       // Decode immediate encodings directly: Capstone operand lane/FP metadata
       // differs across scalar and SIMD variants. Register moves keep strict checks.
@@ -533,13 +561,17 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         case ARM_VECTORDATA_F32S32:case ARM_VECTORDATA_F32U32:case ARM_VECTORDATA_F64S32:case ARM_VECTORDATA_F64U32:{
           bool dbl=a.vector_data==ARM_VECTORDATA_F64S32||a.vector_data==ARM_VECTORDATA_F64U32;
           bool sign=a.vector_data==ARM_VECTORDATA_F32S32||a.vector_data==ARM_VECTORDATA_F64S32;
-          if(x.size!=4||d.size!=(dbl?8:4))fail();
-          op=fmt::format("s.p{}({},{}(s.fget({},4)));",d.size*8,to,sign?"int32_t":"uint32_t",from);break;}
+          if(!d.size||!x.size||(dbl?(x.size!=4||d.size!=8):(x.size!=d.size)))fail();
+          if(dbl)op=fmt::format("s.p64({},{}(s.fget({},4)));",to,sign?"int32_t":"uint32_t",from);
+          else op=fmt::format("for(unsigned i=0;i<{};i+=4)s.p32({}+i,{}(s.fget({}+i,4)));",d.size,d.offset,sign?"int32_t":"uint32_t",x.offset);
+          break;}
         case ARM_VECTORDATA_S32F32:case ARM_VECTORDATA_U32F32:case ARM_VECTORDATA_S32F64:case ARM_VECTORDATA_U32F64:{
           bool dbl=a.vector_data==ARM_VECTORDATA_S32F64||a.vector_data==ARM_VECTORDATA_U32F64;
           bool sign=a.vector_data==ARM_VECTORDATA_S32F32||a.vector_data==ARM_VECTORDATA_S32F64;
-          if(d.size!=4||x.size!=(dbl?8:4))fail();
-          op=fmt::format("s.fput({},4,s.fcvt(s.f{}({}),{}));",to,x.size*8,from,sign?"true":"false");break;}
+          if(!d.size||!x.size||(dbl?(d.size!=4||x.size!=8):(d.size!=x.size)))fail();
+          if(dbl)op=fmt::format("s.fput({},4,s.fcvt(s.f64({}),{}));",to,from,sign?"true":"false");
+          else op=fmt::format("for(unsigned i=0;i<{};i+=4)s.fput({}+i,4,s.fcvt(s.f32({}+i),{}));",d.size,d.offset,x.offset,sign?"true":"false");
+          break;}
         case ARM_VECTORDATA_F32F64:if(d.size!=4||x.size!=8)fail();op=fmt::format("s.p32({},float(s.f64({})));",to,from);break;
         case ARM_VECTORDATA_F64F32:if(d.size!=8||x.size!=4)fail();op=fmt::format("s.p64({},s.f32({}));",to,from);break;
         default:fail();

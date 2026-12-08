@@ -255,7 +255,10 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   }
   if(self.strictImports&&!self.kernel.imports.bound(nid)){std::ostringstream out;out<<"[HLE] unimplemented NID 0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<nid<<"; guest boot stopped";self.record(out.str());return -6;}
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
-  r[0]=uint32_t(self.kernel.imports.invoke(nid,args));return 0;
+  r[0]=uint32_t(self.kernel.imports.invoke(nid,args));
+  if(nid==0xb9d5ebdeu){std::ostringstream out;out<<"[MEMBLOCK] allocate type=0x"<<std::hex<<args[1]<<std::dec<<" bytes="<<args[2]<<" options="<<(args[3]?"present":"none")<<" result=0x"<<std::hex<<r[0];self.record(out.str());}
+  else if(nid==0xb8ef5818u||nid==0xa91e15eeu){std::ostringstream out;out<<"[MEMBLOCK] "<<(nid==0xb8ef5818u?"base":"free")<<" uid=0x"<<std::hex<<args[0]<<" result=0x"<<r[0];self.record(out.str());}
+  return 0;
   }catch(...){return -4;}
 }
 

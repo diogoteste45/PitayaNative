@@ -35,6 +35,7 @@ public:
   uint32_t allocate(size_t size,size_t alignment);
   void release(uint32_t address);
   std::span<uint8_t> view(uint32_t address,size_t size);
+  bool allocation_contains(uint32_t address,size_t size);
 };
 class Semaphore {
   std::mutex m; std::condition_variable cv; unsigned count, maximum;

@@ -24,6 +24,8 @@ class Kernel {
   std::map<std::thread::id,uint32_t> errnoSlots;
   uint32_t errno_slot();
   std::mutex guard;uint32_t next=1;
+  bool appUtilInitialized=false,npInitialized=false;
+  std::map<uint32_t,unsigned> hleModules;
   static constexpr uint32_t stdioBase=0x7fff0000u;
   std::array<bool,3> stdioOpen{true,true,true};
   std::array<std::string,2> stdioOutput;

@@ -1,0 +1,97 @@
+name: Automated guest boot probe
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-fixtures:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check_public_inputs.py
+      - run: bash tools/prepare_nid_names.sh
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - name: Build the same runtime as Android, without an Android device
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake ninja-build g++-12 zlib1g-dev
+          cmake -S . -B build-probe -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-12
+          cmake --build build-probe --target pitaya-boot-probe local-guest-test --parallel 2
+          ctest --test-dir build-probe -R '^local-guest-test$' --output-on-failure
+          cmake --install build-probe --prefix "$RUNNER_TEMP/host-probe" --component boot_probe
+          test -x "$RUNNER_TEMP/host-probe/pitaya-boot-probe"
+          test -f "$RUNNER_TEMP/host-probe/libpitaya_engine.so"
+      - name: Validate clean return and real guest fault through full boot path
+        run: |
+          set -euo pipefail
+          python3 tools/guest-build/boot_probe_fixture.py "$RUNNER_TEMP/fixture"
+          probe="$RUNNER_TEMP/host-probe/pitaya-boot-probe"
+          "$probe" "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/fixture/prefetch.elf" TEST00001 "$RUNNER_TEMP/clean"
+          grep -Fx 'runtime_execution_state=entry_returned' "$RUNNER_TEMP/clean/compatibility.txt"
+          grep -F 'status 0, retorno 42;' "$RUNNER_TEMP/clean/result.txt"
+          set +e
+          "$probe" "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/fixture/trap.elf" TEST00001 "$RUNNER_TEMP/trap"
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+          grep -Fx 'runtime_execution_state=entry_fault' "$RUNNER_TEMP/trap/compatibility.txt"
+          grep -F 'status -9,' "$RUNNER_TEMP/trap/result.txt"
+          tar -czf "$RUNNER_TEMP/pitaya-linux-probe.tar.gz" -C "$RUNNER_TEMP/host-probe" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitaya-linux-boot-probe
+          path: ${{ runner.temp }}/pitaya-linux-probe.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+  private-input:
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require private input repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/guest-build/guard.sh
+      - name: Download validated plaintext input and modules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/guest-build/download.sh "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/ingest"
+      - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
+      - run: bash tools/prepare_nid_names.sh
+      - name: Build headless runtime
+        run: |
+          cmake -S . -B build-probe -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-probe --target pitaya-boot-probe --parallel 2
+      - name: Execute guest with bounded wall clock time
+        run: |
+          set -euo pipefail
+          timeout --kill-after=10s 120s build-probe/engine/pitaya-boot-probe "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/guest-input/eboot.bin" TEST00001 "$RUNNER_TEMP/boot-output" >"$RUNNER_TEMP/probe-console.txt" 2>&1
+      - name: Recheck privacy before upload
+        id: privacy
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/guest-build/guard.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.privacy.outcome == 'success'
+        with:
+          name: private-boot-diagnostics
+          path: |
+            ${{ runner.temp }}/boot-output/engine.log
+            ${{ runner.temp }}/boot-output/guest-faults.txt
+            ${{ runner.temp }}/boot-output/compatibility.txt
+            ${{ runner.temp }}/boot-output/result.txt
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Remove private input and diagnostics
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/guest-input" "$RUNNER_TEMP/ingest" "$RUNNER_TEMP/boot-output" "$RUNNER_TEMP/probe-console.txt"

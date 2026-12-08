@@ -2,9 +2,24 @@
 #include "vita.hpp"
 #include "bridge.hpp"
 namespace pitaya::engine {
+// Reserve a stable address space; anonymous pages are committed on access.
+class GuestAddressSpace {
+ uint8_t* ptr=nullptr;size_t bytes=0;
+public:
+ GuestAddressSpace()=default;
+ ~GuestAddressSpace();
+ GuestAddressSpace(const GuestAddressSpace&)=delete;
+ GuestAddressSpace& operator=(const GuestAddressSpace&)=delete;
+ void resize(size_t n);
+ uint8_t* data() const{return ptr;}
+ uint8_t* begin() const{return ptr;}
+ size_t size() const{return bytes;}
+ uint8_t& at(size_t i) const{if(i>=bytes)throw std::out_of_range("guest address space");return ptr[i];}
+};
 struct LocalGuest {
+ static constexpr size_t heapCapacity=256u*1024*1024;
  VitaModule module;
- std::vector<uint8_t> memory;
+ GuestAddressSpace memory;
  uint32_t base=0;
  size_t heap=0;
  // Shared by interpreter workers; a hashed word epoch permits conservative

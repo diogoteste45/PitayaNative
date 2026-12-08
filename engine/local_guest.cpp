@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <random>
 #include <atomic>
 #include <set>
@@ -14,14 +15,23 @@
 #include <chrono>
 #include <sstream>
 #include <string_view>
+#include <new>
+#include <sys/mman.h>
 namespace pitaya::engine {
+GuestAddressSpace::~GuestAddressSpace(){if(ptr)munmap(ptr,bytes);}
+void GuestAddressSpace::resize(size_t n){
+ if(ptr||!n)throw std::runtime_error("guest address space size");
+ void* region=mmap(nullptr,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ if(region==MAP_FAILED)throw std::bad_alloc();
+ ptr=static_cast<uint8_t*>(region);bytes=n;
+}
 VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){return load_module_group(input,directory);}
 LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
  uint64_t low=UINT32_MAX,high=0;
  for(auto& region:module.image.regions){low=std::min(low,uint64_t(region.base));high=std::max(high,uint64_t(region.base)+region.data.size());}
  high=(high+4095)&~4095ULL;
- if(high<=low||high-low>64u*1024*1024||high+64u*1024*1024>UINT32_MAX)throw std::runtime_error("local guest memory layout");
- base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+64u*1024*1024);
+ if(high<=low||high-low>64u*1024*1024||high+heapCapacity>UINT32_MAX)throw std::runtime_error("local guest memory layout");
+ base=uint32_t(low);heap=size_t(high-low);memory.resize(heap+heapCapacity);
  for(auto& region:module.image.regions)std::copy(region.data.begin(),region.data.end(),memory.begin()+(region.base-base));
  for(auto range:module.mainExecutableRanges){if(!range.size)continue;mainRanges.push_back({range.base,range.size,size_t(mainExecutableBytes)});mainExecutableBytes+=range.size;}
  mainCoverage.resize((mainExecutableBytes+63)/64);
@@ -52,6 +62,42 @@ struct Decoder {
 unsigned reg(unsigned x){if(x>=ARM_REG_R0&&x<=ARM_REG_R12)return x-ARM_REG_R0;if(x==ARM_REG_SP)return 13;if(x==ARM_REG_LR)return 14;if(x==ARM_REG_PC)return 15;throw std::runtime_error("register");}
 struct MemoryFault{};
 struct Unsupported{};
+struct FpReg{unsigned offset=0,width=0;};
+FpReg fpreg(unsigned r){
+ if(r>=ARM_REG_S0&&r<=ARM_REG_S31)return {4u*(r-ARM_REG_S0),4};
+ if(r>=ARM_REG_D0&&r<=ARM_REG_D31)return {8u*(r-ARM_REG_D0),8};
+ if(r>=ARM_REG_Q0&&r<=ARM_REG_Q15)return {16u*(r-ARM_REG_Q0),16};
+ return {};
+}
+// One register file per guest execution, never a host register pointer.
+// S/D/Q views alias the same 256 bytes. FPSCR comparison flags are separate
+// from integer NZCV until VMRS transfers them.
+struct FpContext{
+ std::array<uint8_t,256> bytes{};
+ uint32_t fpscr=0;
+ uint64_t get(unsigned offset,unsigned width)const{
+   if(width>8||offset+width>bytes.size())throw Unsupported{};
+   uint64_t out=0;for(unsigned i=0;i<width;++i)out|=uint64_t(bytes[offset+i])<<(8*i);return out;
+ }
+ void put(unsigned offset,unsigned width,uint64_t value){
+   if(width>8||offset+width>bytes.size())throw Unsupported{};
+   for(unsigned i=0;i<width;++i)bytes[offset+i]=uint8_t(value>>(8*i));
+ }
+ void move(FpReg d,FpReg s){
+   if(!d.width||d.width!=s.width||d.offset+d.width>bytes.size()||s.offset+s.width>bytes.size())throw Unsupported{};
+   std::array<uint8_t,16> temp{};std::copy_n(bytes.begin()+s.offset,s.width,temp.begin());std::copy_n(temp.begin(),d.width,bytes.begin()+d.offset);
+ }
+ double scalar(FpReg r)const{
+   if(r.width==4)return std::bit_cast<float>(uint32_t(get(r.offset,4)));
+   if(r.width==8)return std::bit_cast<double>(get(r.offset,8));
+   throw Unsupported{};
+ }
+ void scalar(FpReg r,double v){
+   if(r.width==4)put(r.offset,4,std::bit_cast<uint32_t>(float(v)));
+   else if(r.width==8)put(r.offset,8,std::bit_cast<uint64_t>(v));
+   else throw Unsupported{};
+ }
+};
 }
 int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_t size,uint32_t budget,uint32_t start,decltype(&Bridge::call) call,void* ctx){
  if(!ctx||!r||!flags||!mem||!call)return -4;
@@ -63,6 +109,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  uint32_t pc=start?start:module.image.entry;
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  unsigned itstate=0;
+ FpContext fp;
  std::set<uint32_t> indirectTargets;
  std::string mnemonic="decode",detail;const cs_insn* decoded=nullptr;
  struct TraceEntry {uint32_t pc;std::string mnemonic;};std::array<TraceEntry,8> recent{};size_t traced=0;
@@ -149,7 +196,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
-  if(!insideIt&&id==ARM_INS_CLREX)cc=ARM_CC_AL;
+  if(!insideIt&&(id==ARM_INS_CLREX||id==ARM_INS_PLD||id==ARM_INS_PLI))cc=ARM_CC_AL;
   if(!insideIt&&thumb&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
@@ -171,7 +218,244 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   auto dest=[&](unsigned i){if(i>=a.op_count||a.operands[i].type!=ARM_OP_REG)throw Unsupported{};return reg(a.operands[i].reg);};
   auto target=[&](uint32_t x){if(itstate)throw Unsupported{};if(indirectTargets.size()<64&&indirectTargets.insert(x).second){std::ostringstream out;out<<"[LOCAL] runtime branch target=0x"<<std::hex<<x;bridge.record(out.str());}next=x;};
   auto set=[&](unsigned d,uint32_t x){if(d==15)target(x);else r[d]=x;};
+  auto fpOperand=[&](unsigned i){if(i>=a.op_count||a.operands[i].type!=ARM_OP_REG)throw Unsupported{};auto x=fpreg(a.operands[i].reg);if(!x.width)throw Unsupported{};return x;};
+  auto raw32=[&](){if(ins.size!=4)throw Unsupported{};uint32_t w=0;for(unsigned i=0;i<4;++i)w|=uint32_t(ins.bytes[i])<<(8*i);return thumb?(w<<16)|(w>>16):w;};
   switch(id){
+   case ARM_INS_VMOV:case ARM_INS_FCONSTS:case ARM_INS_FCONSTD:{
+    uint32_t raw=raw32();
+    // ARM VFP two-core-register transfers, including D16-D31 and odd S pairs.
+    if(id==ARM_INS_VMOV&&(raw&0x0fe00ed0u)==0x0c400a10u){
+      unsigned lo=(raw>>12)&15,hi=(raw>>16)&15,m=(raw>>5)&1,vm=raw&15;
+      bool toCore=raw&(1u<<20),doubleReg=raw&(1u<<8);
+      unsigned fpIndex=doubleReg?(vm+16*m)*8:(2*vm+m)*4;
+      if(lo==15||hi==15||(toCore&&lo==hi)||(!doubleReg&&fpIndex>120))throw Unsupported{};
+      if(toCore){auto bits=fp.get(fpIndex,8);r[lo]=uint32_t(bits);r[hi]=uint32_t(bits>>32);}
+      else fp.put(fpIndex,8,uint64_t(r[lo])|(uint64_t(r[hi])<<32));
+      break;
+    }
+    if(a.op_count!=2)throw Unsupported{};
+    bool scalarImm=(raw&0x0fb00ef0u)==0x0eb00a00u;
+    bool vectorImm=thumb&&(raw&0xefb80fb0u)==0xef800f10u;
+    if(scalarImm||vectorImm){
+      unsigned imm=scalarImm?(((raw>>16)&15)*16+(raw&15)):(((raw>>28)&1)*128+((raw>>16)&7)*16+(raw&15));
+      unsigned vd=(raw>>12)&15,hi=(raw>>22)&1;
+      FpReg d=scalarImm?((raw&256)?FpReg{8*(16*hi+vd),8}:FpReg{4*(2*vd+hi),4}):FpReg{8*(16*hi+vd),(raw&64)?16u:8u};
+      if(d.offset+d.width>256||(vectorImm&&d.width==16&&(vd&1)))throw Unsupported{};
+      unsigned b=(imm>>6)&1,sign=imm>>7;
+      if(vectorImm||d.width==4){
+        uint32_t bits=(sign<<31)|((1-b)<<30)|((b?31u:0u)<<25)|((imm&63)<<19);
+        for(unsigned i=0;i<d.width;i+=4)fp.put(d.offset+i,4,bits);
+      }else fp.put(d.offset,8,(uint64_t(sign)<<63)|(uint64_t(1-b)<<62)|(uint64_t(b?255u:0u)<<54)|(uint64_t(imm&63)<<48));
+      break;
+    }
+    // Architectural single-register transfer, independent of Capstone's
+    // aliases for S registers. Preserve exact IEEE payload (including NaN).
+    if((raw&0x0fe00f7fu)==0x0e000a10u){
+      unsigned rt=(raw>>12)&15, sn=2*((raw>>16)&15)+((raw>>7)&1);
+      if(rt==15)throw Unsupported{};
+      if(raw&(1u<<20))r[rt]=uint32_t(fp.get(4*sn,4));
+      else fp.put(4*sn,4,r[rt]);
+      break;
+    }
+    if(a.operands[0].type!=ARM_OP_REG||a.operands[1].type!=ARM_OP_REG)throw Unsupported{};
+    auto d=fpreg(a.operands[0].reg),s=fpreg(a.operands[1].reg);
+    if(a.operands[0].neon_lane>=0||a.operands[1].neon_lane>=0)throw Unsupported{};
+    if(d.width&&s.width)fp.move(d,s);else throw Unsupported{};
+    break;}
+   case ARM_INS_VDUP:{
+    if(a.op_count!=2||a.operands[1].type!=ARM_OP_REG)throw Unsupported{};
+    auto d=fpOperand(0);if(d.width!=8&&d.width!=16)throw Unsupported{};
+    unsigned lane=name.ends_with(".8")?1:name.ends_with(".16")?2:name.ends_with(".32")?4:0;
+    if(!lane)throw Unsupported{};
+    auto src=fpreg(a.operands[1].reg);uint64_t element;
+    if(!src.width){auto rt=dest(1);if(rt==15)throw Unsupported{};element=r[rt];}
+    else{
+      // The scalar-element form encodes the element size and lane in imm4.
+      // Read before writing, including when the destination aliases the source.
+      uint32_t w=raw32();unsigned imm=(w>>16)&15,encoded=imm&1?1:imm&2?2:imm&4?4:0;
+      if(src.width!=8||encoded!=lane)throw Unsupported{};
+      unsigned index=imm/(2*lane);if(index>=8/lane)throw Unsupported{};
+      element=fp.get(src.offset+index*lane,lane);
+    }
+    for(unsigned off=0;off<d.width;off+=lane)fp.put(d.offset+off,lane,element);
+    break;}
+   case ARM_INS_VAND:case ARM_INS_VORR:case ARM_INS_VEOR:case ARM_INS_VBIC:
+   case ARM_INS_VORN:case ARM_INS_VMVN:case ARM_INS_VBSL:case ARM_INS_VBIT:case ARM_INS_VBIF:{
+    bool unary=id==ARM_INS_VMVN;
+    if(a.op_count!=(unary?2:3))throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1),y=unary?x:fpOperand(2);
+    if((d.width!=8&&d.width!=16)||x.width!=d.width||y.width!=d.width)throw Unsupported{};
+    for(unsigned off=0;off<d.width;off+=8){
+      auto l=fp.get(x.offset+off,8),h=fp.get(y.offset+off,8),old=fp.get(d.offset+off,8);
+      uint64_t result;
+      switch(id){
+        case ARM_INS_VAND:result=l&h;break;
+        case ARM_INS_VORR:result=l|h;break;
+        case ARM_INS_VEOR:result=l^h;break;
+        case ARM_INS_VBIC:result=l&~h;break;
+        case ARM_INS_VORN:result=l|~h;break;
+        case ARM_INS_VMVN:result=~l;break;
+        case ARM_INS_VBSL:result=(old&l)|(~old&h);break;
+        case ARM_INS_VBIT:result=(h&l)|(~h&old);break;
+        default:result=(~h&l)|(h&old);break;
+      }
+      fp.put(d.offset+off,8,result);
+    }break;}
+   case ARM_INS_VLD1:case ARM_INS_VST1:{
+    // Full, contiguous register-list structure transfer, including architectural
+    // post-index modes. Do not mistake element or replicate forms for full lists.
+    uint32_t w=raw32();
+    if((thumb?(w&0xff800000u)!=0xf9000000u:(w&0xff800000u)!=0xf4000000u))throw Unsupported{};
+    unsigned type=(w>>8)&15,count=type==7?1:type==10?2:type==6?3:type==2?4:0;
+    unsigned first=(((w>>22)&1)*16)+((w>>12)&15),rn=(w>>16)&15,rm=w&15;
+    unsigned alignCode=(w>>4)&3;
+    bool load=id==ARM_INS_VLD1;
+    if(!count||first+count>32||rn==15||bool(w&(1u<<21))!=load)throw Unsupported{};
+    unsigned length=count*8,at=r[rn];
+    if(alignCode){unsigned alignment=4u<<alignCode;if(alignment>length)throw Unsupported{};if(at&(alignment-1))throw MemoryFault{};}
+    checked(at,length);
+    uint32_t increment=rm==13?length:rm==15?0:r[rm];
+    std::lock_guard lk(guest->memoryGuard);
+    for(unsigned off=0;off<length;off+=4){
+      if(load)fp.put(first*8+off,4,rawRead(at+off,4));
+      else rawWrite(at+off,4,uint32_t(fp.get(first*8+off,4)));
+    }
+    if(rm!=15)r[rn]=at+increment;
+    break;}
+   case ARM_INS_VEXT:{
+    if(a.op_count!=4||a.operands[3].type!=ARM_OP_IMM)throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1),y=fpOperand(2);
+    unsigned lane=name.ends_with(".8")?1:name.ends_with(".16")?2:name.ends_with(".32")?4:name.ends_with(".64")?8:0;
+    if(!lane||(d.width!=8&&d.width!=16)||x.width!=d.width||y.width!=d.width||a.operands[3].imm<0||unsigned(a.operands[3].imm)>=d.width/lane)throw Unsupported{};
+    unsigned start=unsigned(a.operands[3].imm)*lane;std::array<uint8_t,16> result{};
+    for(unsigned i=0;i<d.width;++i){unsigned j=start+i;result[i]=uint8_t(j<d.width?fp.get(x.offset+j,1):fp.get(y.offset+j-d.width,1));}
+    for(unsigned i=0;i<d.width;++i)fp.put(d.offset+i,1,result[i]);
+    break;}
+   case ARM_INS_VZIP:case ARM_INS_VUZP:case ARM_INS_VTRN:{
+    if(a.op_count!=2)throw Unsupported{};
+    auto x=fpOperand(0),y=fpOperand(1);
+    unsigned lane=name.ends_with(".8")?1:name.ends_with(".16")?2:name.ends_with(".32")?4:0;
+    if(!lane||(x.width!=8&&x.width!=16)||x.width!=y.width||x.offset==y.offset)throw Unsupported{};
+    unsigned count=x.width/lane;std::array<uint64_t,32> result{};
+    auto get=[&](unsigned pos){return pos<count?fp.get(x.offset+pos*lane,lane):fp.get(y.offset+(pos-count)*lane,lane);};
+    for(unsigned i=0;i<count;++i){
+      if(id==ARM_INS_VZIP){result[2*i]=get(i);result[2*i+1]=get(count+i);}
+      else if(id==ARM_INS_VUZP){result[i]=get(2*i);result[count+i]=get(2*i+1);}
+      else{unsigned j=i&~1u;result[i]=get((i&1?count:0)+j);result[count+i]=get((i&1?count:0)+j+1);}
+    }
+    for(unsigned i=0;i<count;++i){fp.put(x.offset+i*lane,lane,result[i]);fp.put(y.offset+i*lane,lane,result[count+i]);}
+    break;}
+   case ARM_INS_VADD:case ARM_INS_VSUB:case ARM_INS_VMUL:case ARM_INS_VDIV:
+   case ARM_INS_VSQRT:case ARM_INS_VABS:case ARM_INS_VNEG:{
+    bool unary=id==ARM_INS_VSQRT||id==ARM_INS_VABS||id==ARM_INS_VNEG;
+    if(a.op_count!=(unary?2:3))throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1),y=unary?x:fpOperand(2);
+    if(d.width!=x.width||d.width!=y.width)throw Unsupported{};
+    for(unsigned i=0;i<a.op_count;++i)if(a.operands[i].neon_lane>=0)throw Unsupported{};
+    auto calc=[&](auto lhs,auto rhs){
+      using T=decltype(lhs);
+      switch(id){case ARM_INS_VADD:return T(lhs+rhs);case ARM_INS_VSUB:return T(lhs-rhs);case ARM_INS_VMUL:return T(lhs*rhs);case ARM_INS_VDIV:return T(lhs/rhs);case ARM_INS_VSQRT:return T(std::sqrt(lhs));case ARM_INS_VABS:return T(std::abs(lhs));default:return T(-lhs);}
+    };
+    bool scalar=d.width==4||(d.width==8&&a.vector_data==ARM_VECTORDATA_F64);
+    if(scalar){if(d.width==4)fp.scalar(d,calc(float(fp.scalar(x)),float(fp.scalar(y))));else fp.scalar(d,calc(fp.scalar(x),fp.scalar(y)));break;}
+    if(unary||id==ARM_INS_VDIV)throw Unsupported{};
+    unsigned lane=0;bool floats=a.vector_data==ARM_VECTORDATA_F32;
+    switch(a.vector_data){case ARM_VECTORDATA_I8:case ARM_VECTORDATA_S8:case ARM_VECTORDATA_U8:lane=1;break;
+      case ARM_VECTORDATA_I16:case ARM_VECTORDATA_S16:case ARM_VECTORDATA_U16:lane=2;break;
+      case ARM_VECTORDATA_I32:case ARM_VECTORDATA_S32:case ARM_VECTORDATA_U32:case ARM_VECTORDATA_F32:lane=4;break;
+      case ARM_VECTORDATA_I64:lane=8;break;default:throw Unsupported{};}
+    std::array<uint64_t,16> result{};
+    for(unsigned i=0;i<d.width;i+=lane){
+      auto l=fp.get(x.offset+i,lane),h=fp.get(y.offset+i,lane);
+      if(floats)result[i/lane]=std::bit_cast<uint32_t>(calc(std::bit_cast<float>(uint32_t(l)),std::bit_cast<float>(uint32_t(h))));
+      else result[i/lane]=id==ARM_INS_VADD?l+h:id==ARM_INS_VSUB?l-h:l*h;
+    }
+    for(unsigned i=0;i<d.width;i+=lane)fp.put(d.offset+i,lane,result[i/lane]);break;}
+   case ARM_INS_VLDR:case ARM_INS_VSTR:{
+    if(a.op_count!=2||a.operands[1].type!=ARM_OP_MEM||a.writeback)throw Unsupported{};
+    auto d=fpOperand(0);const auto& m=a.operands[1];
+    if((d.width!=4&&d.width!=8)||m.mem.index!=ARM_REG_INVALID||m.shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    auto rn=reg(m.mem.base);uint32_t origin=rr(rn);if(rn==15&&thumb)origin&=~3u;
+    uint32_t at=origin+uint32_t(m.mem.disp);
+    if(at&3)throw MemoryFault{};checked(at,d.width);
+    std::lock_guard lk(guest->memoryGuard);
+    for(unsigned i=0;i<d.width;i+=4){
+      if(id==ARM_INS_VLDR)fp.put(d.offset+i,4,rawRead(at+i,4));
+      else rawWrite(at+i,4,uint32_t(fp.get(d.offset+i,4)));
+    }break;}
+   case ARM_INS_VLDMIA:case ARM_INS_VLDMDB:case ARM_INS_VSTMIA:case ARM_INS_VSTMDB:{
+    // Decode the architectural register list; double transfers count words.
+    uint32_t w=raw32();
+    bool load=id==ARM_INS_VLDMIA||id==ARM_INS_VLDMDB,db=id==ARM_INS_VLDMDB||id==ARM_INS_VSTMDB;
+    bool wb=w&(1u<<21),p=w&(1u<<24),u=w&(1u<<23),d=w&(1u<<8);
+    unsigned rn=(w>>16)&15,vd=(w>>12)&15,hi=(w>>22)&1,words=w&255;
+    unsigned first=d?(vd+16*hi)*8:(2*vd+hi)*4,total=words*4;
+    if((w&0x0e000e00u)!=0x0c000a00u||rn==15||bool(w&(1u<<20))!=load||p!=db||u==db||
+       (db&&!wb)||!words||(d&&((words&1)||words>32))||(!d&&words>32)||first+total>(d?256u:128u))throw Unsupported{};
+    uint32_t orig=r[rn],at=db?orig-total:orig;
+    if(at&3)throw MemoryFault{};checked(at,total);
+    std::lock_guard lk(guest->memoryGuard);
+    for(unsigned i=0;i<total;i+=4){
+      if(load)fp.put(first+i,4,rawRead(at+i,4));
+      else rawWrite(at+i,4,uint32_t(fp.get(first+i,4)));
+    }
+    if(wb)r[rn]=db?at:orig+total;
+    break;}
+   case ARM_INS_VPUSH:case ARM_INS_VPOP:{
+    if(!a.op_count)throw Unsupported{};
+    std::array<FpReg,32> regs{};unsigned total=0;
+    if(a.op_count>regs.size())throw Unsupported{};
+    for(unsigned i=0;i<a.op_count;++i){
+      auto x=fpOperand(i);if((x.width!=4&&x.width!=8)||(i&&(x.width!=regs[i-1].width||x.offset!=regs[i-1].offset+x.width)))throw Unsupported{};
+      regs[i]=x;total+=x.width;
+    }
+    bool pop=id==ARM_INS_VPOP;uint32_t at=pop?r[13]:r[13]-total;
+    if(at&3)throw MemoryFault{};checked(at,total);
+    std::lock_guard lk(guest->memoryGuard);unsigned off=0;
+    for(unsigned i=0;i<a.op_count;++i)for(unsigned j=0;j<regs[i].width;j+=4,off+=4){
+      if(pop)fp.put(regs[i].offset+j,4,rawRead(at+off,4));
+      else rawWrite(at+off,4,uint32_t(fp.get(regs[i].offset+j,4)));
+    }
+    r[13]=pop?at+total:at;break;}
+   case ARM_INS_VCVT:{
+    if(a.op_count!=2||a.operands[0].neon_lane>=0||a.operands[1].neon_lane>=0)throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1);
+    auto toInt=[](double v,bool sign)->uint32_t{
+      if(std::isnan(v))return 0;
+      if(sign){if(v>=2147483648.0)return 0x7fffffffu;if(v<=-2147483648.0)return 0x80000000u;return uint32_t(int32_t(v));}
+      if(v<=0)return 0;if(v>=4294967296.0)return UINT32_MAX;return uint32_t(v);
+    };
+    switch(a.vector_data){
+      case ARM_VECTORDATA_F32S32:case ARM_VECTORDATA_F32U32:case ARM_VECTORDATA_F64S32:case ARM_VECTORDATA_F64U32:{
+        bool dbl=a.vector_data==ARM_VECTORDATA_F64S32||a.vector_data==ARM_VECTORDATA_F64U32;
+        bool sign=a.vector_data==ARM_VECTORDATA_F32S32||a.vector_data==ARM_VECTORDATA_F64S32;
+        if(dbl?(x.width!=4||d.width!=8):(d.width!=x.width))throw Unsupported{};
+        unsigned count=dbl?1:d.width/4;
+        for(unsigned i=0;i<count;++i){uint32_t v=uint32_t(fp.get(x.offset+4*i,4));double value=sign?double(std::bit_cast<int32_t>(v)):double(v);fp.scalar({d.offset+4*i,dbl?8u:4u},value);}
+        break;}
+      case ARM_VECTORDATA_S32F32:case ARM_VECTORDATA_U32F32:case ARM_VECTORDATA_S32F64:case ARM_VECTORDATA_U32F64:{
+        bool dbl=a.vector_data==ARM_VECTORDATA_S32F64||a.vector_data==ARM_VECTORDATA_U32F64;
+        bool sign=a.vector_data==ARM_VECTORDATA_S32F32||a.vector_data==ARM_VECTORDATA_S32F64;
+        if(dbl?(d.width!=4||x.width!=8):(d.width!=x.width))throw Unsupported{};
+        for(unsigned i=0;i<d.width/4;++i)fp.put(d.offset+4*i,4,toInt(fp.scalar({x.offset+4*i,dbl?8u:4u}),sign));
+        break;}
+      case ARM_VECTORDATA_F32F64:if(d.width!=4||x.width!=8)throw Unsupported{};fp.scalar(d,fp.scalar(x));break;
+      case ARM_VECTORDATA_F64F32:if(d.width!=8||x.width!=4)throw Unsupported{};fp.scalar(d,fp.scalar(x));break;
+      default:throw Unsupported{};
+    }break;}
+   case ARM_INS_VCMP:case ARM_INS_VCMPE:{
+    if(a.op_count!=2)throw Unsupported{};
+    auto d=fpOperand(0);if(d.width!=4&&d.width!=8)throw Unsupported{};
+    double lhs=fp.scalar(d),rhs=0;
+    if(a.operands[1].type==ARM_OP_REG){auto x=fpOperand(1);if(x.width!=d.width)throw Unsupported{};rhs=fp.scalar(x);}
+    else if(a.operands[1].type!=ARM_OP_FP||a.operands[1].fp!=0)throw Unsupported{};
+    uint32_t flags=std::isnan(lhs)||std::isnan(rhs)?0x30000000u:lhs==rhs?0x60000000u:lhs<rhs?0x80000000u:0x20000000u;
+    fp.fpscr=(fp.fpscr&0x0fffffffu)|flags;break;}
+   case ARM_INS_VMRS:case ARM_INS_FMSTAT:{
+    uint32_t w=raw32();if((w&0x0fff0fffu)!=0x0ef10a10u)throw Unsupported{};
+    unsigned rt=(w>>12)&15;
+    if(rt==15){n=fp.fpscr>>31;z=(fp.fpscr>>30)&1;c=(fp.fpscr>>29)&1;v=(fp.fpscr>>28)&1;}
+    else r[rt]=fp.fpscr;break;}
    case ARM_INS_MRC:{
     if(ins.size!=4)throw Unsupported{};
     uint32_t raw=uint32_t(ins.bytes[0])|(uint32_t(ins.bytes[1])<<8)|(uint32_t(ins.bytes[2])<<16)|(uint32_t(ins.bytes[3])<<24);
@@ -196,7 +480,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
       bool success=reserved&&reservedAddress==at&&reservedEpoch==guest->storeEpoch[bucket(at)]&&rawRead(at,4)==reservedValue;
       clearExclusive();if(success)rawWrite(at,4,r[rt]);r[rd]=success?0:1;
     }break;}
-   case ARM_INS_NOP:break;
+   // Architectural prefetch hints need no memory access or visible CPU state change.
+   case ARM_INS_PLD:case ARM_INS_PLI:case ARM_INS_NOP:break;
    case ARM_INS_DMB:std::atomic_thread_fence(std::memory_order_seq_cst);break;
    case ARM_INS_BKPT:return finish(-9);
    case ARM_INS_TBB:case ARM_INS_TBH:{
