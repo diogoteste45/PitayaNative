@@ -187,7 +187,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
-  if(!insideIt&&id==ARM_INS_CLREX)cc=ARM_CC_AL;
+  if(!insideIt&&(id==ARM_INS_CLREX||id==ARM_INS_PLD||id==ARM_INS_PLI))cc=ARM_CC_AL;
   if(!insideIt&&thumb&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
@@ -427,7 +427,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
       bool success=reserved&&reservedAddress==at&&reservedEpoch==guest->storeEpoch[bucket(at)]&&rawRead(at,4)==reservedValue;
       clearExclusive();if(success)rawWrite(at,4,r[rt]);r[rd]=success?0:1;
     }break;}
-   case ARM_INS_NOP:break;
+   // Architectural prefetch hints need no memory access or visible CPU state change.
+   case ARM_INS_PLD:case ARM_INS_PLI:case ARM_INS_NOP:break;
    case ARM_INS_DMB:std::atomic_thread_fence(std::memory_order_seq_cst);break;
    case ARM_INS_BKPT:return finish(-9);
    case ARM_INS_TBB:case ARM_INS_TBH:{
