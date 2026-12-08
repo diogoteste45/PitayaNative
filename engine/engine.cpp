@@ -53,13 +53,15 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
   return "ERROR: "+reason;
  }
 }
-std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==3)return diagnostics.fault_text();if(kind==2){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/"compatibility.txt";std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
+std::string diagnostic_snapshot(unsigned kind){if(kind==0)return diagnostics.modules_text();if(kind==1)return diagnostics.hle_text();if(kind==3)return diagnostics.fault_text();if(kind==2||kind==4||kind==5){std::lock_guard guard(lock);if(logFile.empty())return {};auto path=logFile.parent_path()/(kind==4?"last-performance.txt":kind==5?"last-vulkan.txt":"compatibility.txt");std::error_code ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>4*1024*1024)return {};std::ifstream in(path);return std::string(std::istreambuf_iterator<char>(in),{});}return {};}
 std::filesystem::path cache_path(){std::lock_guard guard(lock);return logFile.empty()?std::filesystem::path{}:logFile.parent_path()/"pitaya-vk.cache";}
 void log(const std::string& message){
   std::lock_guard guard(lock);
   if(!logFile.empty()){
     std::error_code ec;auto size=std::filesystem::file_size(logFile,ec);
     if(!ec && size>1024*1024){std::ofstream reset(logFile,std::ios::trunc);}
+    if(message.starts_with("[PERF] ")){std::ofstream last(logFile.parent_path()/"last-performance.txt",std::ios::trunc);last<<message<<'\n';}
+    if(message.starts_with("[Vulkan] loader=")){std::ofstream last(logFile.parent_path()/"last-vulkan.txt",std::ios::trunc);last<<message<<'\n';}
     std::ofstream f(logFile,std::ios::app);f<<message<<'\n';
   }
 #ifdef __ANDROID__
