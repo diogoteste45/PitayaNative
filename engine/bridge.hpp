@@ -12,6 +12,9 @@ struct Bridge {
   std::function<void(const std::string&)> fault;
   int execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t start=0);
   static thread_local uint32_t threadLastNid,threadLastLibrary;
+  // Module start is invoked as a synchronous guest call. A real successful
+  // exit of its module-start thread completes it, not the guest process.
+  static bool initializer_completed(int status,uint32_t result){return !result&&(status==0||(status==2&&threadLastLibrary==0x5e8d0e22u&&threadLastNid==0x0c8a38e1u));}
   hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
   std::atomic<uint32_t> lastNid=0,lastLibrary=0;

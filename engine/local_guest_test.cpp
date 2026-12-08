@@ -61,6 +61,8 @@ int main(){
  m.image.regions.push_back({0x11100,5,{0x06,0x00,0xa0,0xe8,0x18,0x00,0x30,0xe9,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
+ m.image.regions.push_back({0x11200,5,{0,0,0,0}});
+ m.symbols.push_back({0x5e8d0e22,0x0c8a38e1,0x11200,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
  Nid guard{0xcae9ace6,0x93b8aa67,0xc000,true,true};guard.dataRefsValid=true;guard.dataRefs={{0xc000,2,0}};m.symbols.push_back(guard);
  m.image.regions.push_back({0xd000,6,std::vector<uint8_t>(4)});
@@ -104,6 +106,12 @@ int main(){
  if(b.execute(regs,&flags,64,0x11001)||regs[0]!=ptr+4||regs[2]!=regs[1]||readWord(ptr)!=regs[1]||flags!=0x20000000)return 54;
  regs[0]=ptr;regs[1]=0x12345678;regs[2]=0xaabbccdd;
  if(b.execute(regs,&flags,64,0x11100)||regs[0]!=ptr||regs[3]!=regs[1]||regs[4]!=regs[2]||readWord(ptr+4)!=regs[2])return 55;}
+ {uint32_t regs[16]{},flags=0;regs[14]=0xffffffffu;
+ auto status=b.execute(regs,&flags,64,0x11200);
+ if(status!=2||!Bridge::initializer_completed(status,regs[0]))return 56;
+ regs[0]=3;status=b.execute(regs,&flags,64,0x11200);
+ if(status!=2||Bridge::initializer_completed(status,regs[0])||Bridge::initializer_completed(1,0))return 57;
+ if(b.execute(regs,&flags,64,0x5000)!=-6||Bridge::initializer_completed(2,0))return 58;}
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

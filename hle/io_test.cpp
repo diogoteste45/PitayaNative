@@ -28,6 +28,11 @@ int main(){
  if(call(0x890BDC39,{tm,seconds,ticks})||read32(seconds)!=951782460||read32(tm)!=0||read32(tm+4)!=1)return 69;
  auto src=put("abc");if(uint32_t(call(0xC458D60A,{buf,src,8}))!=buf||read32(buf)!=0x00636261u||read32(buf+4))return 65;
  if(uint32_t(call(0x2E3B02A1,{buf,src,3}))!=buf||read32(buf)!=0x00636261u)return 66;
+ auto input=call(0xC1727F59,{}),output=call(0xE5AA625C,{}),error=call(0xFA5E3ADA,{});
+ if(input<=0||output<=0||error<=0||input==output||output==error||input==error)return 70;
+ if(call(0xFDB32293,{uint32_t(input),buf,8})||call(0x34EFD876,{uint32_t(output),src,3})!=3||call(0x34EFD876,{uint32_t(error),src,2})!=2||k.stdio_snapshot(1)!="abc"||k.stdio_snapshot(2)!="ab")return 71;
+ if(k.seek(output,0,0)!=int32_t(0x8001001du)||call(0x34EFD876,{uint32_t(input),src,3})!=int32_t(0x80010009u))return 72;
+ if(call(0xC70B8886,{uint32_t(output)})||call(0x34EFD876,{uint32_t(output),src,3})!=int32_t(0x80010009u))return 73;
  auto fd=call(0x6C60AC61,{path,1,0});if(fd<1)return 1;
  if(call(0xFDB32293,{uint32_t(fd),buf,16})!=6)return 2;
  auto b=k.memory.view(buf,6);if(std::string(b.begin(),b.end())!="pitaya")return 3;

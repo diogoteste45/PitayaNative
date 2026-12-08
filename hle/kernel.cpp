@@ -50,6 +50,7 @@ void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path)
 }
 int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  if(whence>2)return io_error(EINVAL);
+ if(id>=stdioBase&&id<stdioBase+3){std::lock_guard lk(guard);return io_error(stdioOpen[id-stdioBase]?ESPIPE:EBADF);}
  try{auto f=get(files,id);std::lock_guard g(f->lock);
    auto value=::lseek64(f->fd,offset,int(whence));return value<0?io_error(errno):value;
  }catch(...){return io_error(EBADF);}
@@ -70,6 +71,10 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     });
   };
   bind_lwmutex();
+  auto stdio=[this](unsigned stream)->int32_t{std::lock_guard lk(guard);return stdioOpen[stream]?int32_t(stdioBase+stream):io_error(EBADF);};
+  bind(0xC1727F59,"sceKernelGetStdin",0,[stdio](auto){return stdio(0);});
+  bind(0xE5AA625C,"sceKernelGetStdout",0,[stdio](auto){return stdio(1);});
+  bind(0xFA5E3ADA,"sceKernelGetStderr",0,[stdio](auto){return stdio(2);});
   // Only default options/attributes are supported. Nondefault modes fail explicitly.
   bind(0x0D76458E,"_sceKernelCreateSema",5,[this](auto a){if(a[1]||a[4])return unsupported;return int32_t(insert(semas,std::make_shared<Semaphore>(a[2],a[3])));});
   bind(0xE6B761D1,"sceKernelSignalSema",2,[this](auto a){return get(semas,a[0])->signal(a[1])?0:unsupported;});
@@ -227,7 +232,9 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   };
   bind(0xCC67B6FD,"_sceIoOpen",3,open);bind(0x6C60AC61,"sceIoOpen",3,open);
   auto read=[this](auto a)->int32_t{
-    if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    if(a[2]>16*1024*1024)return io_error(EINVAL);
+    if(a[0]>=stdioBase&&a[0]<stdioBase+3){std::lock_guard lk(guard);if(a[0]!=stdioBase||!stdioOpen[0])return io_error(EBADF);if(a[2])memory.view(a[1],a[2]);return 0;} // detached guest stdin is EOF
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
     auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::read(f->fd,dest.data(),dest.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0xFDB32293,"sceIoRead",3,read);bind(0x713523E1,"sceIoRead2",3,read);
@@ -268,14 +275,32 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(!S_ISREG(st.st_mode))return io_error(EINVAL);
     fill_host_stat(out,st);return 0;
   });
-  auto write=[this](auto a)->int32_t{
-    if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+  auto write=[this,logger](auto a)->int32_t{
+    if(a[2]>16*1024*1024)return io_error(EINVAL);
+    if(a[0]>=stdioBase&&a[0]<stdioBase+3){
+      unsigned stream=a[0]-stdioBase;if(!stream)return io_error(EBADF);
+      std::string preview;
+      {std::lock_guard lk(guard);if(!stdioOpen[stream])return io_error(EBADF);if(!a[2])return 0;
+       auto src=memory.view(a[1],a[2]);auto& out=stdioOutput[stream-1];
+       constexpr size_t maxHistory=65536;size_t n=std::min(src.size(),maxHistory);
+       if(out.size()+n>maxHistory)out.erase(0,out.size()+n-maxHistory);
+       out.append(reinterpret_cast<const char*>(src.data()+src.size()-n),n);
+       if(logger){size_t count=std::min<size_t>(src.size(),1024);preview.reserve(count);for(size_t i=0;i<count;++i){auto c=src[i];preview.push_back(c>=32&&c<127?char(c):' ');}}
+      }
+      if(logger&&!preview.empty())logger(std::string(stream==1?"[GUEST stdout] ":"[GUEST stderr] ")+preview);
+      return int32_t(a[2]);
+    }
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
     auto src=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::write(f->fd,src.data(),src.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0x34EFD876,"sceIoWrite",3,write);bind(0x11FED231,"sceIoWrite2",3,write);
   bind(0x49252B9B,"sceIoLseek32",3,[this](auto a)->int32_t{auto n=seek(a[0],int32_t(a[1]),a[2]);return n>INT32_MAX?io_error(EOVERFLOW):int32_t(n);});
-  bind(0xC70B8886,"sceIoClose",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
-  bind(0xF5C6F098,"sceIoClose2",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
+  auto close=[this](auto a)->int32_t{
+    if(a[0]>=stdioBase&&a[0]<stdioBase+3){std::lock_guard lk(guard);auto& open=stdioOpen[a[0]-stdioBase];if(!open)return io_error(EBADF);open=false;return 0;}
+    return remove(files,a[0])?io_error(EBADF):0;
+  };
+  bind(0xC70B8886,"sceIoClose",1,close);
+  bind(0xF5C6F098,"sceIoClose2",1,close);
   auto dopen=[this](auto a)->int32_t{
     if(!filesystem)return io_error(EINVAL);auto dir=std::make_shared<Directory>();auto guest=guest_string(a[0]);
     if(filesystem->external_app()&&filesystem->is_app(guest)){

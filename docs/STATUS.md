@@ -221,3 +221,6 @@ Add UTC guest tm conversion (9 ABI words), normalized mktime with 32/64-bit outp
 
 ### Memory instruction batch
 The physical diagnostic's static CFG had a remaining Thumb STR at 0x8136a9e4. Add T32 immediate-8 writeback decode shared by local and AOT paths (pre/post, add/subtract, byte/half/word and signed loads), and local LDM/STM addressing modes with validated register lists and full bounds. Original synthetic fixtures verify decrementing store/incrementing load and multiple transfers. No claim that this closes all runtime instruction gaps; fresh device diagnostics required.
+
+### Libc startup preflight — standard streams and lifecycle
+Private static inspection of the provided plaintext libc initializer identifies calls to GetStdin/GetStdout/GetStderr and an explicit sceKernelExitThread(0) on normal module-start completion. Add actual per-guest virtual stream handles: detached stdin EOF, bounded stdout/stderr capture with diagnostic preview, close and nonseekable behavior. Module-start accepts successful real thread exit (only matching library/NID, status 2 and return 0), preserving nonzero exits and guest faults as failures. Both local and AOT initializer loops use this rule. Synthetic tests verify stream data and actual import dispatch. No original game bytes committed. This addresses two likely upcoming blockers, not a device confirmation of 7/7.
