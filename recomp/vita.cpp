@@ -3,6 +3,8 @@
 #include <bit>
 #include <map>
 #include <tuple>
+#include <sstream>
+#include <iomanip>
 #include <fstream>
 #include <stdexcept>
 #include <zlib.h>
@@ -207,7 +209,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
        if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
        s.base=uint32_t(addr);s.mapped=true;
        for(auto& r:result.image.regions)if(addr<r.base+uint64_t(r.data.size())&&r.base<addr+s.memSize)throw std::runtime_error("SCE overlapping load regions");
-       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes)});
+       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes),i});
        next=(addr+s.memSize+4095)&~4095ULL;
      }
    }
@@ -304,7 +306,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
          result.tlsExports.push_back({lib,nid,offset});
        }
      }
-     for(size_t j=first;j<result.symbols.size();++j)result.symbols[j].version=uint16_t(r(0)>>16);
+     for(size_t j=first;j<result.symbols.size();++j){auto& symbol=result.symbols[j];symbol.version=uint16_t(r(0)>>16);symbol.tableOffset=off;symbol.exportIndex=uint32_t(j-first);}
      off+=size;
    }
  };
@@ -344,13 +346,34 @@ VitaModule load_module_group(const std::filesystem::path& input,const std::files
  }
  return link_modules(std::move(modules));
 }
+std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex){
+ if(symbol.imported||!symbol.library)return {};
+ uint32_t address=symbol.variable?symbol.address:symbol.address&~1u;
+ const Region* region=nullptr;size_t ri=0;
+ for(size_t i=0;i<module.image.regions.size();++i){const auto& x=module.image.regions[i];if(address>=x.base&&uint64_t(address)-x.base<x.data.size()){region=&x;ri=i;break;}}
+ const char* rule=nullptr;unsigned width=symbol.variable?1u:(symbol.address&1u)?2u:4u;
+ if(!symbol.address)rule="zero_address";
+ else if(!region)rule="outside_mapped_segment";
+ else if(!symbol.variable&&!(region->flags&1))rule="non_executable_segment";
+ else if(!symbol.variable&&!(symbol.address&1u)&&(address&3u))rule="arm_misaligned";
+ else if(uint64_t(address)-region->base+width>region->data.size())rule="truncated_entry";
+ if(!rule)return {};
+ std::ostringstream out;
+ out<<(symbol.variable?"invalid data export":"invalid function export")<<" module #"<<ordinal<<" module_type="<<(ordinal?"suprx":"main")
+ <<" symbol_index="<<symbolIndex<<" export_index="<<symbol.exportIndex<<" table_offset="<<symbol.tableOffset
+ <<" library="<<symbol.library<<" nid="<<symbol.nid<<" raw_address="<<symbol.address<<" normalized_address="<<address
+ <<" segment_index="<<(region?(region->segmentIndex!=UINT32_MAX?region->segmentIndex:uint32_t(ri)):UINT32_MAX)
+ <<" segment_flags="<<(region?region->flags:0)<<" segment_base="<<(region?region->base:0)
+ <<" segment_size="<<(region?region->data.size():0)<<" mode="<<(symbol.variable?"data":symbol.address&1u?"thumb":"arm")<<" rule="<<rule;
+ return out.str();
+}
 VitaModule link_modules(std::vector<VitaModule> modules){
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
- if(modules.size()==1&&std::none_of(modules[0].symbols.begin(),modules[0].symbols.end(),[](const Nid& n){return n.imported&&n.variable;}))return std::move(modules.front());
+ if(modules.size()==1&&modules[0].symbols.empty())return std::move(modules.front());
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::tuple<uint32_t,uint32_t,bool>;
- struct Export {uint32_t address;size_t owner;uint16_t version;};
+ struct Export {uint32_t address;size_t owner;uint16_t version;std::string issue;};
  std::map<Key,std::vector<Export>> exports;
  std::vector<std::vector<size_t>> dependencies(modules.size());
  std::vector<size_t> owners;
@@ -374,8 +397,14 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      result.tlsExports.push_back(x);++result.tlsExportCount;
    }
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
-   for(auto& n:m.symbols){
-     if(n.library&&!n.imported){if(n.variable){m.image.at(n.address,1);}else if(!executable(n.address))throw std::runtime_error("invalid function export");auto& choices=exports[{n.library,n.nid,n.variable}];if(std::none_of(choices.begin(),choices.end(),[&](auto e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version});}
+   for(size_t si=0;si<m.symbols.size();++si){
+     auto& n=m.symbols[si];
+     if(n.library&&!n.imported){
+       auto issue=export_issue(m,n,i,si);
+       if(!issue.empty()){n.exportUnavailable=true;if(result.exportIssues.size()<128)result.exportIssues.push_back(issue);}
+       auto& choices=exports[{n.library,n.nid,n.variable}];
+       if(std::none_of(choices.begin(),choices.end(),[&](const auto& e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version,std::move(issue)});
+     }
      if(n.imported&&!n.variable&&!executable(n.address))throw std::runtime_error("import stub outside module code");
      result.symbols.push_back(n);owners.push_back(i);
    }
@@ -395,7 +424,8 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      auto choices=it->second;
      if(n.version){std::vector<Export> exact;for(auto e:choices)if(e.version==n.version)exact.push_back(e);if(!exact.empty())choices=std::move(exact);}
      if(choices.size()!=1)throw std::runtime_error("module #"+std::to_string(owners[i])+": ambiguous library/NID export");
-     auto selected=choices.front();n.target=selected.address;
+     auto selected=choices.front();if(!selected.issue.empty())throw std::runtime_error(selected.issue);
+     n.target=selected.address;
      if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
    }else if(n.variable&&n.library==0xcae9ace6u&&n.nid==0x93b8aa67u){
      if(!result.stackGuardAddress){

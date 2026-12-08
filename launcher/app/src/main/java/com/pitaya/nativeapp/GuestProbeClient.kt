@@ -12,7 +12,7 @@ object GuestProbeClient {
     const val DONE=10
     const val FAILED=11
     data class Result(val outcome:String,val report:String)
-    private val snapshotPattern=Regex("status=-5 thread=1 pc=0x[0-9a-f]+ library=0x[0-9a-f]+ nid=0x[0-9a-f]+ flags=0x[0-9a-f]+ r0=0x[0-9a-f]+ r1=0x[0-9a-f]+ r2=0x[0-9a-f]+ r3=0x[0-9a-f]+ sp=0x[0-9a-f]+ lr=0x[0-9a-f]+")
+    private val snapshotPattern=Regex("status=-5 thread=1 pc=0x[0-9a-f]+ library=0x[0-9a-f]+ nid=0x[0-9a-f]+ flags=0x[0-9a-f]+ r0=0x[0-9a-f]+ r1=0x[0-9a-f]+ r2=0x[0-9a-f]+ r3=0x[0-9a-f]+ r4=0x[0-9a-f]+ r5=0x[0-9a-f]+ r6=0x[0-9a-f]+ r7=0x[0-9a-f]+ r8=0x[0-9a-f]+ r9=0x[0-9a-f]+ r10=0x[0-9a-f]+ r11=0x[0-9a-f]+ r12=0x[0-9a-f]+ sp=0x[0-9a-f]+ lr=0x[0-9a-f]+")
     internal fun validSnapshot(value:String)=value.length<=512 && snapshotPattern.matches(value)
     internal fun writeFile(file:File,text:String){
         val atomic=AtomicFile(file);val out=atomic.startWrite()
