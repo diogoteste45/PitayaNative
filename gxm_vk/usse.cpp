@@ -1,4 +1,5 @@
 #include "usse.hpp"
+#include "secondary_ir.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -287,6 +288,10 @@ static std::optional<Swizzle> sampled_pack_flow(const Program& p){
  return decode_output_pack(p.primary.back(),2);
 }
 bool texture_fragment(const Program& p){
+ if(!p.secondary.empty()){
+   Program primary=p;primary.secondary.clear();primary.literals.clear();
+   return bool(color_math_flow(primary));
+ }
  if(sampled_pack_flow(p))return true;
  if(color_math_flow(p))return true;
  if(alpha_test_flow(p))return true;
@@ -318,6 +323,17 @@ static std::vector<uint32_t> uniform_color_shader(const Swizzle& lanes){
  s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});value=apply_swizzle(s,vec,value,lanes);s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
 }
 static std::vector<uint32_t> translate_impl(const Program& p){
+ if(!p.secondary.empty()){
+   if(!(p.flags&1)||p.defaultUniformBase!=0||(p.defaultUniformWords!=4&&p.defaultUniformWords!=8))
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+   (void)prepare_secondary_uniforms(p);
+   // These primary profiles read only the declared default SA float4 rows.
+   // The secondary plan computes their values once per draw, not per pixel.
+   Program primary=p;primary.secondary.clear();primary.literals.clear();
+   if(auto math=color_math_flow(primary))return texture_shader(true,false,math->alpha,math);
+   if(auto lanes=uniform_color_flow(primary))return uniform_color_shader(*lanes);
+   throw UsseContextUnsupported(UsseContext::secondary_program);
+ }
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
  if(position3_vertex(p))return texture_shader(false,false,{},{},{},true);
