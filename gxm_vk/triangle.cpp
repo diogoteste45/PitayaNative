@@ -26,8 +26,9 @@ struct Triangle::Impl : VulkanDispatch {
   VkSwapchainKHR swap{};VkRenderPass pass{};VkPipelineLayout layout{};VkPipeline pipeline{};VkPipelineCache cache{};
   VkShaderModule vs{},fs{};VkCommandPool pool{};VkCommandBuffer cmd{};VkSemaphore acquired{},finished{};
   VkImage texture{};VkDeviceMemory textureMemory{};VkImageView textureView{};VkSampler sampler{};VkDescriptorSetLayout setLayout{};VkDescriptorPool descriptors{};VkDescriptorSet set{};bool uploaded=false;
+  VkImage texture1{};VkDeviceMemory textureMemory1{};VkImageView textureView1{};VkSampler sampler1{};bool uploaded1=false;
   struct UploadSlot {VkBuffer buffer{};VkDeviceMemory memory{};VkCommandBuffer command{};VkFence fence{};bool submitted=false;};
-  std::array<UploadSlot,3> uploads{};VkCommandPool uploadPool{};size_t uploadCursor=0;bool framebufferReadback=false;
+  std::array<UploadSlot,4> uploads{};VkCommandPool uploadPool{};size_t uploadCursor=0;bool framebufferReadback=false;
   bool readback_enabled()const{return sampled()||framebufferReadback;}
   std::filesystem::path cachePath;
   std::string deviceInfo;
@@ -94,6 +95,7 @@ struct Triangle::Impl : VulkanDispatch {
       if(descriptors)vkDestroyDescriptorPool(device,descriptors,nullptr);
       if(layout)vkDestroyPipelineLayout(device,layout,nullptr);
       if(setLayout)vkDestroyDescriptorSetLayout(device,setLayout,nullptr);
+      if(sampler1)vkDestroySampler(device,sampler1,nullptr);if(textureView1)vkDestroyImageView(device,textureView1,nullptr);if(texture1)vkDestroyImage(device,texture1,nullptr);if(textureMemory1)vkFreeMemory(device,textureMemory1,nullptr);
       if(sampler)vkDestroySampler(device,sampler,nullptr);
       if(textureView)vkDestroyImageView(device,textureView,nullptr);
       if(texture)vkDestroyImage(device,texture,nullptr);
@@ -127,7 +129,7 @@ struct Triangle::Impl : VulkanDispatch {
     check(vkAllocateMemory(device,&a,nullptr,&mem),"GXM buffer memory");check(vkBindBufferMemory(device,buf,mem,0),"GXM buffer bind");
     void* mapped=nullptr;check(vkMapMemory(device,mem,0,size,0,&mapped),"GXM map");std::memcpy(mapped,data,size);vkUnmapMemory(device,mem);
   }
-  void initTexture(){
+  void initSampledImage(VkImage& texture,VkDeviceMemory& textureMemory,VkImageView& textureView,VkSampler& sampler,uint32_t texWidth,uint32_t texHeight,uint32_t minFilter,uint32_t magFilter,uint32_t uAddr,uint32_t vAddr){
     VkMemoryRequirements req{};
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};im.imageType=VK_IMAGE_TYPE_2D;im.format=VK_FORMAT_R8G8B8A8_UNORM;im.extent={texWidth,texHeight,1};im.mipLevels=1;im.arrayLayers=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.tiling=VK_IMAGE_TILING_OPTIMAL;im.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;im.sharingMode=VK_SHARING_MODE_EXCLUSIVE;im.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
@@ -137,25 +139,34 @@ struct Triangle::Impl : VulkanDispatch {
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=texture;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=im.format;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     check(vkCreateImageView(device,&vi,nullptr,&textureView),"texture view");
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};si.magFilter=si.minFilter=VK_FILTER_NEAREST;si.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT;si.maxLod=0;
-    if(sampled()){auto wrap=[](uint32_t x){return x==0?VK_SAMPLER_ADDRESS_MODE_REPEAT:x==1?VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT:VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;};si.minFilter=guestDraw.minFilter?VK_FILTER_LINEAR:VK_FILTER_NEAREST;si.magFilter=guestDraw.magFilter?VK_FILTER_LINEAR:VK_FILTER_NEAREST;si.addressModeU=wrap(guestDraw.uAddr);si.addressModeV=wrap(guestDraw.vAddr);}
+    auto wrap=[](uint32_t x){return x==0?VK_SAMPLER_ADDRESS_MODE_REPEAT:x==1?VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT:VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;};si.minFilter=minFilter?VK_FILTER_LINEAR:VK_FILTER_NEAREST;si.magFilter=magFilter?VK_FILTER_LINEAR:VK_FILTER_NEAREST;si.addressModeU=wrap(uAddr);si.addressModeV=wrap(vAddr);
     check(vkCreateSampler(device,&si,nullptr,&sampler),"texture sampler");
-    VkDescriptorSetLayoutBinding binding{};binding.binding=0;binding.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;binding.descriptorCount=1;binding.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};li.bindingCount=1;li.pBindings=&binding;
+  }
+  void initTexture(){
+    initSampledImage(texture,textureMemory,textureView,sampler,texWidth,texHeight,sampled()?guestDraw.minFilter:0,sampled()?guestDraw.magFilter:0,sampled()?guestDraw.uAddr:0,sampled()?guestDraw.vAddr:0);
+    const auto& t=guestDraw.texture1;bool dual=sampled()&&!t.rgba.empty();
+    if(dual)initSampledImage(texture1,textureMemory1,textureView1,sampler1,t.width,t.height,t.minFilter,t.magFilter,t.uAddr,t.vAddr);
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    for(unsigned i=0;i<2;++i){bindings[i].binding=i;bindings[i].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;bindings[i].descriptorCount=1;bindings[i].stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;}
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};li.bindingCount=dual?2:1;li.pBindings=bindings;
     check(vkCreateDescriptorSetLayout(device,&li,nullptr,&setLayout),"texture layout");
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1};
+    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,dual?2u:1u};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pi.maxSets=1;pi.poolSizeCount=1;pi.pPoolSizes=&poolSize;
     check(vkCreateDescriptorPool(device,&pi,nullptr,&descriptors),"descriptor pool");
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=descriptors;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout;
     check(vkAllocateDescriptorSets(device,&ai,&set),"descriptor set");
     VkDescriptorImageInfo info{sampler,textureView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};write.dstSet=set;write.dstBinding=0;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&info;vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+    if(dual){VkDescriptorImageInfo info1{sampler1,textureView1,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};write.dstBinding=1;write.pImageInfo=&info1;vkUpdateDescriptorSets(device,1,&write,0,nullptr);}
   }
   // A bounded transfer ring. Queue ordering + image barriers protect the
   // image; each staging allocation is reused only after its own submission fence.
-  void submitTexture(std::span<const uint8_t> pixels){
+  void submitTexture(std::span<const uint8_t> pixels,bool second=false){
+    auto texture=second?texture1:this->texture;auto& uploaded=second?uploaded1:this->uploaded;
+    auto texWidth=second?guestDraw.texture1.width:this->texWidth;auto texHeight=second?guestDraw.texture1.height:this->texHeight;
     auto started=Clock::now();
     if(!texture||!uploadPool||pixels.size()!=size_t(texWidth)*texHeight*4)throw std::runtime_error("invalid texture upload");
-    auto& slot=uploads[uploadCursor++%uploads.size()];
+    auto& slot=second?uploads[3]:uploads[uploadCursor++%3];
     if(slot.submitted){check(vkWaitForFences(device,1,&slot.fence,VK_TRUE,5000000000ULL),"texture staging fence");slot.submitted=false;}
     if(!slot.buffer){
       hostBuffer(slot.buffer,slot.memory,pixels.data(),pixels.size(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -409,7 +420,7 @@ struct Triangle::Impl : VulkanDispatch {
     VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cp.queueFamilyIndex=family;cp.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;check(vkCreateCommandPool(device,&cp,nullptr,&pool),"command pool");
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=pool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&ca,&cmd),"command buffer");
     VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};check(vkCreateSemaphore(device,&sem,nullptr,&acquired),"acquire semaphore");check(vkCreateSemaphore(device,&sem,nullptr,&finished),"present semaphore");
-    if(texture){check(vkCreateCommandPool(device,&cp,nullptr,&uploadPool),"texture upload pool");const uint8_t pixels[]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};if(guestPixels.empty())submitTexture(pixels);else submitTexture(guestPixels);}
+    if(texture){check(vkCreateCommandPool(device,&cp,nullptr,&uploadPool),"texture upload pool");const uint8_t pixels[]={255,255,255,255,90,110,125,255,90,110,125,255,255,255,255,255};if(guestPixels.empty())submitTexture(pixels);else submitTexture(guestPixels);if(texture1)submitTexture(guestDraw.texture1.rgba,true);}
   }
   template<class Setup> static std::unique_ptr<Impl> create(ANativeWindow* w,const std::filesystem::path& driver,Setup setup){
     auto make=[&](const std::filesystem::path& selected){auto p=std::make_unique<Impl>();auto started=Clock::now();setup(*p,!selected.empty());p->init(w,selected);p->initUs=microseconds(started);return p;};
@@ -468,6 +479,7 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw
  if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24&&draw.stride!=20&&!(draw.matrixEnabled&&draw.stride==28))||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
  if(draw.fragmentUniformBytes!=0&&draw.fragmentUniformBytes!=16&&draw.fragmentUniformBytes!=32)throw std::runtime_error("invalid fragment uniform size");
  if(!draw.texRgba.empty()&&((draw.stride!=24&&draw.stride!=20)||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
+ const auto& t=draw.texture1;if(!t.rgba.empty()&&(draw.texRgba.empty()||!t.width||!t.height||t.width>4096||t.height>4096||t.rgba.size()!=size_t(t.width)*t.height*4))throw std::runtime_error("invalid second GXM texture");
  p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;s.fsr=fsr;if(preserve)s.guestDraw=draw;else s.guestDraw=std::move(draw);if(!s.guestDraw.texRgba.empty()){s.texWidth=s.guestDraw.texWidth;s.texHeight=s.guestDraw.texHeight;s.guestPixels=s.guestDraw.texRgba;}});
 }
 Triangle::~Triangle()=default;
