@@ -30,5 +30,7 @@ struct Draw {
  Blend blend{};
  uint32_t fragmentUniformBytes=0;
  std::array<float,8> fragmentUniform{};
+ struct AdditionalTexture {uint32_t width=0,height=0,minFilter=0,magFilter=0,uAddr=2,vAddr=2;std::vector<uint8_t> rgba;};
+ AdditionalTexture texture1;
 };
 }
