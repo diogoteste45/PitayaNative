@@ -218,12 +218,22 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  }
  for(size_t i=0;i<segs.size();++i)if(segs[i].type==0x60000000){try{relocate(result.image,segs,segs[i].bytes);}catch(const std::exception& e){throw std::runtime_error("segment #"+std::to_string(i)+": "+e.what());}}
  auto encoded=u(elf,24),index=encoded>>30,offset=encoded&0x3fffffffu;
- if(index>=segs.size()||!segs[index].mapped||offset>segs[index].memSize||92>segs[index].memSize-offset)throw std::runtime_error("bad module info");
+ if(index>=segs.size()||!segs[index].mapped||offset>segs[index].memSize||56>segs[index].memSize-offset)throw std::runtime_error("bad module info");
  auto base=segs[index].base,mi=add(base,offset);auto& m=result.image;
  auto field=[&](uint32_t pos){return m.read32(add(mi,pos));};
  result.name=str(m,add(mi,4),27);result.moduleNid=field(52);
- // Module-relative TLS template fields from VitaSDK sce-elf-defs.h.
- auto tlsOffset=field(56),tlsFile=field(60),tlsMem=field(64);
+ result.infoVersion=m.at(add(mi,31),1)[0];
+ // The older ARM module-info layouts put start/stop before TLS.
+ // v0 retains the VitaSDK executable layout; v6 is PRX2 ARM.
+ unsigned infoSize=0,startOffset=0,tlsField=0;
+ switch(result.infoVersion){
+  case 0:case 6:infoSize=92;startOffset=68;tlsField=56;break;
+  case 2:infoSize=72;startOffset=56;break;
+  case 3:infoSize=84;startOffset=56;tlsField=72;break;
+  default:throw std::runtime_error("unsupported module info version "+std::to_string(result.infoVersion));
+ }
+ if(infoSize>segs[index].memSize-offset)throw std::runtime_error("bad module info");
+ auto tlsOffset=tlsField?field(tlsField):0u,tlsFile=tlsField?field(tlsField+4):0u,tlsMem=tlsField?field(tlsField+8):0u;
  if(tlsFile>tlsMem||tlsMem>16*1024*1024||(!tlsOffset&&tlsFile))throw std::runtime_error("invalid SCE TLS template sizes");
  if(tlsMem){
    result.tls.memorySize=tlsMem;
@@ -234,12 +244,9 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
    }
  }else if(tlsOffset||tlsFile)throw std::runtime_error("inconsistent SCE TLS template");
 
- auto start=field(68);
- if(!start||start==UINT32_MAX){if(!library)throw std::runtime_error("no module start");}
- else{
-   m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
-   if(!exec)throw std::runtime_error("module start outside executable memory");
- }
+ auto start=field(startOffset);
+ if(start&&start!=UINT32_MAX)m.entry=add(base,start);
+ result.headerStart=m.entry;
  auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
    if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
    for(uint32_t i=0;i<n;++i){
@@ -311,6 +318,23 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
    }
  };
  tables(field(36),field(40),false);tables(field(44),field(48),true);
+ // MAINEXPORT module_start carries the relocated function pointer and ISA bit.
+ for(const auto& n:result.symbols)if(n.main_export()&&!n.variable&&n.nid==0x935cd196u&&n.address){
+   auto address=n.address&~1u;unsigned width=n.address&1u?2u:4u;
+   bool valid=(n.address&1u)||!(address&3u);
+   valid=valid&&std::any_of(m.regions.begin(),m.regions.end(),[&](const Region& region){return (region.flags&1)&&address>=region.base&&uint64_t(address)-region.base+width<=region.data.size();});
+   if(!valid)throw std::runtime_error("invalid module_start export");
+   if(result.exportStart&&result.exportStart!=n.address)throw std::runtime_error("ambiguous module_start export");
+   result.exportStart=n.address;
+ }
+ // The explicit lifecycle export is the entrypoint when supplied. The
+ // module-info RVA is the fallback, not an alternative to try speculatively.
+ if(result.exportStart)m.entry=result.exportStart;
+ if(!m.entry&&!library)throw std::runtime_error("no module start");
+ if(m.entry){
+   auto address=m.entry&~1u;unsigned width=m.entry&1u?2u:4u;
+   if((!(m.entry&1u)&&(address&3u))||!std::any_of(m.regions.begin(),m.regions.end(),[&](const Region& region){return (region.flags&1)&&address>=region.base&&uint64_t(address)-region.base+width<=region.data.size();}))throw std::runtime_error("module start outside executable memory");
+ }
  // Public ABI names identify these three std:: tag objects as data.
  // Their raw byte address (including bit zero) must not be normalized as Thumb.
  for(auto& n:result.symbols)if(!n.imported&&!n.variable&&!n.main_export()&&n.library==0xf7629240u&&

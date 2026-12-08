@@ -1,5 +1,8 @@
 # Engine blockers and actual attempts
  
+## PR #10 — physical first-start blocker
+- Group linking is now confirmed on device. First libc initializer traps on SUBSNE; exact operands/entry ISA were not captured. New A32 SUB path and entry ISA reconciliation tested with original fixtures only. Privileged exception return remains unsupported in user mode. Retest physical game before claiming initialization or coverage progress.
+
 ## PR #9 — remaining blockers
 - The sole observed data import rejection is addressed by a real guest flag pointer. Actual group linking may reveal dependency cycles or further strict runtime validation failures; not yet tested on the physical game.
 - Five reported module starts need execution; initialization may reach missing imports or unsupported instructions. Existing local interpreter resolves indirect targets at runtime, but lacks full ISA. Independent init arrays and hard timeout for blocking HLE are not implemented. Do not bypass failed starts.

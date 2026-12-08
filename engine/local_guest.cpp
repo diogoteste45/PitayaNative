@@ -2,6 +2,7 @@
 #include <capstone/capstone.h>
 #include <capstone/arm.h>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <random>
 #include <atomic>
@@ -61,8 +62,10 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  unsigned itstate=0;
  std::set<uint32_t> indirectTargets;
- std::string mnemonic="decode";
- auto unsupported=[&](){std::ostringstream out;out<<"[LOCAL] unsupported at "<<std::hex<<pc<<": "<<mnemonic;bridge.record(out.str());return -7;};
+ std::string mnemonic="decode",detail;const cs_insn* decoded=nullptr;
+ struct TraceEntry {uint32_t pc;std::string mnemonic;};std::array<TraceEntry,8> recent{};size_t traced=0;
+ auto unsupported=[&](){std::ostringstream out;out<<"[LOCAL] unsupported at "<<std::hex<<pc<<": "<<mnemonic;if(!detail.empty())out<<"\n[LOCAL] decode_detail "<<detail;
+ if(decoded&&decoded->detail){const auto& a=decoded->detail->arm;out<<"\n[LOCAL] decode_detail mode="<<(pc&1?"thumb":"arm")<<" id="<<unsigned(decoded->id)<<" operands="<<unsigned(a.op_count)<<" cc="<<unsigned(a.cc)<<" flags="<<unsigned(a.update_flags);for(unsigned i=0;i<std::min<unsigned>(a.op_count,8);++i){const auto& o=a.operands[i];out<<" op"<<i<<"_type="<<unsigned(o.type);if(o.type==ARM_OP_REG)out<<" op"<<i<<"_reg="<<unsigned(o.reg);out<<" op"<<i<<"_shift="<<unsigned(o.shift.type);}}out<<"\n[LOCAL] recent_decode";for(size_t i=traced>recent.size()?traced-recent.size():0;i<traced;++i){const auto& entry=recent[i%recent.size()];out<<" 0x"<<std::hex<<entry.pc<<":"<<entry.mnemonic;}bridge.record(out.str());return -7;};
  bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
  auto finish=[&](int code){r[15]=pc;*flags=(*flags&0x0fffffffu)|(uint32_t(n)<<31)|(uint32_t(z)<<30)|(uint32_t(c)<<29)|(uint32_t(v)<<28);return code;};
  auto nz=[&](uint32_t x){n=x>>31;z=x==0;};
@@ -75,7 +78,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  try{
  for(uint32_t ticks=0;ticks<budget;++ticks){
   if(pc==0xffffffffu)return finish(0);
-  r[15]=pc;mnemonic="decode";
+  r[15]=pc;mnemonic="decode";detail.clear();decoded=nullptr;
   if(bridge.exited)return finish(1);
   if(!(ticks&1023)&&std::chrono::steady_clock::now()>=deadline)return finish(-5);
   if(auto it=imports.find(pc);it!=imports.end()){
@@ -88,9 +91,44 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(bytes<(thumb?2u:4u))return finish(-3);
   const uint8_t* data=checked(addr,unsigned(bytes));uint64_t loc=addr;auto& decoder=thumb?thumbDecoder:arm;
   if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(unsupported());
-  auto& ins=*decoder.ins;guest->note_instruction(addr,ins.size);auto& a=ins.detail->arm;auto id=ins.id;
+  auto& ins=*decoder.ins;decoded=&ins;guest->note_instruction(addr,ins.size);auto& a=ins.detail->arm;auto id=ins.id;
   std::string_view name=ins.mnemonic;if(!name.empty()&&name.size()<=40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")==std::string_view::npos)mnemonic=name;
+  recent[traced%recent.size()]={pc,mnemonic};++traced;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
+  // A32 SUB/SUBS: architectural operand fields, including S and condition.
+  // Exclude extra-load/multiply encodings; never match by mnemonic alone.
+  if(!thumb&&ins.size==4){
+   uint32_t raw=uint32_t(ins.bytes[0])|(uint32_t(ins.bytes[1])<<8)|(uint32_t(ins.bytes[2])<<16)|(uint32_t(ins.bytes[3])<<24);
+   unsigned condition=raw>>28;
+   if(condition<15&&(raw&0x0de00000u)==0x00400000u&&((raw&(1u<<25))||(raw&0x90u)!=0x90u)){
+    unsigned rn=(raw>>16)&15,rd=(raw>>12)&15;bool setFlags=raw&(1u<<20),immediate=raw&(1u<<25);
+    if(!cond(static_cast<arm_cc>(unsigned(ARM_CC_EQ)+condition))){pc=next;continue;}
+    auto readReg=[&](unsigned index){return index==15?addr+8:r[index];};
+    uint32_t rhs=0;
+    if(immediate)rhs=std::rotr(raw&255u,int(((raw>>8)&15)*2));
+    else{
+      unsigned rm=raw&15,kind=(raw>>5)&3,amount=(raw>>7)&31;
+      bool byRegister=raw&16;if(byRegister){unsigned rs=(raw>>8)&15;if(rm==15||rs==15||rn==15||rd==15){detail="reason=invalid_register_shift_pc";return finish(unsupported());}amount=r[rs]&255;}
+      uint32_t x=readReg(rm);rhs=x;
+      if(!byRegister||amount){
+       switch(kind){
+        case 0:rhs=amount>=32?0u:x<<amount;break;
+        case 1:if(!byRegister&&!amount)amount=32;rhs=amount>=32?0u:x>>amount;break;
+        case 2:if(!byRegister&&!amount)amount=32;rhs=uint32_t(int32_t(x)>>std::min(amount,31u));break;
+        case 3:rhs=!byRegister&&!amount?(uint32_t(c)<<31)|(x>>1):std::rotr(x,int(amount&31));break;
+       }
+      }
+    }
+    if(rd==15&&setFlags){detail="reason=privileged_exception_return";return finish(unsupported());}
+    uint32_t out=sub(readReg(rn),rhs,setFlags);
+    if(rd==15){
+      if(out==0xffffffffu){pc=out;continue;}
+      if(!(out&1u)&&(out&2u)){detail="reason=unaligned_arm_branch";return finish(-3);}
+      pc=out;continue;
+    }
+    r[rd]=out;pc=next;continue;
+   }
+  }
   // Capstone may expose NOP as HINT instead of ARM_INS_NOP. Match only real NOP encodings.
   if(thumb&&((ins.size==2&&ins.bytes[0]==0x00&&ins.bytes[1]==0xbf)||(ins.size==4&&ins.bytes[0]==0xaf&&ins.bytes[1]==0xf3&&ins.bytes[2]==0x00&&ins.bytes[3]==0x80)))id=ARM_INS_NOP;
   if(id==ARM_INS_IT){

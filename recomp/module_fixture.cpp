@@ -163,6 +163,22 @@ int main(int argc,char** argv){
  LinkAudit perfAudit;auto perf=link_modules({perfMain,perfLib},&perfAudit);auto pointer=perf.perfCapturePointer;
  if(!pointer||(pointer&3)||perfAudit.variableBindings!=2||perfAudit.rejectedImports||perf.image.read32(0x2000)!=pointer||perf.image.read32(0x3000)!=pointer||perf.image.read32(pointer)!=pointer+4||perf.image.read32(pointer+4)!=0)return 53;
  perf.image.write32(pointer+4,1);if(perf.image.read32(perf.image.read32(perf.image.read32(0x3000)))!=1)return 54;
+ // MAINEXPORT module_start supplies Thumb mode for the same header RVA.
+ auto startMode=fixture(true);auto setMode=[&](size_t pos,uint32_t value){for(unsigned i=0;i<4;++i)startMode.at(pos+i)=uint8_t(value>>(8*i));};
+ setMode(128+68,224);setMode(128+100,0x00018000);setMode(128+112,0);setMode(128+140,0x935cd196);setMode(388+24,225);setMode(128+224,0x47702000);
+ auto modeModule=load_vita(startMode,0x81001000u,true);
+ if(modeModule.headerStart!=0x810010e0u||modeModule.exportStart!=0x810010e1u||modeModule.image.entry!=0x810010e1u)return 55;
+ setMode(128+68,232);auto different=load_vita(startMode,0x81001000u,true);
+ if(different.headerStart!=0x810010e8u||different.image.entry!=0x810010e1u)return 58;
+ setMode(128+68,0);auto exportedOnly=load_vita(startMode,0x81001000u,true);
+ if(exportedOnly.headerStart||exportedOnly.image.entry!=0x810010e1u)return 59;
+ setMode(388+24,257);try{load_vita(startMode,0x81001000u,true);return 60;}catch(const std::runtime_error&){};
+ // Older v2/v3 structures place start before TLS; do not read exidx as entry.
+ auto old=fixture(true);auto putOld=[&](size_t pos,uint32_t value){for(unsigned i=0;i<4;++i)old.at(pos+i)=uint8_t(value>>(8*i));};
+ old[128+31]=2;putOld(128+56,224);putOld(128+68,240);
+ auto old2=load_vita(old,0x81001000u,true);if(old2.infoVersion!=2||old2.image.entry!=0x810010e0u||old2.tls.memorySize)return 56;
+ old[128+31]=3;putOld(128+72,160);putOld(128+76,4);putOld(128+80,16);putOld(128+160,0x1234);
+ auto old3=load_vita(old,0x81001000u,true);if(old3.infoVersion!=3||old3.image.entry!=0x810010e0u||old3.tls.memorySize!=16||old3.tls.initial[0]!=0x34)return 57;
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);
