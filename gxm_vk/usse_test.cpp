@@ -170,6 +170,17 @@ int main(int argc,char** argv){
  }
  auto genMissingFence=gen;genMissingFence.primary.erase(genMissingFence.primary.begin()+3);
  if(dual_texture_fragment(genMissingFence))return 63;
+ // Predicated test preserves a false earlier predicate. The second
+ // sample's alpha is tested before the final pack in the next phase.
+ Program genAlpha=gen;genAlpha.flags=0x00180809;
+ uint64_t vtst=(9ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(2ull<<42)|(2ull<<40)|(1ull<<39)|(1ull<<34)|(1ull<<32)|(2ull<<30)|(1ull<<28)|(14ull<<14);
+ uint64_t vtstAlpha=vtst|(2ull<<56)|(1ull<<36)|(1ull<<7);
+ genAlpha.primary={0xfa44010000000000ull,vtst,vop(false,2,0,2,0,3,0,3,0),smp,0xf920000000000000ull,vtstAlpha,0xf9300006f0000000ull|(2ull<<41),0xf804014000000000ull,0xfa44070000000000ull,makeAlpha(0,0,2).back()};
+ if(!dual_texture_fragment(genAlpha))return 67;
+ auto genAlphaSpv=translate_spirv(genAlpha);bool conjunction=false,gkill=false;
+ for(size_t i=5;i<genAlphaSpv.size();i+=genAlphaSpv[i]>>16){conjunction|=(genAlphaSpv[i]&65535)==167;gkill|=(genAlphaSpv[i]&65535)==252;}
+ if(!conjunction||!gkill)return 68;
+ genAlpha.primary[1]|=1ull<<56;if(dual_texture_fragment(genAlpha))return 69;
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
  if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
@@ -197,6 +208,6 @@ int main(int argc,char** argv){
   auto hot=warm_shader_cache(blob,cache);if(hot.candidates!=1||hot.translated!=1||hot.hits!=1)return 65;
   if(warm_shader_cache({},cache).candidates)return 66;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"dual-sample.frag.spv",&dualSpv},std::pair{"dual-gradient.frag.spv",&gradSpv},std::pair{"generic-primary.frag.spv",&genSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"dual-sample.frag.spv",&dualSpv},std::pair{"dual-gradient.frag.spv",&gradSpv},std::pair{"generic-primary.frag.spv",&genSpv},std::pair{"generic-alpha.frag.spv",&genAlphaSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
