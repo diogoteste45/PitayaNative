@@ -267,7 +267,13 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
          // Accept only an unambiguous TLS-template address or bounded template offset.
          uint32_t offset=entry;
          if(result.tls.address&&entry>=result.tls.address&&uint64_t(entry)-result.tls.address<result.tls.memorySize)offset=entry-result.tls.address;
-         if(offset>=result.tls.memorySize){if(inspectionOnly)continue;throw std::runtime_error("TLS export outside template");}
+         if(offset>=result.tls.memorySize){
+           // Unknown export encoding is metadata only: never manufacture a TLS address.
+           // Library exports without consumers may be retained because all TLS imports
+           // remain a hard rejection. The main executable remains strict.
+           if(inspectionOnly||library){++result.opaqueTlsExports;continue;}
+           throw std::runtime_error("TLS export outside template");
+         }
          result.tlsExports.push_back({lib,nid,offset});
        }
      }
@@ -322,8 +328,9 @@ VitaModule link_modules(std::vector<VitaModule> modules){
  std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
    auto& m=modules[i];
-   if(m.tlsImportCount)throw std::runtime_error("cross-module TLS imports unsupported");
-   if(m.tlsExports.size()!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
+   if(m.tlsImportCount)throw std::runtime_error("module #"+std::to_string(i)+": cross-module TLS imports unsupported");
+   if(m.tlsExports.size()+m.opaqueTlsExports!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
+   result.opaqueTlsExports+=m.opaqueTlsExports;result.tlsExportCount+=m.opaqueTlsExports;
    uint32_t tlsOffset=(result.tls.memorySize+15u)&~15u;
    if(m.tls.initial.size()>m.tls.memorySize||uint64_t(tlsOffset)+m.tls.memorySize>1024*1024)throw std::runtime_error("multi-module TLS allocation limit");
    if(m.tls.memorySize){
