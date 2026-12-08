@@ -1,4 +1,5 @@
 #include "compatibility.hpp"
+#include "cfg.hpp"
 #include <iostream>
 int main(){
  pitaya::VitaModule m;m.image.entry=0x1000;
@@ -31,5 +32,13 @@ int main(){
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
  std::vector<uint8_t> unknown(128,0x5a);
  try{pitaya::load_vita(unknown);return 6;}catch(const std::exception& e){if(std::string(e.what())!="unrecognized executable header")return 7;}
+ // Original data table with two independent Thumb leaf functions.
+ pitaya::VitaModule discovery;discovery.image.entry=0x1000;
+ discovery.image.regions.push_back({0x1000,5,{0x1e,0xff,0x2f,0xe1}});
+ discovery.image.regions.push_back({0x2000,5,{1,0x20,0x70,0x47,2,0x20,0x70,0x47}});
+ discovery.image.regions.push_back({0x3000,4,{1,0x20,0,0,5,0x20,0,0}});
+ auto before=pitaya::analyze_cfg(discovery,false),after=pitaya::analyze_cfg(discovery,true);
+ std::cout<<"discovery bytes "<<before.coveredBytes<<"/"<<before.executableBytes<<" -> "<<after.coveredBytes<<"/"<<after.executableBytes<<"\\n";
+ if(before.coveredBytes!=4||after.coveredBytes!=12||after.executableBytes!=12)return 8;
  return 0;
 }
