@@ -151,7 +151,6 @@ void relocate(MappedElf& m,const std::vector<Segment>& segs,Span b){
 
 }
 VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspectionOnly){
- if(inspectionOnly&&!library)throw std::runtime_error("inspection is library-only");
  if(relocationBase&4095u)throw std::runtime_error("module base alignment");
  if(b.size()<52)throw std::runtime_error("truncated guest");
  bool self=u(b,0)==0x00454353;
@@ -163,7 +162,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  }
  if(u(elf,0)!=0x464c457f||elf[4]!=1||elf[5]!=1||elf[6]!=1||number(elf,18,2)!=40||u(elf,20)!=1)throw std::runtime_error("expected little-endian ARM ELF32");
  auto type=number(elf,16,2);bool sce=type==0xfe00||type==0xfe04;
- if(!sce){if(library)throw std::runtime_error("additional module must be SCE ELF");if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
+ if(!sce){if(library)throw std::runtime_error("additional module must be SCE ELF");if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.inspectionOnly=inspectionOnly;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
  auto count=number(elf,44,2),stride=number(elf,42,2);
  if(!count||count>16||stride!=32)throw std::runtime_error("bad SCE program table");
  if(!self)ph=u(elf,28);
@@ -256,12 +255,19 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
        symbols(lib,r(f),r(f+4),functions,true,false);symbols(lib,r(f+8),r(f+12),vars,true,true);
      }else{
        auto vars=r(8);auto tls=r(12);
-       if(tls&&!inspectionOnly)throw std::runtime_error("TLS exports unsupported");
        if(vars>65536||tls>65536-result.tlsExportCount||uint64_t(functions)+vars+tls>65536)throw std::runtime_error("NID table limit");
        result.tlsExportCount+=tls;
        auto lib=r(16),nids=r(24),entries=r(28);
        symbols(lib,nids,entries,functions,false,false);symbols(lib,add(nids,4*functions),add(entries,4*functions),vars,false,true);
-       if(tls){m.at(add(nids,4*(functions+vars)),4*tls);m.at(add(entries,4*(functions+vars)),4*tls);}
+       for(uint32_t i=0;i<tls;++i){
+         auto j=functions+vars+i;
+         uint32_t nid=m.read32(add(nids,4*j)),entry=m.read32(add(entries,4*j));
+         // Accept only an unambiguous TLS-template address or bounded template offset.
+         uint32_t offset=entry;
+         if(result.tls.address&&entry>=result.tls.address&&uint64_t(entry)-result.tls.address<result.tls.memorySize)offset=entry-result.tls.address;
+         if(offset>=result.tls.memorySize){if(inspectionOnly)continue;throw std::runtime_error("TLS export outside template");}
+         result.tlsExports.push_back({lib,nid,offset});
+       }
      }
      off+=size;
    }
@@ -286,13 +292,20 @@ VitaModule link_modules(std::vector<VitaModule> modules){
  std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
    auto& m=modules[i];
-   if(m.tlsImportCount||m.tlsExportCount)throw std::runtime_error("multi-module TLS symbols unsupported");
+   if(m.tlsImportCount)throw std::runtime_error("cross-module TLS imports unsupported");
+   if(m.tlsExports.size()!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
    uint32_t tlsOffset=(result.tls.memorySize+15u)&~15u;
    if(m.tls.initial.size()>m.tls.memorySize||uint64_t(tlsOffset)+m.tls.memorySize>1024*1024)throw std::runtime_error("multi-module TLS allocation limit");
    if(m.tls.memorySize){
      result.tls.memorySize=tlsOffset+m.tls.memorySize;
      result.tls.initial.resize(result.tls.memorySize);
      std::copy(m.tls.initial.begin(),m.tls.initial.end(),result.tls.initial.begin()+tlsOffset);
+   }
+   for(auto x:m.tlsExports){
+     if(x.offset>=m.tls.memorySize)throw std::runtime_error("TLS export outside template");
+     x.offset+=tlsOffset;
+     if(std::any_of(result.tlsExports.begin(),result.tlsExports.end(),[&](auto old){return old.library==x.library&&old.nid==x.nid;}))throw std::runtime_error("duplicate TLS export");
+     result.tlsExports.push_back(x);++result.tlsExportCount;
    }
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
    for(auto& n:m.symbols){
