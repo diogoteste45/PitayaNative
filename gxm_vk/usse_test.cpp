@@ -188,6 +188,15 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
+  // Encode an original vertex fixture into a plaintext GXP container.
+  std::vector<uint8_t> blob(208);auto put=[&](size_t p,uint64_t n,unsigned count=4){for(unsigned j=0;j<count;++j)blob.at(p+j)=uint8_t(n>>(8*j));};
+  put(0,0x00505847);blob[4]=1;blob[5]=4;put(8,blob.size());put(36,1);put(40,140);put(60,v.primary.size());put(64,92);
+  for(unsigned j=0;j<v.primary.size();++j)put(156+8*j,v.primary[j],8);
+  put(180,16);blob[184]=0;blob[185]=4;put(188,1);put(192,0);const char pname[]="position";for(unsigned j=0;j<sizeof(pname);++j)blob[196+j]=pname[j];
+  auto warm=warm_shader_cache(blob,cache);if(warm.candidates!=1||warm.translated!=1||warm.hits||warm.rejected||warm.limited)return 64;
+  auto hot=warm_shader_cache(blob,cache);if(hot.candidates!=1||hot.translated!=1||hot.hits!=1)return 65;
+  if(warm_shader_cache({},cache).candidates)return 66;
+  std::filesystem::remove_all(cache);
   std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"dual-sample.frag.spv",&dualSpv},std::pair{"dual-gradient.frag.spv",&gradSpv},std::pair{"generic-primary.frag.spv",&genSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
