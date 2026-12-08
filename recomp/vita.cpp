@@ -477,18 +477,35 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      seen.push_back(at);current=it->second->target;
    }
  }
- // Start dependencies before consumers; the main module entry runs last.
- // Cycles have no proven initialization order and are rejected explicitly.
- std::vector<unsigned> visit(modules.size());
- auto order=[&](auto&& self,size_t i)->void{
-   if(visit[i]==2)return;
-   if(visit[i]==1)throw std::runtime_error("cyclic module initialization dependencies");
-   visit[i]=1;
-   for(auto dep:dependencies[i])self(self,dep);
-   visit[i]=2;
-   if(i&&modules[i].image.entry)result.initializers.push_back(modules[i].image.entry);
+ // Every module is mapped before start. A dependency SCC is safe to
+ // schedule only if at most one member has a start function. No arbitrary
+ // order for multiple mutually dependent initializers.
+ const size_t count=modules.size();
+ std::vector<std::vector<bool>> reach(count,std::vector<bool>(count));
+ for(size_t i=1;i<count;++i){reach[i][i]=true;for(auto dep:dependencies[i])if(dep)reach[i][dep]=true;}
+ for(size_t k=1;k<count;++k)for(size_t i=1;i<count;++i)for(size_t j=1;j<count;++j)
+   reach[i][j]=reach[i][j]||(reach[i][k]&&reach[k][j]);
+ std::vector<size_t> component(count,count);std::vector<std::vector<size_t>> members;
+ for(size_t i=1;i<count;++i)if(component[i]==count){
+   size_t id=members.size();members.push_back({});
+   for(size_t j=i;j<count;++j)if(component[j]==count&&reach[i][j]&&reach[j][i]){component[j]=id;members.back().push_back(j);}
+ }
+ std::vector<unsigned> visit(members.size());
+ auto order=[&](auto&& self,size_t group)->void{
+   if(visit[group]==2)return;
+   if(visit[group]==1)throw std::runtime_error("cyclic module initialization dependencies");
+   visit[group]=1;
+   uint32_t entry=0;unsigned starts=0;
+   for(auto i:members[group]){
+     if(modules[i].image.entry){entry=modules[i].image.entry;++starts;}
+     for(auto dep:dependencies[i])if(dep&&component[dep]!=group)self(self,component[dep]);
+   }
+   if(starts>1)throw std::runtime_error("cyclic module initialization dependencies");
+   if(entry)result.initializers.push_back(entry);
+   visit[group]=2;
  };
- for(size_t i=1;i<modules.size();++i)order(order,i);
+ for(size_t i=0;i<members.size();++i)order(order,i);
+ if(audit)audit->plannedInitializers=uint32_t(result.initializers.size());
  return result;
 }
 }

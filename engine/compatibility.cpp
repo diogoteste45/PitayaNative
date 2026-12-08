@@ -204,7 +204,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }catch(const std::exception& e){
      report=compatibility_report(module)+inventory+"runtime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }
-   report+="link_audit_scope=checked partial bindings; not a successful group or executed imports\nlink_audit_function_bindings="+std::to_string(audit.functionBindings)+"\nlink_audit_variable_bindings="+std::to_string(audit.variableBindings)+"\nlink_audit_rejected_imports="+std::to_string(audit.rejectedImports)+"\nlink_audit_unavailable_exports="+std::to_string(audit.unavailableExports)+"\n";
+   report+="link_audit_scope=checked partial bindings; not a successful group or executed imports\nlink_audit_function_bindings="+std::to_string(audit.functionBindings)+"\nlink_audit_variable_bindings="+std::to_string(audit.variableBindings)+"\nlink_audit_rejected_imports="+std::to_string(audit.rejectedImports)+"\nlink_audit_unavailable_exports="+std::to_string(audit.unavailableExports)+"\nlink_audit_planned_initializers="+std::to_string(audit.plannedInitializers)+"\n";
    for(const auto& issue:audit.issues)report+="link_audit_issue="+loader_rejection(issue)+"\n";
    report+=mainCoverage;
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";

@@ -96,6 +96,17 @@ int main(int argc,char** argv){
  LinkAudit audit;try{link_modules({dataConsumer},&audit);return 18;}catch(const std::runtime_error&){}
  if(audit.variableBindings!=1||audit.rejectedImports!=1||audit.issues.size()!=1)return 33;
  auto cyclic=a;cyclic.symbols.push_back({0x1357,0x2468,cyclic.symbols[0].address,false,false});try{link_modules({cyclic});return 34;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic function re-export")==std::string::npos)return 35;}
+ // Mutual function dependencies with only one initializer do not impose
+ // an impossible initialization order. Multiple starts in a cycle still reject.
+ VitaModule root;root.image.entry=0x1000;root.image.regions.push_back({0x1000,5,{0x1e,0xff,0x2f,0xe1}});
+ VitaModule x,y;x.image.regions.push_back({0x3000,5,std::vector<uint8_t>(16)});y.image.regions.push_back({0x4000,5,std::vector<uint8_t>(16)});
+ x.symbols={{1,1,0x3000,false,false},{2,2,0x3004,true,false}};
+ y.symbols={{2,2,0x4000,false,false},{1,1,0x4004,true,false}};
+ x.image.entry=0x3008;
+ LinkAudit initAudit;auto order=link_modules({root,x,y},&initAudit);
+ if(order.initializers!=std::vector<uint32_t>{0x3008}||initAudit.plannedInitializers!=1||initAudit.functionBindings!=2)return 37;
+ y.image.entry=0x4008;try{link_modules({root,x,y});return 38;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic module initialization dependencies")==std::string::npos)return 39;}
+ x.symbols.pop_back();auto acyclic=link_modules({root,y,x});if(acyclic.initializers!=std::vector<uint32_t>{0x3008,0x4008})return 40;
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);
