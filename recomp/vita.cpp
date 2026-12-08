@@ -245,11 +245,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  }else if(tlsOffset||tlsFile)throw std::runtime_error("inconsistent SCE TLS template");
 
  auto start=field(startOffset);
- if(!start||start==UINT32_MAX){if(!library)throw std::runtime_error("no module start");}
- else{
-   m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
-   if(!exec)throw std::runtime_error("module start outside executable memory");
- }
+ if(start&&start!=UINT32_MAX)m.entry=add(base,start);
  result.headerStart=m.entry;
  auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
    if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
@@ -331,8 +327,14 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
    if(result.exportStart&&result.exportStart!=n.address)throw std::runtime_error("ambiguous module_start export");
    result.exportStart=n.address;
  }
- // Reconcile only identical code addresses; no arbitrary entry rebasing.
- if(result.headerStart&&result.exportStart&&(result.headerStart&~1u)==(result.exportStart&~1u))m.entry=result.exportStart;
+ // The explicit lifecycle export is the entrypoint when supplied. The
+ // module-info RVA is the fallback, not an alternative to try speculatively.
+ if(result.exportStart)m.entry=result.exportStart;
+ if(!m.entry&&!library)throw std::runtime_error("no module start");
+ if(m.entry){
+   auto address=m.entry&~1u;unsigned width=m.entry&1u?2u:4u;
+   if((!(m.entry&1u)&&(address&3u))||!std::any_of(m.regions.begin(),m.regions.end(),[&](const Region& region){return (region.flags&1)&&address>=region.base&&uint64_t(address)-region.base+width<=region.data.size();}))throw std::runtime_error("module start outside executable memory");
+ }
  // Public ABI names identify these three std:: tag objects as data.
  // Their raw byte address (including bit zero) must not be normalized as Thumb.
  for(auto& n:result.symbols)if(!n.imported&&!n.variable&&!n.main_export()&&n.library==0xf7629240u&&

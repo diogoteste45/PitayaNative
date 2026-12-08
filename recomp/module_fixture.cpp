@@ -168,6 +168,11 @@ int main(int argc,char** argv){
  setMode(128+68,224);setMode(128+100,0x00018000);setMode(128+112,0);setMode(128+140,0x935cd196);setMode(388+24,225);setMode(128+224,0x47702000);
  auto modeModule=load_vita(startMode,0x81001000u,true);
  if(modeModule.headerStart!=0x810010e0u||modeModule.exportStart!=0x810010e1u||modeModule.image.entry!=0x810010e1u)return 55;
+ setMode(128+68,232);auto different=load_vita(startMode,0x81001000u,true);
+ if(different.headerStart!=0x810010e8u||different.image.entry!=0x810010e1u)return 58;
+ setMode(128+68,0);auto exportedOnly=load_vita(startMode,0x81001000u,true);
+ if(exportedOnly.headerStart||exportedOnly.image.entry!=0x810010e1u)return 59;
+ setMode(388+24,257);try{load_vita(startMode,0x81001000u,true);return 60;}catch(const std::runtime_error&){};
  // Older v2/v3 structures place start before TLS; do not read exidx as entry.
  auto old=fixture(true);auto putOld=[&](size_t pos,uint32_t value){for(unsigned i=0;i<4;++i)old.at(pos+i)=uint8_t(value>>(8*i));};
  old[128+31]=2;putOld(128+56,224);putOld(128+68,240);

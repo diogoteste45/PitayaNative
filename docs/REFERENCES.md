@@ -72,3 +72,5 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - PR #10: ARMv7 A32 data-processing SUB instruction fields and flag semantics, [VitaLoaderRedux MAINEXPORT metadata](https://github.com/CreepNT/VitaLoaderRedux/blob/master/src/main/java/vitaloaderredux/scetypes/ILibent.java) for module_start NID, [VitaSDK module info](https://github.com/vitasdk/vita-toolchain/blob/master/src/sce-elf-defs.h) for header RVA. Original decoder and fixture code.
 
 - Module-info version offsets: [public SceModuleInfo layout research](https://github.com/CreepNT/VitaLoaderRedux/blob/master/src/main/java/vitaloaderredux/scetypes/SceModuleInfo.java); original parser and v2/v3 fixtures, not copied implementation.
+
+- [Vita3K public loader lifecycle behavior](https://github.com/Vita3K/Vita3K/blob/master/vita3k/kernel/src/load_self.cpp) establishes precedence of explicit module_start export over header RVA. Original validation/selection and fixtures; no implementation copied.
