@@ -85,7 +85,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
-  if(!insideIt&&thumb&&cc==ARM_CC_INVALID&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT))cc=ARM_CC_AL;
+  if(!insideIt&&thumb&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
   // Narrow Thumb arithmetic uses implicit S only outside IT; comparison still sets flags.
