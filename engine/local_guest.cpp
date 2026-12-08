@@ -213,6 +213,33 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(a.operands[0].type==ARM_OP_IMM)x=(x&~1u)|uint32_t(id==ARM_INS_BLX?!thumb:thumb);
     target(x);break;}
    case ARM_INS_CBZ:case ARM_INS_CBNZ:if((value(0)==0)==(id==ARM_INS_CBZ))target(value(1)|1u);break;
+   case ARM_INS_UXTB:case ARM_INS_UXTH:case ARM_INS_SXTB:case ARM_INS_SXTH:
+   case ARM_INS_UXTB16:case ARM_INS_SXTB16:case ARM_INS_UXTAB:case ARM_INS_UXTAH:case ARM_INS_SXTAB:case ARM_INS_SXTAH:
+   case ARM_INS_UXTAB16:case ARM_INS_SXTAB16:{
+    bool acc=id==ARM_INS_UXTAB||id==ARM_INS_UXTAH||id==ARM_INS_SXTAB||id==ARM_INS_SXTAH||id==ARM_INS_UXTAB16||id==ARM_INS_SXTAB16;
+    bool dual=id==ARM_INS_UXTB16||id==ARM_INS_SXTB16||id==ARM_INS_UXTAB16||id==ARM_INS_SXTAB16;
+    bool sign=id==ARM_INS_SXTB||id==ARM_INS_SXTH||id==ARM_INS_SXTB16||id==ARM_INS_SXTAB||id==ARM_INS_SXTAH||id==ARM_INS_SXTAB16;
+    bool half=id==ARM_INS_UXTH||id==ARM_INS_SXTH||id==ARM_INS_UXTAH||id==ARM_INS_SXTAH;
+    if(a.op_count!=(acc?3:2)||update)throw Unsupported{};
+    auto d=dest(0),src=dest(a.op_count-1);
+    if(d==15||src==15||(acc&&dest(1)==15))throw Unsupported{};
+    const auto& o=a.operands[a.op_count-1];
+    if(o.shift.type!=ARM_SFT_INVALID&&(o.shift.type!=ARM_SFT_ROR||o.shift.value%8||o.shift.value>24))throw Unsupported{};
+    uint32_t x=value(a.op_count-1),baseValue=acc?r[dest(1)]:0;
+    auto extend=[&](uint32_t v,unsigned bits){uint32_t mask=(1u<<bits)-1,msb=1u<<(bits-1);v&=mask;return sign?((v^msb)-msb):v;};
+    if(dual){uint32_t lo=(extend(x,8)+(baseValue&65535u))&65535u,hi=(extend(x>>16,8)+(baseValue>>16))&65535u;r[d]=lo|(hi<<16);}
+    else r[d]=baseValue+extend(x,half?16:8);
+    break;}
+   case ARM_INS_CLZ:case ARM_INS_REV:case ARM_INS_REV16:case ARM_INS_REVSH:case ARM_INS_RBIT:{
+    if(a.op_count!=2||update||dest(0)==15||dest(1)==15||a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    uint32_t x=value(1),out=0;
+    auto swap=[](uint32_t v){return (v<<24)|((v&0xff00u)<<8)|((v>>8)&0xff00u)|(v>>24);};
+    if(id==ARM_INS_CLZ)out=std::countl_zero(x);
+    else if(id==ARM_INS_REV)out=swap(x);
+    else if(id==ARM_INS_REV16)out=((x&0x00ff00ffu)<<8)|((x>>8)&0x00ff00ffu);
+    else if(id==ARM_INS_REVSH){uint32_t h=((x&255u)<<8)|((x>>8)&255u);out=(h^0x8000u)-0x8000u;}
+    else{x=((x&0x55555555u)<<1)|((x>>1)&0x55555555u);x=((x&0x33333333u)<<2)|((x>>2)&0x33333333u);x=((x&0x0f0f0f0fu)<<4)|((x>>4)&0x0f0f0f0fu);out=swap(x);}
+    r[dest(0)]=out;break;}
    case ARM_INS_MOVW:case ARM_INS_MOVT:case ARM_INS_MOV:case ARM_INS_MVN:{
     auto d=dest(0),x=value(1);if(id==ARM_INS_MOVT)x=(r[d]&65535u)|(x<<16);if(id==ARM_INS_MVN)x=~x;
     if(update&&a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};

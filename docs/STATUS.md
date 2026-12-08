@@ -201,3 +201,6 @@ See [research](RESEARCH.md), [references](REFERENCES.md), [blockers](BLOCKERS.md
 
 ## Doubleword transfers — physical diagnostic f1b9093
 The merged test APK passed the process ID call (r0=0x10000) and reached Thumb STRD at 0x8159576b, status -7, first Fios initializer. Add architectural A32 immediate and T32 LDRD/STRD, pre/post indexing and writeback, full 8-byte bounds checks, 4-byte alignment and synthetic interpreter/emitted-code regressions. Also cover A32 register offsets without PC and unpredictable writeback aliases; preserve exclusive regressions. No claim of successful retail initialization until device retest.
+
+## Physical diagnostic e30c8e3 — integer extension family
+STRD passed on physical hardware; first initializer now reaches Thumb UXTB at 0x81594f59, status -7. No initializer completed; main reached bytes 0. Implement local zero/sign extension, rotation and extension-with-add including dual halfword lanes, plus CLZ and byte/bit reversals. Existing AOT already supports basic extension and reversal; synthetic local fixtures check the reported operation and related forms. No proprietary data committed.
