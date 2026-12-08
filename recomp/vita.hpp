@@ -10,4 +10,5 @@ struct VitaModule {MappedElf image;std::string name;uint32_t moduleNid{};std::ve
 VitaModule load_vita(std::span<const uint8_t> bytes,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 VitaModule load_guest_file(const std::filesystem::path& path,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 VitaModule link_modules(std::vector<VitaModule> modules);
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory);
 }
