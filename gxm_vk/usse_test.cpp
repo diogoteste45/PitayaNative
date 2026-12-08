@@ -163,7 +163,7 @@ int main(int argc,char** argv){
  auto genSpv=translate_spirv(gen);unsigned gsample=0,gadd=0,gmul=0;
  for(size_t i=5;i<genSpv.size();i+=genSpv[i]>>16){auto op=genSpv[i]&65535;gsample+=op==87;gadd+=op==129;gmul+=op==133;}
  if(gsample!=2||gadd!=4||gmul!=2)return 60;
- for(auto [pc,bit]:{std::pair{1u,56u},std::pair{1u,6u},std::pair{6u,6u}}){
+ for(auto [pc,bit]:{std::pair{1u,56u},std::pair{1u,8u},std::pair{6u,7u}}){
    auto bad=gen;bad.primary[pc]^=1ull<<bit;
    if(dual_texture_fragment(bad))return 61;
    try{translate_spirv(bad);return 62;}catch(const std::exception&){}
