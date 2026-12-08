@@ -3,6 +3,8 @@
 #include <capstone/arm.h>
 #include <algorithm>
 #include <bit>
+#include <atomic>
+#include <set>
 #include <map>
 #include <stdexcept>
 #include <chrono>
@@ -43,6 +45,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  uint32_t pc=start?start:module.image.entry;
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  unsigned itstate=0;
+ std::set<uint32_t> indirectTargets;
  std::string mnemonic="decode";
  auto unsupported=[&](){std::ostringstream out;out<<"[LOCAL] unsupported at "<<std::hex<<pc<<": "<<mnemonic;bridge.record(out.str());return -7;};
  bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
@@ -82,6 +85,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
+  if(!insideIt&&thumb&&cc==ARM_CC_INVALID&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
   // Narrow Thumb arithmetic uses implicit S only outside IT; comparison still sets flags.
@@ -100,7 +104,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
    default:throw Unsupported{};}};
   auto value=[&](unsigned i){if(i>=a.op_count)throw Unsupported{};auto& o=a.operands[i];if(o.type==ARM_OP_IMM)return uint32_t(o.imm);if(o.type==ARM_OP_REG)return shift(rr(reg(o.reg)),o);throw Unsupported{};};
   auto dest=[&](unsigned i){if(i>=a.op_count||a.operands[i].type!=ARM_OP_REG)throw Unsupported{};return reg(a.operands[i].reg);};
-  auto target=[&](uint32_t x){if(itstate)throw Unsupported{};next=x;};
+  auto target=[&](uint32_t x){if(itstate)throw Unsupported{};if(indirectTargets.size()<64&&indirectTargets.insert(x).second){std::ostringstream out;out<<"[LOCAL] runtime branch target=0x"<<std::hex<<x;bridge.record(out.str());}next=x;};
   auto set=[&](unsigned d,uint32_t x){if(d==15)target(x);else r[d]=x;};
   switch(id){
    case ARM_INS_MRC:{
@@ -114,6 +118,17 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     }
     if(!localTls)throw MemoryFault{};r[(raw>>12)&15]=localTls+off;break;}
    case ARM_INS_NOP:break;
+   case ARM_INS_DMB:std::atomic_thread_fence(std::memory_order_seq_cst);break;
+   case ARM_INS_BKPT:return finish(-9);
+   case ARM_INS_TBB:case ARM_INS_TBH:{
+    if(!thumb||ins.size!=4)throw Unsupported{};
+    unsigned first=unsigned(ins.bytes[0])|(unsigned(ins.bytes[1])<<8),second=unsigned(ins.bytes[2])|(unsigned(ins.bytes[3])<<8);
+    unsigned rn=first&15,rm=second&15,width=id==ARM_INS_TBH?2:1;
+    if((first&0xfff0)!=0xe8d0||(second&0xfff0)!=(width==2?0xf010:0xf000)||rn==13||rm==13||rm==15)throw Unsupported{};
+    uint64_t at=uint64_t(rr(rn))+uint64_t(rr(rm))*width;if(at>UINT32_MAX)throw MemoryFault{};
+    uint64_t dest=uint64_t(addr)+4+2ull*read(uint32_t(at),width);if(dest>UINT32_MAX)throw MemoryFault{};
+    target(uint32_t(dest)|1u);break;}
+
    case ARM_INS_B:case ARM_INS_BL:case ARM_INS_BLX:case ARM_INS_BX:{
     if(a.op_count!=1)throw Unsupported{};auto x=value(0);
     if(id==ARM_INS_BL||id==ARM_INS_BLX)r[14]=next;
