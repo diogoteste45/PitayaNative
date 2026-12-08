@@ -71,6 +71,10 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     });
   };
   bind_lwmutex();
+  // FW 3.60 validates the revision only; it does not retain a registration.
+  bind(0x50F2F2AA,"_sceUlobjMgrRegisterLibultProtocolRevision",1,[](auto a)->int32_t{
+    return a[0]>=0x01800000u&&(a[0]&0xffffu)?0:invalid;
+  });
   auto stdio=[this](unsigned stream)->int32_t{std::lock_guard lk(guard);return stdioOpen[stream]?int32_t(stdioBase+stream):io_error(EBADF);};
   bind(0xC1727F59,"sceKernelGetStdin",0,[stdio](auto){return stdio(0);});
   bind(0xE5AA625C,"sceKernelGetStdout",0,[stdio](auto){return stdio(1);});

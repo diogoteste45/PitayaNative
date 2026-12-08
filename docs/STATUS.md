@@ -227,3 +227,6 @@ Private static inspection of the provided plaintext libc initializer identifies 
 
 ### Public mutex coverage
 Main image and linked-module report still list sceKernelCreateMutex, sceKernelLockMutex and sceKernelTryLockMutex as missing. Bind the public ABI aliases and implement counted recursive mutexes, guest-ID ownership, nonblocking acquisition, bounded timed wait, overflow/underflow, deletion and wakeup. Default and recursive attributes supported; waiter ordering is currently host condition-variable scheduling, not strict Vita FIFO. Ceiling/priority attributes remain explicitly rejected. Tests exercise independent guest IDs and actual ownership, not placeholder success. No new physical confirmation of module starts.
+
+## Physical diagnostic 9fb32a7 — six of seven initializers
+On physical hardware Fios, libc, libc_m, face, Fios_m and smart completed in 13, 103, 104, 12, 12 and 39 ms respectively. The final Ult initializer stopped on SceUlobjMgr revision validation (library 0xdb18bb68, NID 0x50f2f2aa), status -6. Main reached 0 bytes. Implement documented stateless FW 3.60 revision validation, including invalid and repeated inputs. Other user-level registry and object operations remain unsupported pending verified ABI. No claim of 7/7 without a fresh device trace.
