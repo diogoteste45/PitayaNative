@@ -2,7 +2,7 @@
 #include "mapped.hpp"
 #include <filesystem>
 namespace pitaya {
-struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};};
+struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};};
 struct TlsExport {uint32_t library,nid,offset;};
 struct TlsTemplate {uint32_t address{},memorySize{};std::vector<uint8_t> initial;};
 struct ModuleTlsRange {uint32_t base,size,offset;bool hasTemplate;};

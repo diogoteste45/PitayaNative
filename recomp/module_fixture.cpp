@@ -36,6 +36,11 @@ int main(int argc,char** argv){
  if(result.image.regions.size()!=2||result.symbols.size()!=2||result.symbols[0].target!=0x810010e0u)return 2;
  try{link_modules({a,load_vita(fixture(true),0x81000000u,true)});return 3;}catch(const std::runtime_error&){}
  try{link_modules({a,b,load_vita(fixture(true),0x81002000u,true)});return 4;}catch(const std::runtime_error&){}
+ auto b2=load_vita(fixture(true),0x81002000u,true);
+ a.symbols[0].version=2;b.symbols[0].version=1;b2.symbols[0].version=2;
+ auto versioned=link_modules({a,b,b2});if(versioned.symbols[0].target!=0x810020e0u)return 15;
+ a.symbols[0].version=0;auto noConsumer=a;noConsumer.symbols.clear();
+ if(link_modules({noConsumer,b,b2}).symbols.size()!=2)return 16;
  // Inspection must expose normal function candidates without claiming executable TLS/init support.
  auto withInit=fixture(true);
  auto put=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;++i)withInit.at(p+i)=uint8_t(v>>(8*i));};

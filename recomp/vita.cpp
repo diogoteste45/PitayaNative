@@ -247,7 +247,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
      auto at=add(base,off);uint32_t size=m.at(at,1)[0];
      if(size>end-off||(imports?(size!=36&&size!=52):size!=32))throw std::runtime_error("unsupported module table record");
      auto r=[&](uint32_t p){return m.read32(add(at,p));};
-     auto functions=r(4)>>16;
+     auto functions=r(4)>>16;auto first=result.symbols.size();
      if(imports){
        auto vars=r(8)&0xffffu;auto tls=r(8)>>16;
        if(tls&&!inspectionOnly)throw std::runtime_error("TLS imports unsupported");
@@ -281,6 +281,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
          result.tlsExports.push_back({lib,nid,offset});
        }
      }
+     for(size_t j=first;j<result.symbols.size();++j)result.symbols[j].version=uint16_t(r(0)>>16);
      off+=size;
    }
  };
@@ -326,8 +327,8 @@ VitaModule link_modules(std::vector<VitaModule> modules){
  if(modules.size()==1)return std::move(modules.front());
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::pair<uint32_t,uint32_t>;
- struct Export {uint32_t address;size_t owner;};
- std::map<Key,Export> exports;
+ struct Export {uint32_t address;size_t owner;uint16_t version;};
+ std::map<Key,std::vector<Export>> exports;
  std::vector<std::vector<size_t>> dependencies(modules.size());
  std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
@@ -351,8 +352,8 @@ VitaModule link_modules(std::vector<VitaModule> modules){
    }
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
    for(auto& n:m.symbols){
-     if(n.variable&&n.imported)throw std::runtime_error("multi-module variable imports unsupported");
-     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");if(!exports.emplace(Key{n.library,n.nid},Export{n.address,i}).second)throw std::runtime_error("duplicate library/NID export");}
+     if(n.variable&&n.imported)throw std::runtime_error("module #"+std::to_string(i)+": multi-module variable imports unsupported");
+     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");auto& choices=exports[{n.library,n.nid}];if(std::none_of(choices.begin(),choices.end(),[&](auto e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version});}
      if(n.imported&&!executable(n.address))throw std::runtime_error("import stub outside module code");
      result.symbols.push_back(n);owners.push_back(i);
    }
@@ -366,7 +367,15 @@ VitaModule link_modules(std::vector<VitaModule> modules){
  }
  for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported&&!n.variable){
    auto it=exports.find({n.library,n.nid});
-   if(it!=exports.end()){n.target=it->second.address;if(owners[i]!=it->second.owner&&it->second.owner!=0)dependencies[owners[i]].push_back(it->second.owner);}
+   if(it!=exports.end()){
+     // Do not pick an arbitrary provider for duplicate NIDs. Exact known
+     // version is preferred; a sole provider remains compatible with old records.
+     auto choices=it->second;
+     if(n.version){std::vector<Export> exact;for(auto e:choices)if(e.version==n.version)exact.push_back(e);if(!exact.empty())choices=std::move(exact);}
+     if(choices.size()!=1)throw std::runtime_error("module #"+std::to_string(owners[i])+": ambiguous library/NID export");
+     auto selected=choices.front();n.target=selected.address;
+     if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
+   }
  }}
  // Start dependencies before consumers; the main module entry runs last.
  // Cycles have no proven initialization order and are rejected explicitly.
