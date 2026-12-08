@@ -406,7 +406,7 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      n.target=result.stackGuardAddress;
    }
    if(n.variable){
-     if(!n.target||!n.dataRefsValid)throw std::runtime_error("module #"+std::to_string(owners[i])+": variable import unresolved nid="+std::to_string(n.nid));
+     if(!n.target||!n.dataRefsValid)throw std::runtime_error("module #"+std::to_string(owners[i])+": variable import unresolved library="+std::to_string(n.library)+" nid="+std::to_string(n.nid));
      for(auto ref:n.dataRefs){
        auto region=std::find_if(result.image.regions.begin(),result.image.regions.end(),[&](const Region& r){return ref.address>=r.base&&uint64_t(ref.address)-r.base+4<=r.data.size();});
        if(region==result.image.regions.end())throw std::runtime_error("variable reference outside mapped image");

@@ -42,6 +42,11 @@ std::string loader_rejection(std::string_view e){
    uint32_t n=0;auto parsed=std::from_chars(e.data()+pos,e.data()+e.size(),n);
    if(parsed.ec==std::errc{}&&parsed.ptr!=e.data()+pos)label=std::string(key)+" #"+std::to_string(n)+": "+label;
  }
+ if(e.find("variable import unresolved")!=std::string_view::npos){
+   auto parse=[&](std::string_view marker,uint32_t& value){auto pos=e.find(marker);if(pos==std::string_view::npos)return false;pos+=marker.size();auto result=std::from_chars(e.data()+pos,e.data()+e.size(),value);return result.ec==std::errc{}&&result.ptr!=e.data()+pos;};
+   uint32_t lib=0,nid=0;
+   if(parse(" library=",lib)&&parse(" nid=",nid)){label+="; library="+hex(lib)+" nid="+hex(nid);if(auto name=public_nid(lib,nid))label+=" "+std::string(name->functionName);}
+ }
  auto fields=safe_relocation_fields(e);
  for(char& c:fields)if(c=='\n')c=' ';
  if(!fields.empty())label+="; "+fields;

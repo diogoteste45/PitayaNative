@@ -1,5 +1,7 @@
 # Pitaya Native
 
+PR #6 adds checked PRX2 data imports to matching guest exports, a local stack guard, separated import accounting and initializer/fault diagnostics. Unsupported C++ objects remain explicit blockers.
+
 ### Local boot and diagnostics (0.1.9-dev follow-up)
 
 The public APK can attempt an imported plaintext ARM/Thumb guest without a per-game APK. Import creates a static compatibility report; **Iniciar** links modules and attempts initialization with the bounded interpreter and HLE. TLS exports with validated template offsets are retained and per-thread templates initialized; cross-module TLS import relocations are still unsupported. On rejection, the library shows the reason and the diagnostic ZIP retains available static evidence. Export runs a headless Vulkan 1.0 triangle/readback using the system driver; counters and timings refer only to measured diagnostic frames, never assumed game FPS. The report also includes public firmware 3.60 NID labels, primary-image CFG coverage with and without conservative data-table seeds, per-shader context rejection categories, and bounded local asset-header counts. The game is not claimed playable.

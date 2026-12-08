@@ -35,6 +35,8 @@ int main(){
  if(variableInventory.find("0x0000abcd\tvariable_export_candidate")==std::string::npos)return 10;
  auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
+ auto reason=pitaya::engine::loader_rejection("module #0: variable import unresolved library=1 nid=43981");
+ if(reason.find("library=0x00000001 nid=0x0000abcd")==std::string::npos)return 11;
  std::vector<uint8_t> unknown(128,0x5a);
  try{pitaya::load_vita(unknown);return 6;}catch(const std::exception& e){if(std::string(e.what())!="unrecognized executable header")return 7;}
  // Original data table with two independent Thumb leaf functions.
