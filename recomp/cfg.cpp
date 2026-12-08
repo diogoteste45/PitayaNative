@@ -467,6 +467,17 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         op=fmt::format("s.vector_bin({},{},{},{},{},{},{});",d.offset,x.offset,y.offset,d.size,lane,id==ARM_INS_VADD?0:id==ARM_INS_VSUB?1:2,fl?"true":"false");
       }
     }
+    else if(id==ARM_INS_VMOV&&instruction->size==4&&a.op_count>=3){
+      uint32_t w=0;for(unsigned i=0;i<4;++i)w|=uint32_t(instruction->bytes[i])<<(8*i);
+      if(thumb)w=(w<<16)|(w>>16);
+      if((w&0x0fe00ed0u)!=0x0c400a10u)fail();
+      unsigned lo=(w>>12)&15,hi=(w>>16)&15,m=(w>>5)&1,vm=w&15;
+      bool toCore=w&(1u<<20),doubleReg=w&(1u<<8);
+      unsigned offset=doubleReg?(vm+16*m)*8:(2*vm+m)*4;
+      if(lo==15||hi==15||(toCore&&lo==hi)||(!doubleReg&&offset>120))fail();
+      if(toCore)op=fmt::format("{{auto bits=s.fget({},8);s.r[{}]=uint32_t(bits);s.r[{}]=uint32_t(bits>>32);}}",offset,lo,hi);
+      else op=fmt::format("s.fput({},8,uint64_t(s.r[{}])|(uint64_t(s.r[{}])<<32));",offset,lo,hi);
+    }
     else if((id==ARM_INS_VMOV||id==ARM_INS_FCONSTS||id==ARM_INS_FCONSTD)&&a.op_count==2){
       // Decode immediate encodings directly: Capstone operand lane/FP metadata
       // differs across scalar and SIMD variants. Register moves keep strict checks.

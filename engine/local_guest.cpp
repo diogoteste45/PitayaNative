@@ -213,8 +213,18 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   auto raw32=[&](){if(ins.size!=4)throw Unsupported{};uint32_t w=0;for(unsigned i=0;i<4;++i)w|=uint32_t(ins.bytes[i])<<(8*i);return thumb?(w<<16)|(w>>16):w;};
   switch(id){
    case ARM_INS_VMOV:case ARM_INS_FCONSTS:case ARM_INS_FCONSTD:{
-    if(a.op_count!=2)throw Unsupported{};
     uint32_t raw=raw32();
+    // ARM VFP two-core-register transfers, including D16-D31 and odd S pairs.
+    if(id==ARM_INS_VMOV&&(raw&0x0fe00ed0u)==0x0c400a10u){
+      unsigned lo=(raw>>12)&15,hi=(raw>>16)&15,m=(raw>>5)&1,vm=raw&15;
+      bool toCore=raw&(1u<<20),doubleReg=raw&(1u<<8);
+      unsigned fpIndex=doubleReg?(vm+16*m)*8:(2*vm+m)*4;
+      if(lo==15||hi==15||(toCore&&lo==hi)||(!doubleReg&&fpIndex>120))throw Unsupported{};
+      if(toCore){auto bits=fp.get(fpIndex,8);r[lo]=uint32_t(bits);r[hi]=uint32_t(bits>>32);}
+      else fp.put(fpIndex,8,uint64_t(r[lo])|(uint64_t(r[hi])<<32));
+      break;
+    }
+    if(a.op_count!=2)throw Unsupported{};
     bool scalarImm=(raw&0x0fb00ef0u)==0x0eb00a00u;
     bool vectorImm=thumb&&(raw&0xefb80fb0u)==0xef800f10u;
     if(scalarImm||vectorImm){

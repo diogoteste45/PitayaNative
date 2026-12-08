@@ -66,6 +66,8 @@ int main(){
  // Original assembled Thumb fixture: broadcast core and vector-lane values,
  // full-list NEON load/store with post-index, and overlapping logical ops.
  {Region region{0x11500,5,{}};for(uint16_t h:{0xeee0,0x1b10,0xee82,0x2b30,0xeea4,0x3b10,0xf900,0x0a0d,0xf900,0x274d,0xf900,0x4a8d,0xf924,0x6a0d,0xffb7,0x8c06,0xff08,0x9118,0xffb0,0xa589,0xef28,0xb119,0xef08,0xc11a,0xef1a,0xd118,0xf900,0x820d,0xf900,0xca0d,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
+ // Independently assembled synthetic pairs: D0, D19, S4/S5, S7/S8.
+ {Region region{0x11600,5,{}};for(uint16_t h:{0xec42,0x1b10,0xec54,0x3b10,0xec46,0x5b33,0xec58,0x7b33,0xec42,0x1a12,0xec54,0x3a12,0xec46,0x5a33,0xec58,0x7a33,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -136,6 +138,8 @@ int main(){
    uint8_t expected=i<16?0xa5:i<24?(i%2?0xab:0xcd):i<40?uint8_t(regs[3]>>(8*(i%4))):i<48?0x33:i<56?0:i<64?0xff:i<80?0x33:0xcc;
    if(data[i]!=expected)return 62;
  }}
+ {uint32_t regs[16]{},flags=0x90000000;regs[1]=0x89abcdefu;regs[2]=0x76543210u;regs[5]=0x7fc12345u;regs[6]=0x80000000u;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,128,0x11601)||regs[3]!=regs[1]||regs[4]!=regs[2]||regs[7]!=regs[5]||regs[8]!=regs[6]||flags!=0x90000000)return 63;}
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;
