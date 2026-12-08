@@ -406,7 +406,7 @@ class MainActivity : Activity() {
                 setPadding(dp(12),0,0,0);addView(text(title(game,meta),17f,ink,true))
                 addView(text(meta["TITLE_ID"]?:"PS Vita • dump local",12f,muted))
                 addView(text(games.state(game),10f,if(generated)mint else pink,true))
-                File(game.folder,".pitaya-analysis-status").takeIf{it.isFile}?.let{addView(text(it.readText().take(240),11f,muted))}
+                runCatching{File(game.folder,".pitaya-analysis-status").takeIf{it.isFile&&it.length()<=4096}?.readText()?.take(240)}.getOrNull()?.let{addView(text(it,11f,muted))}
             },LinearLayout.LayoutParams(0,-2,1f))
             c.addView(r);gap(c,12)
             pair(c,action("Iniciar",true,!busy){boot(game)},action("Detalhes",false,!busy){details(game,meta)})
@@ -538,8 +538,8 @@ class MainActivity : Activity() {
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
                 task("Exportando diagnóstico…"){
                     val log=diagnosticLogs()
-                    val probe=if(log.lineSequence().none{it.startsWith("[Vulkan] loader=")})nativeVulkanProbe() else ""
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe)}?:error("Não foi possível escrever")
+                    val probe=nativeDiagnostics(5).ifBlank { if(log.lineSequence().none{it.startsWith("[Vulkan] loader=")})nativeVulkanProbe() else "" }
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe,nativeDiagnostics(4))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}
