@@ -417,7 +417,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op=fmt::format("{}=s.shift({},{},{}u,{},{});",dest,src,count,kind,a.update_flags?"true":"false",byReg?"true":"false");
     }
     else if((id==ARM_INS_UXTB||id==ARM_INS_UXTH||id==ARM_INS_SXTB||id==ARM_INS_SXTH||id==ARM_INS_CLZ||id==ARM_INS_REV||id==ARM_INS_REV16||id==ARM_INS_REVSH||id==ARM_INS_RBIT)&&a.op_count==2){
-      auto x=val(1),d=dst();std::string expr;
+      auto x=shifted(1,false),d=dst();std::string expr;
       if(id==ARM_INS_UXTB)expr="("+x+"&255u)";else if(id==ARM_INS_UXTH)expr="("+x+"&65535u)";
       else if(id==ARM_INS_SXTB||id==ARM_INS_SXTH)expr="s.sx("+x+","+(id==ARM_INS_SXTB?"8":"16")+")";
       else if(id==ARM_INS_CLZ)expr="uint32_t(std::countl_zero("+x+"))";

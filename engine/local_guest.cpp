@@ -213,6 +213,61 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(a.operands[0].type==ARM_OP_IMM)x=(x&~1u)|uint32_t(id==ARM_INS_BLX?!thumb:thumb);
     target(x);break;}
    case ARM_INS_CBZ:case ARM_INS_CBNZ:if((value(0)==0)==(id==ARM_INS_CBZ))target(value(1)|1u);break;
+   case ARM_INS_LSL:case ARM_INS_LSR:case ARM_INS_ASR:case ARM_INS_ROR:case ARM_INS_RRX:{
+    auto d=dest(0);if(d==15)throw Unsupported{};
+    unsigned kind=id==ARM_INS_LSL?0:id==ARM_INS_LSR?1:id==ARM_INS_ASR?2:id==ARM_INS_ROR?3:4;
+    uint32_t x=0,count=0;bool byReg=false;
+    if(kind==4&&a.op_count==2){x=value(1);count=1;}
+    else if(a.op_count==3){if(dest(1)==15)throw Unsupported{};x=value(1);count=value(2);byReg=a.operands[2].type==ARM_OP_REG;}
+    else if(a.op_count==2&&a.operands[1].type==ARM_OP_REG&&a.operands[1].shift.type!=ARM_SFT_INVALID){
+      const auto& o=a.operands[1];if(dest(1)==15)throw Unsupported{};x=r[dest(1)];
+      byReg=o.shift.type==ARM_SFT_LSL_REG||o.shift.type==ARM_SFT_LSR_REG||o.shift.type==ARM_SFT_ASR_REG||o.shift.type==ARM_SFT_ROR_REG;
+      count=byReg?rr(reg(o.shift.value)):o.shift.value;
+    }else if(a.op_count==2&&kind!=4){x=r[d];count=value(1);byReg=a.operands[1].type==ARM_OP_REG;}
+    else throw Unsupported{};
+    if(byReg)count&=255u;
+    else if(!count&&(kind==1||kind==2))count=32;
+    bool carry=c;uint32_t out=x;
+    if(kind==4){out=(uint32_t(c)<<31)|(x>>1);carry=x&1;}
+    else if(count){
+     switch(kind){
+      case 0:carry=count<=32?bool((x>>(32-count))&1):false;out=count<32?x<<count:0;break;
+      case 1:carry=count<=32?bool((x>>(count-1))&1):false;out=count<32?x>>count:0;break;
+      case 2:carry=count>=32?bool(x>>31):bool((x>>(count-1))&1);out=uint32_t(int32_t(x)>>std::min(count,31u));break;
+      case 3:out=std::rotr(x,int(count&31));carry=out>>31;break;
+     }
+    }
+    r[d]=out;if(update){nz(out);c=carry;}break;}
+   case ARM_INS_BFI:case ARM_INS_BFC:case ARM_INS_UBFX:case ARM_INS_SBFX:{
+    bool clear=id==ARM_INS_BFC;unsigned i=clear?1:2;
+    if(a.op_count!=i+2||a.operands[i].type!=ARM_OP_IMM||a.operands[i+1].type!=ARM_OP_IMM||update)throw Unsupported{};
+    auto d=dest(0);if(d==15||(!clear&&dest(1)==15))throw Unsupported{};
+    unsigned l=a.operands[i].imm,w=a.operands[i+1].imm;if(l>=32||!w||w>32-l)throw Unsupported{};
+    uint32_t mask=w==32?UINT32_MAX:(1u<<w)-1,x=clear?0:value(1);
+    if(clear||id==ARM_INS_BFI)r[d]=(r[d]&~(mask<<l))|((x&mask)<<l);
+    else{x=(x>>l)&mask;if(id==ARM_INS_SBFX){uint32_t sign=1u<<(w-1);x=(x^sign)-sign;}r[d]=x;}
+    break;}
+   case ARM_INS_MLA:case ARM_INS_MLS:case ARM_INS_UMULL:case ARM_INS_SMULL:
+   case ARM_INS_UMLAL:case ARM_INS_SMLAL:case ARM_INS_UDIV:case ARM_INS_SDIV:{
+    bool div=id==ARM_INS_UDIV||id==ARM_INS_SDIV;
+    if(a.op_count!=(div?3:4))throw Unsupported{};
+    for(unsigned i=0;i<a.op_count;++i)if(dest(i)==15||a.operands[i].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    auto d=dest(0),x=value(1),y=value(2);
+    if(div){if(update)throw Unsupported{};r[d]=!y?0:id==ARM_INS_UDIV?x/y:uint32_t(int64_t(int32_t(x))/int64_t(int32_t(y)));}
+    else if(id==ARM_INS_MLA||id==ARM_INS_MLS){if(id==ARM_INS_MLS&&update)throw Unsupported{};uint32_t z0=value(3),out=id==ARM_INS_MLA?x*y+z0:z0-x*y;r[d]=out;if(update)nz(out);}
+    else{auto hi=dest(1);if(hi==d)throw Unsupported{};auto a0=value(2),b0=value(3);
+      uint64_t product=(id==ARM_INS_SMULL||id==ARM_INS_SMLAL)?uint64_t(int64_t(int32_t(a0))*int64_t(int32_t(b0))):uint64_t(a0)*b0;
+      if(id==ARM_INS_UMLAL||id==ARM_INS_SMLAL)product+=uint64_t(r[d])|(uint64_t(r[hi])<<32);
+      r[d]=uint32_t(product);r[hi]=uint32_t(product>>32);if(update){n=product>>63;z=product==0;}
+    }break;}
+   case ARM_INS_ADC:case ARM_INS_SBC:{
+    if(a.op_count!=2&&a.op_count!=3)throw Unsupported{};
+    auto d=dest(0);if(d==15)throw Unsupported{};
+    uint32_t x=value(a.op_count==2?0:1),y=value(a.op_count-1);
+    if(id==ARM_INS_SBC)y=~y;
+    auto wide=uint64_t(x)+y+uint32_t(c);auto signedWide=int64_t(int32_t(x))+int64_t(int32_t(y))+uint32_t(c);
+    bool sf=thumb?(ins.size==4?bool(ins.bytes[0]&0x10u):update):bool(ins.bytes[2]&0x10u);
+    r[d]=uint32_t(wide);if(sf){nz(r[d]);c=wide>UINT32_MAX;v=signedWide>INT32_MAX||signedWide<INT32_MIN;}break;}
    case ARM_INS_UXTB:case ARM_INS_UXTH:case ARM_INS_SXTB:case ARM_INS_SXTH:
    case ARM_INS_UXTB16:case ARM_INS_SXTB16:case ARM_INS_UXTAB:case ARM_INS_UXTAH:case ARM_INS_SXTAB:case ARM_INS_SXTAH:
    case ARM_INS_UXTAB16:case ARM_INS_SXTAB16:{

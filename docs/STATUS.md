@@ -204,3 +204,5 @@ The merged test APK passed the process ID call (r0=0x10000) and reached Thumb ST
 
 ## Physical diagnostic e30c8e3 — integer extension family
 STRD passed on physical hardware; first initializer now reaches Thumb UXTB at 0x81594f59, status -7. No initializer completed; main reached bytes 0. Implement local zero/sign extension, rotation and extension-with-add including dual halfword lanes, plus CLZ and byte/bit reversals. Existing AOT already supports basic extension and reversal; synthetic local fixtures check the reported operation and related forms. No proprietary data committed.
+
+- Bring local integer semantics closer to existing AOT: explicit shifts and carry, ADC/SBC, bit-field insert/extract/clear, multiply/accumulate and long products, signed/unsigned division. Add synthetic Thumb edge cases for shifts by 32, rotate, carry and an AOT UXTB check. These are incremental implementations, not complete ARMv7 coverage; floating point/NEON and additional memory operations still need work.
