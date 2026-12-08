@@ -237,7 +237,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(thumb)raw=(raw<<16)|(raw>>16);
     PairTransfer p;if(!decode_pair_transfer(raw,thumb,load,p))throw Unsupported{};
     uint32_t orig=p.rn==15?(thumb?((addr+4)&~3u):addr+8):r[p.rn];
-    uint32_t updated=p.up?orig+p.offset:orig-p.offset,at=p.pre?updated:orig;
+    uint32_t offset=p.regOffset?r[p.rm]:p.offset;uint32_t updated=p.up?orig+offset:orig-offset,at=p.pre?updated:orig;
     // Validate both words before changing any register or guest memory.
     if(at&3u)throw MemoryFault{};checked(at,8);
     std::lock_guard lk(guest->memoryGuard);

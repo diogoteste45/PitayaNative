@@ -40,6 +40,10 @@ int main(){
  m.image.regions.push_back({0xe800,5,{0xe0,0xe9,0x01,0x13,0xf0,0xe8,0x02,0x24,0x70,0x47}});
  // A32 STRD r2,r3,[r0,#4]; LDRD r4,r5,[r0,#4]; BX LR.
  m.image.regions.push_back({0xe900,5,{0xf4,0x20,0xc0,0xe1,0xd4,0x40,0xc0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ // A32 STRD r2,r3,[r0,r1]; LDRD r4,r5,[r0,r1]; BX LR.
+ m.image.regions.push_back({0xea00,5,{0xf1,0x20,0x80,0xe1,0xd1,0x40,0x80,0xe1,0x1e,0xff,0x2f,0xe1}});
+ // T32 STRD r1,r3,[r0,#4]; LDRD r2,r4,[r0,#4]; BX LR.
+ m.image.regions.push_back({0xeb00,5,{0xc0,0xe9,0x01,0x13,0xd0,0xe9,0x01,0x24,0x70,0x47}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
@@ -82,6 +86,10 @@ int main(){
  if(b.execute(regs,&flags,64,0xe801)||regs[0]!=ptr+12||regs[2]!=0x12345678||regs[4]!=0x89abcdef||readWord(ptr+4)!=regs[2]||readWord(ptr+8)!=regs[4]||flags!=0x60000000)return 33;
  regs[0]=ptr;regs[2]=0x76543210;regs[3]=0xfedcba98;
  if(b.execute(regs,&flags,64,0xe900)||regs[0]!=ptr||regs[4]!=regs[2]||regs[5]!=regs[3])return 34;
+ regs[0]=ptr;regs[1]=8;
+ if(b.execute(regs,&flags,64,0xea00)||regs[0]!=ptr||regs[4]!=regs[2]||regs[5]!=regs[3]||readWord(ptr+8)!=regs[2])return 36;
+ regs[0]=ptr;regs[1]=0x11223344;regs[3]=0xaabbccdd;
+ if(b.execute(regs,&flags,64,0xeb01)||regs[0]!=ptr||regs[2]!=regs[1]||regs[4]!=regs[3])return 37;
  regs[0]=ptr+1;auto before=readWord(ptr+4);
  if(b.execute(regs,&flags,64,0xe801)!=-2||regs[0]!=ptr+1||readWord(ptr+4)!=before)return 35;}
  // The fifth public LwMutex argument lives at guest SP, not in R0-R3.

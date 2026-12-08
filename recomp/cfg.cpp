@@ -640,7 +640,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       PairTransfer p;if(!decode_pair_transfer(raw,thumb,load,p))fail();
       auto b=p.rn==15?std::to_string(thumb?((pc+4)&~3u):pc+8)+"u":fmt::format("s.r[{}]",p.rn);
       auto d=fmt::format("s.r[{}]",p.rt),e=fmt::format("s.r[{}]",p.rt2);
-      op="{uint32_t orig="+b+";uint32_t updated=orig"+(p.up?"+":"-")+std::to_string(p.offset)+"u;uint32_t at="+(p.pre?"updated":"orig")+";if((at&3u)||!s.valid(at,8))return finish(-2);";
+      auto offset=p.regOffset?fmt::format("s.r[{}]",p.rm):std::to_string(p.offset)+"u";
+      op="{uint32_t orig="+b+";uint32_t updated=orig"+(p.up?"+":"-")+offset+";uint32_t at="+(p.pre?"updated":"orig")+";if((at&3u)||!s.valid(at,8))return finish(-2);";
       if(load)op+="auto x=s.read(at,8);if(s.fault)return finish(-2);"+d+"=uint32_t(x);"+e+"=uint32_t(x>>32);";
       else op+="s.write(at,(uint64_t("+e+")<<32)|"+d+",8);if(s.fault)return finish(-2);";
       if(p.wb)op+=b+"=updated;";
