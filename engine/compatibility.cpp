@@ -10,6 +10,7 @@
 #include <string_view>
 #include <tuple>
 #include <charconv>
+#include <fstream>
 namespace pitaya::engine {
 namespace {
 template<class K> auto ordered(const std::map<K,uint64_t>& map){
@@ -28,7 +29,7 @@ std::string safe_relocation_fields(std::string_view e){
 }
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
- for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","duplicate library/NID export","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
+ for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","duplicate library/NID export","ambiguous library/NID export","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
    if(e.find(label)!=std::string_view::npos)return label;
  return "invalid or unsupported ELF/SELF layout";
 }
@@ -152,6 +153,8 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
        }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
      }
    }
+   // Compare the same main image even when the group eventually links.
+   auto mainBefore=analyze_cfg(module,false),mainAfter=analyze_cfg(module);
    auto inventory=module_inventory(module,libraries);
    std::string report;
    try{
@@ -160,12 +163,23 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }catch(const std::exception& e){
      report=compatibility_report(module)+inventory+"runtime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }
+   report+="main_baseline_covered_executable_bytes="+std::to_string(mainBefore.coveredBytes)+"\nmain_covered_executable_bytes="+std::to_string(mainAfter.coveredBytes)+"\nmain_executable_bytes="+std::to_string(mainAfter.executableBytes)+"\n";
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
    unsigned initCount=0,tlsCount=0;for(const auto& m:libraries){if(m.image.entry)++initCount;if(m.tls.memorySize||m.tlsImportCount||m.tlsExportCount)++tlsCount;}
    for(size_t i=0;i<libraries.size();++i){const auto& m=libraries[i];report+="module_tls ordinal="+std::to_string(i+1)+" bytes="+std::to_string(m.tls.memorySize)+" exports="+std::to_string(m.tlsExportCount)+" opaque="+std::to_string(m.opaqueTlsExports)+" hash_records="+std::to_string(m.exportHashRecords)+" alternate_set_records="+std::to_string(m.exportAlternateSetRecords)+" imports="+std::to_string(m.tlsImportCount)+"\n";}
    report+="module_requires_initializer="+std::to_string(initCount)+"\nmodule_requires_tls="+std::to_string(tlsCount)+"\nmodule_inspection_only=1\n";
    for(auto& [reason,count]:reasons)report+="module_rejected_count="+std::to_string(count)+" reason="+reason+"\n";
    report+=std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n";
+   // Marker is produced by the local launcher, never by an uploaded game.
+   // Parse only bounded numeric totals and never return filenames or bytes.
+   unsigned recognized=0,unknown=0,errors=0;
+   auto marker=input.parent_path()/".asset-probe";std::error_code ec;
+   if(std::filesystem::is_regular_file(marker,ec)&&std::filesystem::file_size(marker,ec)<=128&&!ec){
+     std::ifstream f(marker);std::string tail;
+     if((f>>recognized>>unknown>>errors)&&!(f>>tail)&&uint64_t(recognized)+unknown+errors<=16)
+       report+="asset_header_samples="+std::to_string(recognized+unknown+errors)+"\nasset_readable_known_headers="+std::to_string(recognized)+"\nasset_unknown_headers="+std::to_string(unknown)+"\nasset_read_errors="+std::to_string(errors)+"\nasset_protection="+(recognized?std::string("some recognizable plaintext headers; other assets undetermined"):std::string("undetermined"))+"\n";
+     else report+="asset_protection=undetermined\n";
+   }else report+="asset_protection=undetermined; no asset sample\n";
    return report;
  }
  catch(const std::exception& e){auto reason=loader_error(e.what());return "pitaya-compat-v1\nloader=failed\nreason="+reason+"\ncfg_status=unavailable_loader_rejected\nimport_status=unavailable_loader_rejected\ngxp_status=unavailable_loader_rejected\n"+safe_relocation_fields(e.what())+(reason=="unrecognized executable header"?"executable_format=unknown\nplaintext_elf_or_self_required=1\nencryption_status=undetermined\n":"")+(std::filesystem::is_regular_file(input.parent_path()/".pfs-present")?"pfs_metadata=present; plaintext asset access required; encryption not determined\n":"pfs_metadata=not supplied or absent; plaintext asset access required\n");}

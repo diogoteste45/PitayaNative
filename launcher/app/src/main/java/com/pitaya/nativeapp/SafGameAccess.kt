@@ -67,6 +67,19 @@ class SafGameAccess(context:Context,private val tree:Uri,private val root:String
         val dir=find("sce_module")?.takeIf{it.directory}?:return emptyList()
         return children(dir.id).filter{!it.directory&&it.name.endsWith(".suprx",true)}.sortedBy{it.name}.also{require(it.size<=7){"Limite de módulos: 7"}}
     }
+    fun sampleAssets():AssetSample{
+        val sample=AssetSample();var dirs=0
+        fun scan(id:String,depth:Int){
+            if(depth>3||dirs>=32||sample.full)return
+            dirs++
+            for(node in children(id)){
+                if(sample.full)break
+                if(!AssetSample.include(node.name))continue
+                if(node.directory)scan(node.id,depth+1) else sample.add{open(node)}
+            }
+        }
+        scan(root,0);return sample
+    }
     fun hasPfs()=find("sce_pfs")?.directory==true
     // JNI metadata only; no file bytes. Error is one negative errno.
     fun statReadOnly(path:String):LongArray=try{

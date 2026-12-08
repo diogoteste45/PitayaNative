@@ -56,12 +56,14 @@ class GameStore(private val context: Context) {
                 val saf=SafGameAccess(context,game.tree,game.documentId!!)
                 copy(saf.open("eboot.bin"),executable)
                 saf.modules().forEachIndexed{i,node->copy(saf.open(node),File(modules,"module-$i.suprx"))}
+                runCatching{File(work,".asset-probe").writeText(saf.sampleAssets().toString())}
                 saf.hasPfs()
             }else{
                 copy(File(game.folder,"eboot.bin").inputStream(),executable)
                 val candidates=File(game.folder,"sce_module").listFiles()?.filter{it.isFile&&it.extension.equals("suprx",true)}?.sortedBy{it.name}.orEmpty()
                 require(candidates.size<=7){"Limite de módulos: 7"}
                 candidates.forEachIndexed{i,f->copy(f.inputStream(),File(modules,"module-$i.suprx"))}
+                runCatching{File(work,".asset-probe").writeText(AssetSample.local(game.folder).toString())}
                 File(game.folder,"sce_pfs").isDirectory
             }
             if(pfs)File(work,".pfs-present").writeText("1")
