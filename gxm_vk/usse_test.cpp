@@ -143,7 +143,10 @@ int main(int argc,char** argv){
  for(size_t i=5;i<dualSpv.size();i+=dualSpv[i]>>16){unsigned op=dualSpv[i]&65535;samples+=op==87;binding1|=op==71&&(dualSpv[i]>>16)==4&&dualSpv[i+2]==33&&dualSpv[i+3]==1;}
  if(samples!=2||!binding1)return 54;
  auto grad=decode_dependent_sample(dual,smp|(3ull<<40)|(1ull<<28)|(2ull<<0));if(!grad||grad->lodMode!=3||grad->gradient.word!=4||grad->gradient.bank!=SampleBank::Output)return 55;
- dual.dependentSamplers.erase(9);if(dual_texture_fragment(dual)||decode_dependent_sample(dual,smp))return 56;
+ dual.primary[1]=smp|(3ull<<40)|(2ull<<28);auto gradSpv=translate_spirv(dual);bool explicitGrad=false;
+ for(size_t i=5;i<gradSpv.size();i+=gradSpv[i]>>16)explicitGrad|=(gradSpv[i]&65535)==88&&(gradSpv[i]>>16)==8&&gradSpv[i+5]==4;
+ if(!explicitGrad||gradSpv==dualSpv)return 58;
+ dual.primary[1]=smp;dual.dependentSamplers.erase(9);if(dual_texture_fragment(dual)||decode_dependent_sample(dual,smp))return 56;
  try{translate_spirv(dual);return 57;}catch(const std::exception&){}
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
@@ -163,6 +166,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"dual-sample.frag.spv",&dualSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"position3.vert.spv",&xyzVs},std::pair{"vertex-color.vert.spv",&cvSpv},std::pair{"vertex-color.frag.spv",&cfSpv},std::pair{"dual-sample.frag.spv",&dualSpv},std::pair{"dual-gradient.frag.spv",&gradSpv},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
