@@ -43,8 +43,9 @@ class Gxm {
  std::map<uint32_t,gxm::Blend> fragmentBlends;
  std::map<uint32_t,gxm::SecondaryUniformPlan> fragmentSecondary;
  std::set<uint32_t> syncs,texturedFragments;
+ std::set<uint32_t> dualTextureFragments;
  std::map<uint32_t,uint32_t> strides;
- std::array<uint32_t,4> texture{};bool textureBound=false;
+ std::array<uint32_t,4> texture{},texture1{};bool textureBound=false,texture1Bound=false;
  uint32_t word(uint32_t p);
  void put(uint32_t p,uint32_t x);
  uint32_t handle();

@@ -227,7 +227,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    if(a[4]){auto decoded=gxm::decode_blend(word(a[4]));if(!decoded)return unsupportedValue;blend=*decoded;}
    std::optional<gxm::SecondaryUniformPlan> secondary;
     if(!it->second.secondary.empty())secondary=gxm::prepare_secondary_uniforms(it->second);
-    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();if(secondary)fragmentSecondary.emplace(id,std::move(*secondary));fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);if(gxm::color_fragment(it->second))colorFragments.insert(id);put(a[6],id);return 0;
+    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();if(secondary)fragmentSecondary.emplace(id,std::move(*secondary));fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);if(gxm::dual_texture_fragment(it->second))dualTextureFragments.insert(id);if(gxm::color_fragment(it->second))colorFragments.insert(id);put(a[6],id);return 0;
  }
  case 0x277794C4:{
    auto it=programAddresses.find(a[0]);require(it!=programAddresses.end(),"unregistered GXP parameter lookup");
@@ -308,11 +308,11 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  case 0x31FF8ABD:require(context&&a[0]==context&&vertices.contains(a[1]),"invalid vertex binding");vs=a[1];return 0;
  case 0xAD2F48D9:require(context&&a[0]==context&&fragments.contains(a[1]),"invalid fragment binding");fs=a[1];return 0;
  case 0x29C34DF5:{
-   require(context&&a[0]==context&&a[1]==0,"only fragment texture unit 0 supported");mem.view(a[2],16);
+   require(context&&a[0]==context&&a[1]<=1,"only fragment texture units 0 and 1 supported");mem.view(a[2],16);
    std::array<uint32_t,4> words{};for(unsigned i=0;i<4;++i)words[i]=word(a[2]+4*i);
    auto d=gxm::texture_desc(words);require(d.format==0x0c000000||d.format==0x0c001000||d.format==0x80000000u||d.format==0x81000000u||d.format==0x80004000u||d.format==0x81004000u,"sampled upload format unsupported");
    require(((words[0]>>10)&3)<=1&&((words[0]>>12)&3)<=1&&((words[0]>>3)&7)<=2&&((words[0]>>6)&7)<=2&&(words[3]>>31),"unsupported sampler state");
-   mem.view(words[2]&~3u,gxm::texture_bytes(d));texture=words;textureBound=true;return 0;
+   mem.view(words[2]&~3u,gxm::texture_bytes(d));if(a[1]){texture1=words;texture1Bound=true;}else{texture=words;textureBound=true;}return 0;
  }
  case 0x895DF2E9:require(context&&a[0]==context&&a[1]==0,"invalid vertex stream");mem.view(a[2],16);stream=a[2];return 0;
  case 0x8734FF4E:case 0xDBA33160:
@@ -336,6 +336,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    for(unsigned i=0;i<a[4];++i){uint16_t k=uint16_t(b[2*i])|uint16_t(b[2*i+1])<<8;require(k<64000,"vertex index range");idx.push_back(k);max=std::max(max,k);}
    auto stride=strides.at(vs);bool sampled=texturedFragments.contains(fs);
    require(!sampled||((stride==24||stride==20)&&textureBound),"shader interface or texture mismatch");
+   require(!dualTextureFragments.contains(fs)||(sampled&&texture1Bound),"missing second fragment texture");
    require(!colorFragments.contains(fs)||colorVertices.contains(vs),"missing vertex color varying");
    auto data=mem.view(stream,size_t(max+1)*stride);std::vector<float> v;v.reserve(size_t(max+1)*stride/4);
    for(size_t i=0;i<data.size();i+=4){uint32_t x=0;for(unsigned j=0;j<4;++j)x|=uint32_t(data[i+j])<<(j*8);float f=std::bit_cast<float>(x);require(std::isfinite(f),"nonfinite vertex");v.push_back(f);}
@@ -358,6 +359,11 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
     auto d=gxm::texture_desc(texture);auto rgba=gxm::decode_texture(d,mem.view(texture[2]&~3u,gxm::texture_bytes(d)));
     draw.texWidth=d.width;draw.texHeight=d.height;draw.minFilter=(texture[0]>>10)&3;draw.magFilter=(texture[0]>>12)&3;draw.uAddr=(texture[0]>>6)&7;draw.vAddr=(texture[0]>>3)&7;
     draw.texRgba.reserve(rgba.size());for(float f:rgba)draw.texRgba.push_back(uint8_t(std::lround(std::clamp(f,0.f,1.f)*255.f)));
+   }
+   if(dualTextureFragments.contains(fs)){
+     auto d=gxm::texture_desc(texture1);auto rgba=gxm::decode_texture(d,mem.view(texture1[2]&~3u,gxm::texture_bytes(d)));
+     auto& t=draw.texture1;t.width=d.width;t.height=d.height;t.minFilter=(texture1[0]>>10)&3;t.magFilter=(texture1[0]>>12)&3;t.uAddr=(texture1[0]>>6)&7;t.vAddr=(texture1[0]>>3)&7;
+     t.rgba.reserve(rgba.size());for(float f:rgba)t.rgba.push_back(uint8_t(std::lround(std::clamp(f,0.f,1.f)*255.f)));
    }return 0;
  }
  case 0xFE300E2F:require(scene&&a[0]==context&&!a[1]&&!a[2]&&!draw.indices.empty(),"invalid EndScene");scene=false;ended=true;return 0;

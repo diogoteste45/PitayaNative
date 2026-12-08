@@ -1,5 +1,6 @@
 #include "usse.hpp"
 #include "secondary_ir.hpp"
+#include "sample_ir.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -298,7 +299,43 @@ static std::optional<Swizzle> sampled_pack_flow(const Program& p){
  if(p.primary.size()==3&&p.primary[1]!=0xf800094000000000ull)return {};
  return decode_output_pack(p.primary.back(),2);
 }
+// A fully validated, straight-line dependent sample: iterator RGBA from
+// unit 0 supplies the XY address of unit 1, which returns RGBA to PA0.
+// Other primary instructions must be lowered separately, never skipped.
+struct DualSampleFlow {Swizzle lanes;bool gradients;};
+static std::optional<DualSampleFlow> dual_sample_flow(const Program& p){
+ std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+ std::array<uint8_t,32> query{};query[0]=1;query[1]=3;query[2]=1;query[3]=3;
+ if(p.flags!=0x00180805u||p.minor<5||p.interface!=iface||p.samplerQuery!=query||p.texunits!=33||
+    p.parameters.size()!=2||p.defaultUniformWords||!p.secondary.empty()||!p.literals.empty()||
+    p.primary.size()!=3||p.primary[0]!=0xfa44070000000000ull)return {};
+ bool units[2]{};for(const auto& a:p.parameters){if(a.category!=2||a.resource>1||a.arraySize!=1||units[a.resource])return {};units[a.resource]=true;}
+ auto sample=decode_dependent_sample(p,p.primary[1]);
+ if(!sample||sample->unit!=1||sample->destination||!sample->primaryDestination||sample->halfResult||
+    sample->coordinate.bank!=SampleBank::Primary||sample->coordinate.word)return {};
+ if(sample->lodMode==3&&(sample->gradient.bank!=SampleBank::Primary||sample->gradient.word))return {};
+ auto lanes=decode_output_pack(p.primary[2],2);if(!lanes)return {};
+ return DualSampleFlow{*lanes,sample->lodMode==3};
+}
+bool dual_texture_fragment(const Program& p){return bool(dual_sample_flow(p));}
+static std::vector<uint32_t> dual_sample_shader(const DualSampleFlow& flow){
+ Writer s;auto main=s.id(),vt=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id(),inPtr=s.id(),outPtr=s.id(),uv=s.id(),out=s.id();
+ auto image=s.id(),sampled=s.id(),samplerPtr=s.id(),tex0=s.id(),tex1=s.id();
+ s.op(17,{1});s.op(14,{0,1});s.op(15,{4,main,0x6e69616d,0,uv,out});s.op(16,{main,7});
+ s.op(71,{uv,30,0});s.op(71,{out,30,0});s.op(71,{tex0,34,0});s.op(71,{tex0,33,0});s.op(71,{tex1,34,0});s.op(71,{tex1,33,1});
+ s.op(19,{vt});s.op(33,{fn,vt});s.op(22,{f,32});s.op(23,{v2,f,2});s.op(23,{v4,f,4});
+ s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{samplerPtr,0,sampled});
+ s.op(32,{inPtr,1,v2});s.op(32,{outPtr,3,v4});s.op(59,{inPtr,uv,1});s.op(59,{outPtr,out,3});s.op(59,{samplerPtr,tex0,0});s.op(59,{samplerPtr,tex1,0});
+ s.op(54,{vt,main,0,fn});s.op(248,{s.id()});
+ auto coords=s.id(),t0=s.id(),first=s.id(),dependent=s.id(),t1=s.id(),second=s.id(),rounded=s.id();
+ s.op(61,{v2,coords,uv});s.op(61,{sampled,t0,tex0});s.op(87,{v4,first,t0,coords});
+ s.op(79,{v2,dependent,first,first,0,1});s.op(61,{sampled,t1,tex1});
+ if(flow.gradients){auto dy=s.id();s.op(79,{v2,dy,first,first,2,3});s.op(88,{v4,second,t1,dependent,4,dependent,dy});}
+ else s.op(87,{v4,second,t1,dependent});
+ auto value=apply_swizzle(s,v4,second,flow.lanes);s.op(116,{v4,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
+}
 bool texture_fragment(const Program& p){
+ if(dual_texture_fragment(p))return true;
  if(!p.secondary.empty()){
    Program primary=p;primary.secondary.clear();primary.literals.clear();
    return bool(color_math_flow(primary));
@@ -345,6 +382,7 @@ static std::vector<uint32_t> translate_impl(const Program& p){
    if(auto lanes=uniform_color_flow(primary))return uniform_color_shader(*lanes);
    throw UsseContextUnsupported(UsseContext::secondary_program);
  }
+ if(auto lanes=dual_sample_flow(p))return dual_sample_shader(*lanes);
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(color_matrix_vertex(p))return texture_shader(false,true,{},{},{},true,true);
  if(auto alpha=alpha_test_flow(p,true))return texture_shader(true,false,alpha,{},{},false,true);

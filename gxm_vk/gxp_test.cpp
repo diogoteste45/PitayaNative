@@ -22,5 +22,12 @@ int main(){
  w(144,3);w(184,16,2);w(188,20,2);w(190,4,2);
  p=pitaya::gxm::parse_gxp(b);if(p.literalBase!=20||p.literalContainerWords!=4)return 4;
  w(144,4);w(192,16,2);try{pitaya::gxm::parse_gxp(b);return 5;}catch(const std::exception&){}
+ // A dependent sampler in DATA contains four consecutive control words.
+ w(144,3);w(128,4);w(132,88); // records start at 220
+ for(unsigned i=0;i<4;++i){w(220+4*i,4+i,2);w(222+4*i,i,2);}
+ p=pitaya::gxm::parse_gxp(b);if(p.dependentSamplers.size()!=4||p.dependentSamplers.at(4)!=4||p.dependentSamplers.at(7)!=7)return 6;
+ w(226,0,2);try{pitaya::gxm::parse_gxp(b);return 7;}catch(const std::exception&){}
+ w(226,8,2);try{pitaya::gxm::parse_gxp(b);return 8;}catch(const std::exception&){}
+
  std::cout<<"GXP header, instruction words and parameter bounds verified\n";
 }

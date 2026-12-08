@@ -38,6 +38,8 @@ jobs:
           spirv-val --target-env vulkan1.0 build/gxm_vk/secondary.comp.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/vertex-color.vert.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/vertex-color.frag.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/dual-sample.frag.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/dual-gradient.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/alpha-test.frag.spv
           for shader in tint add tint-alpha uniform-color uniform-swizzle sample-pack alpha-swizzle; do spirv-val --target-env vulkan1.0 "build/gxm_vk/$shader.frag.spv"; done
   android:
