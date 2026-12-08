@@ -1,4 +1,5 @@
 #include "local_guest.hpp"
+#include "pair_transfer.hpp"
 #include <capstone/capstone.h>
 #include <capstone/arm.h>
 #include <algorithm>
@@ -230,6 +231,19 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     checked(ptr,4*a.op_count);
     for(unsigned i=0;i<a.op_count;++i){auto d=dest(i);if(pop)set(d,read(ptr+4*i,4));else write(ptr+4*i,4,r[d]);}
     r[13]=pop?ptr+4*a.op_count:ptr;break;}
+   case ARM_INS_LDRD:case ARM_INS_STRD:{
+    bool load=id==ARM_INS_LDRD;if(ins.size!=4)throw Unsupported{};
+    uint32_t raw=uint32_t(ins.bytes[0])|(uint32_t(ins.bytes[1])<<8)|(uint32_t(ins.bytes[2])<<16)|(uint32_t(ins.bytes[3])<<24);
+    if(thumb)raw=(raw<<16)|(raw>>16);
+    PairTransfer p;if(!decode_pair_transfer(raw,thumb,load,p))throw Unsupported{};
+    uint32_t orig=p.rn==15?(thumb?((addr+4)&~3u):addr+8):r[p.rn];
+    uint32_t updated=p.up?orig+p.offset:orig-p.offset,at=p.pre?updated:orig;
+    // Validate both words before changing any register or guest memory.
+    if(at&3u)throw MemoryFault{};checked(at,8);
+    std::lock_guard lk(guest->memoryGuard);
+    if(load){auto lo=rawRead(at,4),hi=rawRead(at+4,4);r[p.rt]=lo;r[p.rt2]=hi;}
+    else{rawWrite(at,4,r[p.rt]);rawWrite(at+4,4,r[p.rt2]);}
+    if(p.wb)r[p.rn]=updated;break;}
    case ARM_INS_LDR:case ARM_INS_LDRB:case ARM_INS_LDRH:case ARM_INS_LDRSB:case ARM_INS_LDRSH:case ARM_INS_STR:case ARM_INS_STRB:case ARM_INS_STRH:{
     if(a.op_count<2||a.op_count>3||a.operands[1].type!=ARM_OP_MEM)throw Unsupported{};
     auto d=dest(0);const auto& o=a.operands[1];auto b=reg(o.mem.base);uint32_t orig=rr(b);

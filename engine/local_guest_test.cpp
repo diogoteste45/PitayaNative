@@ -36,6 +36,10 @@ int main(){
  m.image.regions.push_back({0xe500,5,{0x9f,0x1f,0x90,0xe1,0x1f,0xf0,0x7f,0xf5,0x91,0x2f,0x80,0xe1,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0xe600,5,{0x50,0xe8,0x00,0x1f,0x01,0x31,0x40,0xe8,0x00,0x12,0x10,0x46,0x70,0x47}});
  m.image.regions.push_back({0xe702,5,{0x79,0x44,0x08,0x46,0x70,0x47}});
+ // T32 STRD r1,r3,[r0,#4]!; LDRD r2,r4,[r0],#8; BX LR.
+ m.image.regions.push_back({0xe800,5,{0xe0,0xe9,0x01,0x13,0xf0,0xe8,0x02,0x24,0x70,0x47}});
+ // A32 STRD r2,r3,[r0,#4]; LDRD r4,r5,[r0,#4]; BX LR.
+ m.image.regions.push_back({0xe900,5,{0xf4,0x20,0xc0,0xe1,0xd4,0x40,0xc0,0xe1,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
@@ -72,6 +76,14 @@ int main(){
  if(!run(0xe601,0,0,0,exclusiveData)||readWord(exclusiveData)!=12)return 30;
  if(!run(0xe400,-2,exclusiveData+1,0xe400,exclusiveData+1))return 31;
  if(!run(0xe703,0,0xe706))return 32;
+ // Doubleword accesses preserve register ordering, flags and writeback.
+ {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
+ regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,64,0xe801)||regs[0]!=ptr+12||regs[2]!=0x12345678||regs[4]!=0x89abcdef||readWord(ptr+4)!=regs[2]||readWord(ptr+8)!=regs[4]||flags!=0x60000000)return 33;
+ regs[0]=ptr;regs[2]=0x76543210;regs[3]=0xfedcba98;
+ if(b.execute(regs,&flags,64,0xe900)||regs[0]!=ptr||regs[4]!=regs[2]||regs[5]!=regs[3])return 34;
+ regs[0]=ptr+1;auto before=readWord(ptr+4);
+ if(b.execute(regs,&flags,64,0xe801)!=-2||regs[0]!=ptr+1||readWord(ptr+4)!=before)return 35;}
  // The fifth public LwMutex argument lives at guest SP, not in R0-R3.
  {auto work=b.kernel.memory.allocate(32,8),name=b.kernel.memory.allocate(8,4),opt=b.kernel.memory.allocate(4,4),stack=b.kernel.memory.allocate(8,8);
  auto nameBytes=b.kernel.memory.view(name,2);nameBytes[0]='m';nameBytes[1]=0;

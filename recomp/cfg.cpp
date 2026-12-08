@@ -1,4 +1,5 @@
 #include "cfg.hpp"
+#include "pair_transfer.hpp"
 #include "vita.hpp"
 #include <capstone/capstone.h>
 #include <capstone/arm.h>
@@ -251,7 +252,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
     if(thumb&&((instruction->size==2&&instruction->bytes[0]==0x00&&instruction->bytes[1]==0xbf)||(instruction->size==4&&instruction->bytes[0]==0xaf&&instruction->bytes[1]==0xf3&&instruction->bytes[2]==0x00&&instruction->bytes[3]==0x80)))id=ARM_INS_NOP;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
-    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB))fail();
+    if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB&&id!=ARM_INS_LDRD&&id!=ARM_INS_STRD))fail();
     auto cond=(id==ARM_INS_IT||id==ARM_INS_CLREX||(thumb&&member==itMembers.end()&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH)))?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
@@ -632,6 +633,19 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       auto dest=dst(),lhs=a.op_count==2?dest:val(1),rhs=val(a.op_count-1);
       op=dest+"=s.sub("+rhs+","+lhs+","+(a.update_flags?"true":"false")+");";
     }else if((id==ARM_INS_CMP||id==ARM_INS_CMN)&&a.op_count==2){op=std::string(id==ARM_INS_CMP?"s.sub(":"s.add(")+val(0)+","+val(1)+",true);";}
+    else if(id==ARM_INS_LDRD||id==ARM_INS_STRD){
+      bool load=id==ARM_INS_LDRD;if(instruction->size!=4)fail();
+      uint32_t raw=uint32_t(instruction->bytes[0])|(uint32_t(instruction->bytes[1])<<8)|(uint32_t(instruction->bytes[2])<<16)|(uint32_t(instruction->bytes[3])<<24);
+      if(thumb)raw=(raw<<16)|(raw>>16);
+      PairTransfer p;if(!decode_pair_transfer(raw,thumb,load,p))fail();
+      auto b=p.rn==15?std::to_string(thumb?((pc+4)&~3u):pc+8)+"u":fmt::format("s.r[{}]",p.rn);
+      auto d=fmt::format("s.r[{}]",p.rt),e=fmt::format("s.r[{}]",p.rt2);
+      op="{uint32_t orig="+b+";uint32_t updated=orig"+(p.up?"+":"-")+std::to_string(p.offset)+"u;uint32_t at="+(p.pre?"updated":"orig")+";if((at&3u)||!s.valid(at,8))return finish(-2);";
+      if(load)op+="auto x=s.read(at,8);if(s.fault)return finish(-2);"+d+"=uint32_t(x);"+e+"=uint32_t(x>>32);";
+      else op+="s.write(at,(uint64_t("+e+")<<32)|"+d+",8);if(s.fault)return finish(-2);";
+      if(p.wb)op+=b+"=updated;";
+      op+="}";
+    }
     else if(a.writeback&&(id==ARM_INS_LDR||id==ARM_INS_STR||id==ARM_INS_LDRB||id==ARM_INS_STRB)){
       // A32 single data transfer, immediate offset; P selects pre/post index.
       // Do not silently emulate unpredictable PC/base aliasing or unprivileged forms.
