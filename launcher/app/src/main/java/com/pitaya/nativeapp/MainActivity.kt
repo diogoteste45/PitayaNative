@@ -538,7 +538,7 @@ class MainActivity : Activity() {
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
                 task("Exportando diagnóstico…"){
                     val log=diagnosticLogs()
-                    val probe=nativeDiagnostics(5).ifBlank { if(log.lineSequence().none{it.startsWith("[Vulkan] loader=")})nativeVulkanProbe() else "" }
+                    val probe=nativeVulkanProbe()
                     contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe,nativeDiagnostics(4))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }

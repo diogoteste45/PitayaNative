@@ -15,6 +15,9 @@ class VulkanDiagnosticExportTest {
    val probe=activity.nativeVulkanProbe()
    assertTrue(probe,probe.contains("[Vulkan] loader=system probe=surface_free GPU="))
    assertTrue(probe,probe.contains("probe_extensions")&&probe.contains("VK_KHR_swapchain="))
+   assertTrue(probe,probe.contains("render_test=offscreen_triangle_pass"))
+   val actual=activity.nativeDiagnostics(4)
+   assertTrue(actual,actual.contains("probe=offscreen_triangle")&&actual.contains("pixel_check=pass")&&actual.contains("draw_calls=1")&&actual.contains("barrier_calls=2"))
    fun zip(last:String):Map<String,String>{
     val bytes=ByteArrayOutputStream()
     DiagnosticZip.write(bytes,"","synthetic device","test","test","","",vulkanProbe=probe,lastPerformance=last)

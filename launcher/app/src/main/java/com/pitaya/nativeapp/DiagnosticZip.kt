@@ -19,7 +19,7 @@ object DiagnosticZip {
             if(legacy!=null) "USSE instruction 0 opcode class "+(legacy.groupValues[1].toULong(16) shr 59).toString()
             else if(line.contains("USSE dump")||line.contains("Loaded module ")||line.contains("unsupported at ")&&line.contains("bytes ")) "" else line
         }.joinToString("\n")
-        val gpu=bounded.lineSequence().filter{it.startsWith("[Vulkan] loader=")}.distinct().joinToString("\n").ifBlank{vulkanProbe}
+        val gpu=vulkanProbe.ifBlank{bounded.lineSequence().filter{it.startsWith("[Vulkan] loader=")}.distinct().joinToString("\n")}
         val performance=lastPerformance.takeIf{it.startsWith("[PERF] ")} ?: bounded.lineSequence().filter{it.startsWith("[PERF] ")}.lastOrNull()?.let{it+"\n"} ?: "render_test=not_measured\ndraw_calls=unavailable\nuploads=unavailable\nbarrier_calls=unavailable\nframe_time=unavailable\n"
         val entries=linkedMapOf(
             "engine.log" to bounded,

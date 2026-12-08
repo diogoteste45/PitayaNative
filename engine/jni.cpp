@@ -6,6 +6,7 @@
 #include <charconv>
 #include <jni.h>
 #include <vulkan/vulkan.h>
+#include "../gxm_vk/offscreen_probe.hpp"
 #include <sstream>
 #include <chrono>
 #include <cstring>
@@ -160,7 +161,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_pitaya_nativeapp_MainActivity_nat
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nativeVulkanProbe(JNIEnv* e,jobject){
- // Surface-free system loader probe: no device, swapchain or custom ICD execution.
+ // Surface-free system loader probe, followed by one original offscreen triangle.
  auto started=std::chrono::steady_clock::now();
  std::ostringstream out;
  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};app.pApplicationName="Pitaya diagnostic";app.apiVersion=VK_API_VERSION_1_0;
@@ -193,6 +194,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_pitaya_nativeapp_MainActivity_nati
   for(auto name:{"VK_KHR_swapchain","VK_KHR_driver_properties","VK_KHR_synchronization2","VK_KHR_dynamic_rendering","VK_KHR_maintenance1","VK_KHR_maintenance4","VK_EXT_descriptor_indexing","VK_EXT_memory_budget"})out<<' '<<name<<'='<<has(name);
   out<<"\n";
  }
- out<<"[Vulkan] probe_cpu_us="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count()<<" render_test=not_run";
+ auto rendered=pitaya::vk::offscreen_probe(devices[0]);
+ if(!rendered.performance.empty())pitaya::engine::log(rendered.performance);
+ out<<"[Vulkan] probe_cpu_us="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-started).count()<<" render_test="<<rendered.status;
  return e->NewStringUTF(out.str().c_str());
 }
