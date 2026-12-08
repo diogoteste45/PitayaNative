@@ -28,5 +28,7 @@ struct Draw {
  bool matrixEnabled=false;
  std::array<float,16> matrix{};
  Blend blend{};
+ uint32_t fragmentUniformBytes=0;
+ std::array<float,8> fragmentUniform{};
 };
 }

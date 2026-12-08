@@ -236,8 +236,13 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  }
  case 0x65DD0C84:{
    auto it=uniformParameters.find(a[1]);require(it!=uniformParameters.end(),"invalid uniform parameter");
-   const auto& p=it->second;require(p.category==1&&p.type==0&&p.container==14&&p.resource==0&&p.components==4&&p.arraySize==4&&a[2]<=16&&a[3]<=16-a[2],"only default float4x4 uniform supported");
-   require(uint64_t(a[0])+4*a[2]<=UINT32_MAX,"uniform range");auto src=mem.view(a[4],4*a[3]),dst=mem.view(a[0]+4*a[2],4*a[3]);
+   const auto& p=it->second;uint64_t count=uint64_t(p.components)*p.arraySize;
+   require(p.category==1&&p.type==0&&p.container==14&&p.components>=1&&p.components<=4&&count<=65536&&a[2]<=count&&a[3]<=count-a[2],"invalid default float uniform range");
+   uint64_t start=uint64_t(a[0])+4ull*(uint64_t(p.resource)+a[2]);
+   require(a[0]&&start+4ull*a[3]<=UINT32_MAX,"uniform range");
+   if(!a[3])return 0;
+   if(a[0]==fragmentUniform&&fs)require(4ull*(uint64_t(p.resource)+a[2]+a[3])<=uniformSizes.at(fs),"fragment uniform reservation");
+   auto src=mem.view(a[4],4*a[3]),dst=mem.view(uint32_t(start),4*a[3]);
    std::memmove(dst.data(),src.data(),src.size());return 0;
  }
  case 0xC697CAE5:require(context&&a[0]==context,"invalid default uniform context");mem.view(a[1],64);defaultUniform=a[1];return 0;
@@ -334,6 +339,11 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    if(matrixPrograms.contains(vs)){
     require(defaultUniform,"missing matrix uniform");mem.view(defaultUniform,64);draw.matrixEnabled=true;
     for(unsigned i=0;i<16;++i){auto f=std::bit_cast<float>(word(defaultUniform+i*4));require(std::isfinite(f),"nonfinite matrix");draw.matrix[i]=f;}
+   }
+   if(auto bytes=uniformSizes.at(fs);bytes){
+     require((bytes==16||bytes==32)&&fragmentUniform,"missing or unsupported fragment uniform");mem.view(fragmentUniform,bytes);
+     draw.fragmentUniformBytes=bytes;
+     for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=std::bit_cast<float>(word(fragmentUniform+4*i));
    }
    if(sceneDepth){draw.depthEnabled=true;draw.depthCompare=depthCompare;draw.depthWrite=depthWrite;draw.clearDepth=depthSurfaces.at(sceneDepth).clear;}
    if(sampled){
