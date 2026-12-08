@@ -36,6 +36,6 @@ int main(int argc,char** argv){
  std::cout<<"gxp_candidates="<<total<<"\ntranslated="<<translated<<"\nsecondary_total="<<secondary
           <<"\nsecondary_decoded="<<decoded<<"\nsecondary_prepared="<<prepared<<"\n";
  std::cout<<"dependent_samples="<<samples<<"\ndependent_samples_decoded="<<samplesDecoded<<"\n";
- for(auto [k,v]:blocked]std::cout<<"blocked_"<<k<<"="<<v<<"\n";
+ for(auto [k,v]:blocked)std::cout<<"blocked_"<<k<<"="<<v<<"\n";
  return total?0:1;
 }
