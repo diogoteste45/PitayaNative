@@ -2,6 +2,7 @@ name: VitaSDK homebrew
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/check_public_inputs.py
+      - run: bash tools/prepare_nid_names.sh
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - name: Generate original textured GXP using pinned open-shacccg IR backend
         run: |
@@ -102,6 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/check_public_inputs.py
+      - run: bash tools/prepare_nid_names.sh
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:
@@ -154,6 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/check_public_inputs.py
+      - run: bash tools/prepare_nid_names.sh
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - uses: actions/setup-java@v4
         with:

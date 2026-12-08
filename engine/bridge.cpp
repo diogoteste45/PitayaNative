@@ -72,7 +72,8 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     if(threads.size()>=16)return noMemory;
     auto t=std::make_shared<Thread>();t->address=a[1];t->stackSize=(a[3]+15)&~15u;t->priority=a[2];t->stack=kernel.memory.allocate(t->stackSize,16);
     auto b=kernel.memory.view(t->stack,t->stackSize);std::fill(b.begin(),b.end(),0);
-    try{t->moduleTls=allocate_module_tls();}catch(...){kernel.memory.release(t->stack);throw;}
+    try{t->moduleTls=allocate_module_tls();t->tls=kernel.memory.allocate(256,16);auto slots=kernel.memory.view(t->tls,256);std::fill(slots.begin(),slots.end(),0);}
+    catch(...){if(t->moduleTls)kernel.memory.release(t->moduleTls);if(t->tls)kernel.memory.release(t->tls);kernel.memory.release(t->stack);throw;}
     auto id=nextThread++;threads.emplace(id,t);return int32_t(id);
   }
   std::shared_ptr<Thread> t;
@@ -174,7 +175,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
     case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
-  if(self.strictImports&&!self.kernel.imports.bound(nid)){self.record("[HLE] missing import; guest boot stopped");return -6;}
+  if(self.strictImports&&!self.kernel.imports.bound(nid)){std::ostringstream out;out<<"[HLE] unimplemented NID 0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<nid<<"; guest boot stopped";self.record(out.str());return -6;}
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));return 0;
   }catch(...){return -4;}

@@ -23,6 +23,9 @@ int main(){
  write(out,"xy");if(call(0x1434FA46,{p,out})!=p||std::memcmp(k.memory.view(p,9).data(),"abcabcxy",9))return 17;
  write(out,"123");if(call(0xFBA69BC2,{p,out,2})!=p||std::memcmp(k.memory.view(p,11).data(),"abcabcxy12",11))return 18;
  if(call(0xFBA69BC2,{p,0,0})!=p||std::memcmp(k.memory.view(p,11).data(),"abcabcxy12",11))return 19;
+ if(call(0x64B34449,{out,32,p,4})||std::memcmp(k.memory.view(out,4).data(),"abca",4))return 20;
+ if(call(0x64B34449,{out,4,p,5})!=34||word(out))return 21;
+ if(call(0x64B34449,{out,8,out,4})!=22||word(out))return 22;
  auto resized=call(0x006B54BA,{p,256});if(!resized||k.memory.view(resized,7)[5]!='c')return 8;
  if(call(0x006B54BA,{resized,0})||call(0x5B9BB802,{resized})==0)return 9;
  bool threadOk=false;std::thread t([&]{auto te=call(0x9E248B76,{});threadOk=te!=e&&word(te)==0;k.clear_thread_errno();});t.join();if(!threadOk||word(e)!=34)return 10;

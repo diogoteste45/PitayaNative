@@ -5,6 +5,7 @@
 #include <fmt/format.h>
 #include <map>
 #include <bit>
+#include <atomic>
 #include <algorithm>
 #include <set>
 #include <vector>
@@ -47,6 +48,7 @@ std::string condition(arm_cc c){
   }
 }
 constexpr auto prefix=R"CPP(#include <cstdint>
+#include <atomic>
 #include <cstddef>
 #include <bit>
 #include <cmath>
@@ -134,7 +136,7 @@ extern "C" int pitaya_guest_run(uint32_t* regs,uint32_t* nzcv,uint8_t* mem,uint3
   auto finish=[&](int result){for(unsigned i=0;i<16;++i)regs[i]=s.r[i];*nzcv=(uint32_t(s.n)<<31)|(uint32_t(s.z)<<30)|(uint32_t(s.c)<<29)|(uint32_t(s.v)<<28)|(uint32_t(s.q)<<27);return result;};
 )CPP";
 }
-static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr,const VitaModule* module=nullptr,bool firstBoot=false){
+static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::string* report=nullptr,std::string* decodedReport=nullptr,CfgAnalysis* analysis=nullptr,const VitaModule* module=nullptr,bool firstBoot=false,bool expanded=true){
   const uint32_t entry=image.entry;
   Decoder arm(false),thumbDecoder(true);
   std::set<uint32_t> pending{entry};if(module)for(auto init:module->initializers)pending.insert(init);std::map<uint32_t,std::string> cases;std::set<uint32_t> interiors;
@@ -170,6 +172,36 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   for(const auto& r:image.regions)if(!(r.flags&1))for(size_t i=0;i+4<=r.data.size();i+=4){
     uint32_t p=0;for(unsigned j=0;j<4;++j)p|=uint32_t(r.data[i+j])<<(8*j);pointerSeed(p);
   }
+  // Additional bounded seeds only from contiguous executable-pointer tables in
+  // non-executable data. A leaf candidate must decode to an explicit BX LR
+  // within 12 instructions with no intervening control flow.
+  if(expanded&&(analysis||firstBoot)){
+    auto leaf=[&](uint32_t target){
+      uint32_t p=target&~1u;bool th=target&1;
+      if(!th&&(p&3))return false;
+      for(auto& r:image.regions){
+        if(!(r.flags&1)||p<r.base||uint64_t(p)-r.base+2>r.data.size())continue;
+        Ins seq;seq.count=cs_disasm(th?thumbDecoder.h:arm.h,r.data.data()+p-r.base,std::min<size_t>(48,r.data.size()-(p-r.base)),p,12,&seq.p);
+        for(size_t i=0;i<seq.count;++i){
+          auto& ins=seq.p[i];auto& a=ins.detail->arm;
+          if(ins.id==ARM_INS_BX&&a.op_count==1&&a.operands[0].type==ARM_OP_REG&&a.operands[0].reg==ARM_REG_LR)return i>0;
+          switch(ins.id){case ARM_INS_NOP:case ARM_INS_MOV:case ARM_INS_MOVW:case ARM_INS_MOVT:case ARM_INS_ADD:case ARM_INS_SUB:case ARM_INS_AND:case ARM_INS_ORR:case ARM_INS_EOR:case ARM_INS_LDR:case ARM_INS_LDRB:case ARM_INS_CMP:break;default:return false;}
+          for(unsigned j=0;j<a.op_count;++j)if(a.operands[j].type==ARM_OP_REG&&a.operands[j].reg==ARM_REG_PC)return false;
+        }
+        return false;
+      }
+      return false;
+    };
+    unsigned newSeeds=0;
+    for(const auto& r:image.regions)if(!(r.flags&1)){
+      for(size_t i=0;i+8<=r.data.size()&&newSeeds<4096;i+=4){
+        auto word=[&](size_t j){uint32_t x=0;for(unsigned k=0;k<4;++k)x|=uint32_t(r.data[j+k])<<(8*k);return x;};
+        uint32_t a=word(i),b=word(i+4);
+        if(a==b||!a||!b||!leaf(a)||!leaf(b))continue;
+        for(auto x:{a,b})if(!imports.contains(x&~1u)&&pending.insert(x).second){++pointerSeeds;++newSeeds;}
+      }
+    }
+  }
   while(!pending.empty()){
     uint32_t key=*pending.begin();pending.erase(pending.begin());
     if(cases.contains(key))continue;
@@ -195,9 +227,10 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     try{
     for(uint32_t a=pc+2;a<addr;a+=2){uint32_t k=a|uint32_t(thumb);if(cases.contains(k)||pending.contains(k))throw std::runtime_error("overlapping instructions");interiors.insert(k);}
     auto next=uint32_t(addr)|uint32_t(thumb);auto& a=instruction->detail->arm;auto id=instruction->id;
+    if(thumb&&((instruction->size==2&&instruction->bytes[0]==0x00&&instruction->bytes[1]==0xbf)||(instruction->size==4&&instruction->bytes[0]==0xaf&&instruction->bytes[1]==0xf3&&instruction->bytes[2]==0x00&&instruction->bytes[3]==0x80)))id=ARM_INS_NOP;
     auto fail=[&](){throw std::runtime_error(fmt::format("unsupported at {:08x}: {} {} (id {}, operands {}, writeback {}, bytes {:02x} {:02x} {:02x} {:02x})",pc,instruction->mnemonic,instruction->op_str,id,a.op_count,a.writeback,instruction->bytes[0],instruction->bytes[1],instruction->bytes[2],instruction->bytes[3]));};
     if((a.writeback&&id!=ARM_INS_PUSH&&id!=ARM_INS_POP&&id!=ARM_INS_VPUSH&&id!=ARM_INS_VPOP&&id!=ARM_INS_LDM&&id!=ARM_INS_STM&&id!=ARM_INS_LDMIB&&id!=ARM_INS_LDMDA&&id!=ARM_INS_LDMDB&&id!=ARM_INS_STMIB&&id!=ARM_INS_STMDA&&id!=ARM_INS_STMDB&&id!=ARM_INS_VMRS&&id!=ARM_INS_LDR&&id!=ARM_INS_STR&&id!=ARM_INS_LDRB&&id!=ARM_INS_STRB))fail();
-    auto cond=id==ARM_INS_IT?std::string("true"):condition(a.cc);std::string op;bool falls=true;
+    auto cond=(id==ARM_INS_IT||(thumb&&member==itMembers.end()&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH)))?std::string("true"):condition(a.cc);std::string op;bool falls=true;
     auto dst=[&](){if(!a.op_count||a.operands[0].type!=ARM_OP_REG)fail();return reg(a.operands[0].reg);};
     auto val=[&](unsigned n){if(n>=a.op_count)fail();return operand(a.operands[n]);};
     auto go=[](uint32_t target){return fmt::format("pc={}u;break;",target);};
@@ -242,7 +275,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
     else if((id==ARM_INS_TBB||id==ARM_INS_TBH)&&thumb&&instruction->size==4){
       // Only a proven local switch pattern: CMP Rm,#N; BHI default;
       // TBB/TBH [PC,Rm]. Do not infer arbitrary tables or sweep executable data.
-      if(member!=itMembers.end()||cond!="true"||pc%4||pc-r->base<4)fail();
+      if(member!=itMembers.end()||cond!="true"||pc-r->base<4)fail();
       auto half=[&](uint32_t p){auto v=image.at(p,2);return unsigned(v[0])|(unsigned(v[1])<<8);};
       unsigned first=half(pc),second=half(pc+2),rm=second&15;
       bool word=id==ARM_INS_TBH;
@@ -281,6 +314,8 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
       op=fmt::format("if(!guest_tls_pointer)return finish(-2);s.r[{}]=guest_tls_pointer+{}u;",(raw>>12)&15,offset);
     }
     else if(id==ARM_INS_NOP){}
+    else if(id==ARM_INS_DMB){op="std::atomic_thread_fence(std::memory_order_seq_cst);";}
+    else if(id==ARM_INS_BKPT){op="return finish(-9);";falls=cond!="true";}
     else if((id==ARM_INS_MOVW||id==ARM_INS_MOVT)&&a.op_count==2&&a.operands[1].type==ARM_OP_IMM){
       auto dest=dst();op=dest+"="+(id==ARM_INS_MOVT?"("+dest+"&65535u)|("+val(1)+"<<16)":val(1))+";";
     }
@@ -617,7 +652,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   for(auto& [pc,code]:cases)out+=fmt::format("case {}u:{{{}}}\n",pc,code);
   return out+"default:std::fprintf(stderr,\"[AOT] undiscovered guest PC 0x%08x\\n\",unsigned(pc));return finish(-3);}}s.r[15]=pc;return finish(pc==0xffffffffu?0:-1);}\nextern \"C\" int pitaya_guest_entry(uint32_t* r,uint32_t* f,uint8_t* m,uint32_t b,size_t n,uint32_t budget){if(!r)return -3;r[14]=0xffffffffu;return pitaya_guest_run(r,f,m,b,n,budget,0,nullptr,nullptr);}\n";
 }
-CfgAnalysis analyze_cfg(VitaModule& module){CfgAnalysis result;lift(module.image,module.symbols,nullptr,nullptr,&result,&module);return result;}
+CfgAnalysis analyze_cfg(VitaModule& module,bool expanded){CfgAnalysis result;lift(module.image,module.symbols,nullptr,nullptr,&result,&module,false,expanded);return result;}
 std::string lift_cfg(MappedElf& image){return lift(image,{});}
 static void emit(const std::string& code,const std::filesystem::path& dir){
   std::filesystem::create_directories(dir);

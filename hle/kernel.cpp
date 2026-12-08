@@ -155,6 +155,12 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});
   bind(0x5032658,"sceGxmShaderPatcherCreate",2,[this](auto a){return gxm.invoke(0x5032658,a);});
   bind(0x277794C4,"sceGxmProgramFindParameterByName",2,[this](auto a){return gxm.invoke(0x277794C4,a);});
+  bind(0x06FF9151,"sceGxmProgramGetParameter",2,[this](auto a){return gxm.invoke(0x06FF9151,a);});
+  bind(0xD5D5FCCD,"sceGxmProgramGetParameterCount",1,[this](auto a){return gxm.invoke(0xD5D5FCCD,a);});
+  bind(0x1997DC17,"sceGxmProgramParameterGetCategory",1,[this](auto a){return gxm.invoke(0x1997DC17,a);});
+  bind(0x6AF88A5D,"sceGxmProgramParameterGetName",1,[this](auto a){return gxm.invoke(0x6AF88A5D,a);});
+  bind(0x5C79D59A,"sceGxmProgramParameterGetResourceIndex",1,[this](auto a){return gxm.invoke(0x5C79D59A,a);});
+  bind(0x7B9023C3,"sceGxmProgramParameterGetType",1,[this](auto a){return gxm.invoke(0x7B9023C3,a);});
   bind(0x65DD0C84,"sceGxmSetUniformDataF",5,[this](auto a){return gxm.invoke(0x65DD0C84,a);});
   bind(0xC697CAE5,"sceGxmSetVertexDefaultUniformBuffer",2,[this](auto a){return gxm.invoke(0xC697CAE5,a);});
   bind(0x2B528462,"sceGxmShaderPatcherRegisterProgram",3,[this](auto a){return gxm.invoke(0x2B528462,a);});
@@ -317,6 +323,17 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   auto absolute=[](auto a)->int32_t{return int32_t(a[0]&0x80000000u?0u-a[0]:a[0]);};
   bind(0x8E5A06C5,"abs",1,absolute);bind(0xBCEA304B,"labs",1,absolute);
   bind(0x7205BFDB,"memcpy",3,copy);bind(0x14E9DBD7,"sceClibMemcpy",3,copy);bind(0x736753C8,"sceClibMemmove",3,copy);
+  // Bounded guest implementation of memcpy_s; no host pointer exposure.
+  bind(0x64B34449,"memcpy_s",4,[this](auto a)->int32_t{
+    auto d=a[0],capacity=a[1],s=a[2],n=a[3];
+    if(!d||!capacity||capacity>16*1024*1024)return 22;
+    auto dst=memory.view(d,capacity);
+    if(!n)return 0;
+    auto fail=[&](int code){std::fill(dst.begin(),dst.end(),0);return code;};
+    if(n>capacity)return fail(34);
+    if(!s||(uint64_t(d)<uint64_t(s)+n&&uint64_t(s)<uint64_t(d)+n))return fail(22);
+    try{auto src=memory.view(s,n);std::copy(src.begin(),src.end(),dst.begin());return 0;}catch(const std::exception&){return fail(22);}
+  });
   bind(0x6DC1F0D8,"memset",3,set);bind(0x632980D7,"sceClibMemset",3,set);
   bind(0x8AECC873,"strlen",1,[this](auto a)->int32_t{for(uint32_t i=0;i<1048576;++i){if(uint64_t(a[0])+i>UINT32_MAX)return invalid;if(!memory.view(a[0]+i,1)[0])return int32_t(i);}return invalid;});
   bind(0x9CC2BFDF,"sceClibMemcmp",3,[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto x=memory.view(a[0],a[2]),y=memory.view(a[1],a[2]);return std::memcmp(x.data(),y.data(),x.size());});

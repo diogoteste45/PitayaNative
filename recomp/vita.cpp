@@ -151,7 +151,6 @@ void relocate(MappedElf& m,const std::vector<Segment>& segs,Span b){
 
 }
 VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspectionOnly){
- if(inspectionOnly&&!library)throw std::runtime_error("inspection is library-only");
  if(relocationBase&4095u)throw std::runtime_error("module base alignment");
  if(b.size()<52)throw std::runtime_error("truncated guest");
  bool self=u(b,0)==0x00454353;
@@ -163,13 +162,14 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  }
  if(u(elf,0)!=0x464c457f||elf[4]!=1||elf[5]!=1||elf[6]!=1||number(elf,18,2)!=40||u(elf,20)!=1)throw std::runtime_error("expected little-endian ARM ELF32");
  auto type=number(elf,16,2);bool sce=type==0xfe00||type==0xfe04;
- if(!sce){if(library)throw std::runtime_error("additional module must be SCE ELF");if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
+ if(!sce){if(library)throw std::runtime_error("additional module must be SCE ELF");if(self)throw std::runtime_error("non-SCE SELF unsupported");VitaModule plain;plain.inspectionOnly=inspectionOnly;plain.image=map_plain_elf(b);plain.name="ARM ELF";return plain;}
  auto count=number(elf,44,2),stride=number(elf,42,2);
  if(!count||count>16||stride!=32)throw std::runtime_error("bad SCE program table");
  if(!self)ph=u(elf,28);
  slice(b,ph,count*stride);if(self)slice(b,info,count*32);
  std::vector<Segment> segs;VitaModule result;result.inspectionOnly=inspectionOnly;uint64_t total=0,next=relocationBase;
  for(unsigned i=0;i<count;++i){
+   try{
    auto p=slice(b,ph+i*stride,stride);
    Segment s{u(p,0),u(p,8),u(p,16),u(p,20),u(p,24),{}};
    if(s.type==1||s.type==0x60000000){
@@ -211,8 +211,9 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
      }
    }
    segs.push_back(std::move(s));
+   }catch(const std::exception& e){throw std::runtime_error("segment #"+std::to_string(i)+": "+e.what());}
  }
- for(auto& s:segs)if(s.type==0x60000000)relocate(result.image,segs,s.bytes);
+ for(size_t i=0;i<segs.size();++i)if(segs[i].type==0x60000000){try{relocate(result.image,segs,segs[i].bytes);}catch(const std::exception& e){throw std::runtime_error("segment #"+std::to_string(i)+": "+e.what());}}
  auto encoded=u(elf,24),index=encoded>>30,offset=encoded&0x3fffffffu;
  if(index>=segs.size()||!segs[index].mapped||offset>segs[index].memSize||92>segs[index].memSize-offset)throw std::runtime_error("bad module info");
  auto base=segs[index].base,mi=add(base,offset);auto& m=result.image;
@@ -246,7 +247,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
      auto at=add(base,off);uint32_t size=m.at(at,1)[0];
      if(size>end-off||(imports?(size!=36&&size!=52):size!=32))throw std::runtime_error("unsupported module table record");
      auto r=[&](uint32_t p){return m.read32(add(at,p));};
-     auto functions=r(4)>>16;
+     auto functions=r(4)>>16;auto first=result.symbols.size();
      if(imports){
        auto vars=r(8)&0xffffu;auto tls=r(8)>>16;
        if(tls&&!inspectionOnly)throw std::runtime_error("TLS imports unsupported");
@@ -255,14 +256,32 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
        auto lib=r(size==36?12:16),f=size==36?20u:28u;
        symbols(lib,r(f),r(f+4),functions,true,false);symbols(lib,r(f+8),r(f+12),vars,true,true);
      }else{
-       auto vars=r(8);auto tls=r(12);
-       if(tls&&!inspectionOnly)throw std::runtime_error("TLS exports unsupported");
+       // PRX2 entry table common: nvar/ntlsvar are u16 at +8/+10.
+       // +12..15 are hashinfo/hashinfotls/reserved/nidaltsets, NOT a TLS count.
+       auto vars=r(8)&0xffffu;auto tls=r(8)>>16;auto hash=r(12);
+       if(hash&0xffffu)++result.exportHashRecords;
+       if(hash>>24)++result.exportAlternateSetRecords;
        if(vars>65536||tls>65536-result.tlsExportCount||uint64_t(functions)+vars+tls>65536)throw std::runtime_error("NID table limit");
        result.tlsExportCount+=tls;
        auto lib=r(16),nids=r(24),entries=r(28);
        symbols(lib,nids,entries,functions,false,false);symbols(lib,add(nids,4*functions),add(entries,4*functions),vars,false,true);
-       if(tls){m.at(add(nids,4*(functions+vars)),4*tls);m.at(add(entries,4*(functions+vars)),4*tls);}
+       for(uint32_t i=0;i<tls;++i){
+         auto j=functions+vars+i;
+         uint32_t nid=m.read32(add(nids,4*j)),entry=m.read32(add(entries,4*j));
+         // Accept only an unambiguous TLS-template address or bounded template offset.
+         uint32_t offset=entry;
+         if(result.tls.address&&entry>=result.tls.address&&uint64_t(entry)-result.tls.address<result.tls.memorySize)offset=entry-result.tls.address;
+         if(offset>=result.tls.memorySize){
+           // Unknown export encoding is metadata only: never manufacture a TLS address.
+           // Library exports without consumers may be retained because all TLS imports
+           // remain a hard rejection. The main executable remains strict.
+           if(inspectionOnly||library){++result.opaqueTlsExports;continue;}
+           throw std::runtime_error("TLS export outside template");
+         }
+         result.tlsExports.push_back({lib,nid,offset});
+       }
      }
+     for(size_t j=first;j<result.symbols.size();++j)result.symbols[j].version=uint16_t(r(0)>>16);
      off+=size;
    }
  };
@@ -274,19 +293,50 @@ VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBas
  auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
  std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library,inspectionOnly);
 }
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory){
+ std::vector<VitaModule> modules;
+ try{modules.push_back(load_guest_file(input));}catch(const std::exception& e){throw std::runtime_error("module #0: "+std::string(e.what()));}
+ std::vector<std::filesystem::path> files;
+ if(!directory.empty()&&std::filesystem::is_directory(directory)){
+   for(const auto& e:std::filesystem::directory_iterator(directory)){
+     if(e.is_symlink()||!e.is_regular_file())continue;
+     auto ext=e.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+     if(ext==".suprx"){if(files.size()>=7)throw std::runtime_error("module count limit");files.push_back(e.path());}
+   }
+ }
+ std::sort(files.begin(),files.end());uint64_t total=0,mapped=0;
+ for(const auto& region:modules.front().image.regions)mapped+=region.data.size();
+ for(const auto& file:files){
+   try{
+     auto bytes=std::filesystem::file_size(file);
+     if(bytes>64u*1024*1024||total+bytes>64u*1024*1024)throw std::runtime_error("guest file size limit");
+     total+=bytes;
+     uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
+     next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
+     auto module=load_guest_file(file,uint32_t(next),true);
+     for(const auto& region:module.image.regions)mapped+=region.data.size();
+     if(mapped>128u*1024*1024)throw std::runtime_error("Vita segment size limit");
+     modules.push_back(std::move(module));
+   }catch(const std::exception& e){throw std::runtime_error("module #"+std::to_string(modules.size())+": "+e.what());}
+ }
+ return link_modules(std::move(modules));
+}
 VitaModule link_modules(std::vector<VitaModule> modules){
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
  if(modules.size()==1)return std::move(modules.front());
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::pair<uint32_t,uint32_t>;
- struct Export {uint32_t address;size_t owner;};
- std::map<Key,Export> exports;
+ struct Export {uint32_t address;size_t owner;uint16_t version;};
+ std::map<Key,std::vector<Export>> exports;
  std::vector<std::vector<size_t>> dependencies(modules.size());
  std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
    auto& m=modules[i];
-   if(m.tlsImportCount||m.tlsExportCount)throw std::runtime_error("multi-module TLS symbols unsupported");
+   if(m.tlsImportCount)throw std::runtime_error("module #"+std::to_string(i)+": cross-module TLS imports unsupported");
+   if(m.tlsExports.size()+m.opaqueTlsExports!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
+   result.exportHashRecords+=m.exportHashRecords;result.exportAlternateSetRecords+=m.exportAlternateSetRecords;
+   result.opaqueTlsExports+=m.opaqueTlsExports;result.tlsExportCount+=m.opaqueTlsExports;
    uint32_t tlsOffset=(result.tls.memorySize+15u)&~15u;
    if(m.tls.initial.size()>m.tls.memorySize||uint64_t(tlsOffset)+m.tls.memorySize>1024*1024)throw std::runtime_error("multi-module TLS allocation limit");
    if(m.tls.memorySize){
@@ -294,10 +344,16 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      result.tls.initial.resize(result.tls.memorySize);
      std::copy(m.tls.initial.begin(),m.tls.initial.end(),result.tls.initial.begin()+tlsOffset);
    }
+   for(auto x:m.tlsExports){
+     if(x.offset>=m.tls.memorySize)throw std::runtime_error("TLS export outside template");
+     x.offset+=tlsOffset;
+     if(std::any_of(result.tlsExports.begin(),result.tlsExports.end(),[&](auto old){return old.library==x.library&&old.nid==x.nid;}))throw std::runtime_error("duplicate TLS export");
+     result.tlsExports.push_back(x);++result.tlsExportCount;
+   }
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
    for(auto& n:m.symbols){
-     if(n.variable&&n.imported)throw std::runtime_error("multi-module variable imports unsupported");
-     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");if(!exports.emplace(Key{n.library,n.nid},Export{n.address,i}).second)throw std::runtime_error("duplicate library/NID export");}
+     if(n.variable&&n.imported)throw std::runtime_error("module #"+std::to_string(i)+": multi-module variable imports unsupported");
+     if(!n.variable&&n.library&&!n.imported){if(!executable(n.address))throw std::runtime_error("invalid function export");auto& choices=exports[{n.library,n.nid}];if(std::none_of(choices.begin(),choices.end(),[&](auto e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version});}
      if(n.imported&&!executable(n.address))throw std::runtime_error("import stub outside module code");
      result.symbols.push_back(n);owners.push_back(i);
    }
@@ -311,7 +367,15 @@ VitaModule link_modules(std::vector<VitaModule> modules){
  }
  for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported&&!n.variable){
    auto it=exports.find({n.library,n.nid});
-   if(it!=exports.end()){n.target=it->second.address;if(owners[i]!=it->second.owner&&it->second.owner!=0)dependencies[owners[i]].push_back(it->second.owner);}
+   if(it!=exports.end()){
+     // Do not pick an arbitrary provider for duplicate NIDs. Exact known
+     // version is preferred; a sole provider remains compatible with old records.
+     auto choices=it->second;
+     if(n.version){std::vector<Export> exact;for(auto e:choices)if(e.version==n.version)exact.push_back(e);if(!exact.empty())choices=std::move(exact);}
+     if(choices.size()!=1)throw std::runtime_error("module #"+std::to_string(owners[i])+": ambiguous library/NID export");
+     auto selected=choices.front();n.target=selected.address;
+     if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
+   }
  }}
  // Start dependencies before consumers; the main module entry runs last.
  // Cycles have no proven initialization order and are rejected explicitly.

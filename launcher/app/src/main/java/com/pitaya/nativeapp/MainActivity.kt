@@ -96,6 +96,7 @@ class MainActivity : Activity() {
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
     external fun nativeDiagnostics(kind:Int):String
+    external fun nativeVulkanProbe():String
     external fun nativeWatchdogProbe():Boolean
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")
@@ -359,7 +360,11 @@ class MainActivity : Activity() {
         }.show()
     }
     private fun scanSources(){
-        task("Procurando jogos…"){sources.scan()}
+        task("Procurando jogos…"){
+            val result=sources.scan()
+            games.list().filter{!File(it.folder,".pitaya-analysis-status").isFile}.forEach{analyze(it)}
+            result
+        }
     }
     @Deprecated("Legacy back handling")
     override fun onBackPressed(){
@@ -401,6 +406,7 @@ class MainActivity : Activity() {
                 setPadding(dp(12),0,0,0);addView(text(title(game,meta),17f,ink,true))
                 addView(text(meta["TITLE_ID"]?:"PS Vita • dump local",12f,muted))
                 addView(text(games.state(game),10f,if(generated)mint else pink,true))
+                runCatching{File(game.folder,".pitaya-analysis-status").takeIf{it.isFile&&it.length()<=4096}?.readText()?.take(240)}.getOrNull()?.let{addView(text(it,11f,muted))}
             },LinearLayout.LayoutParams(0,-2,1f))
             c.addView(r);gap(c,12)
             pair(c,action("Iniciar",true,!busy){boot(game)},action("Detalhes",false,!busy){details(game,meta)})
@@ -437,7 +443,11 @@ class MainActivity : Activity() {
             val save=games.saveRoot(game)
             val access=game.tree?.let{SafGameAccess(this,it,game.documentId!!)}
             val app=if(access==null)game.folder.absolutePath else save.absolutePath
-            if(expected==null)return@task games.withAnalysisInput(game){input,modules,_->nativeLocalBoot(access,input.absolutePath,modules.absolutePath,app,save.absolutePath,title)}
+            if(expected==null){
+                val result=games.withAnalysisInput(game){input,modules,_->nativeLocalBoot(access,input.absolutePath,modules.absolutePath,app,save.absolutePath,title)}
+                File(game.folder,".pitaya-analysis-status").writeText(result.take(512))
+                return@task result
+            }
             val actual=games.withAnalysisInput(game){input,modules,_->
                 fun hash(file:File):String{
                     val digest=java.security.MessageDigest.getInstance("SHA-256")
@@ -453,20 +463,24 @@ class MainActivity : Activity() {
             nativeGuestBoot(access,app,save.absolutePath,title)
         }
     }
-    private fun compile(game:Game){
-        task("Analisando compatibilidade…") {
-            // Invalidate the previous result before opening a different or modified input.
-            File(filesDir,"compatibility.txt").delete()
-            File(game.folder,".analysis-ok").delete()
+    private fun analyze(game:Game):String {
+        File(filesDir,"compatibility.txt").delete()
+        File(game.folder,".analysis-ok").delete()
+        val result=try {
             games.withAnalysisInput(game){input,modules,pfs->
                 games.updateExecutableState(game,games.knownHeader(input.inputStream()))
                 val result=nativeCompile(input.absolutePath,modules.absolutePath)
-                val marker=File(game.folder,".analysis-ok")
-                if(result.startsWith("Relatório de compatibilidade pronto"))marker.writeText("ok") else marker.delete()
-                if(pfs)result+" • sce_pfs presente: use arquivos já legíveis/descriptografados." else result
+                if(result.startsWith("Relatório de compatibilidade pronto"))File(game.folder,".analysis-ok").writeText("ok")
+                if(pfs)result+" • sce_pfs presente: arquivos legíveis necessários." else result
             }
+        }catch(e:Exception){
+            File(filesDir,"compatibility.txt").writeText("pitaya-compat-v1\nloader=failed\nreason=local_input_unavailable\ncfg_status=unavailable\nimport_status=unavailable\ngxp_status=unavailable\n")
+            "ERROR: não foi possível ler os arquivos para análise."
         }
+        File(game.folder,".pitaya-analysis-status").writeText(result.take(512))
+        return result
     }
+    private fun compile(game:Game){task("Analisando compatibilidade…"){analyze(game)}}
     private fun importPage(){
         body.addView(text("Adicionar jogos",25f,ink,true));gap(body,8)
         body.addView(text("Importe seus próprios dumps. Não são necessários PC ou permissões de acesso a todos os arquivos.",14f,muted))
@@ -508,11 +522,9 @@ class MainActivity : Activity() {
                 val title=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"VPK"
                 val input=contentResolver.openInputStream(uri)?:error("Não foi possível abrir")
                 val game=input.use{games.importArchive(it,title)}
-                if(games.state(game)=="EXECUTÁVEL NÃO RECONHECIDO")
-                    "Importado: ${game.title} • Arquivos instalados; executável incompatível."
-                else "Importado: ${game.title} • Arquivos instalados; pronto para análise."
+                "Importado: ${game.title} • ${analyze(game)}"
             }
-            2->task("Importando pasta…"){"Importado: ${games.importTree(uri,"Dump Vita").title}"}
+            2->task("Importando pasta…"){val game=games.importTree(uri,"Dump Vita");"Importado: ${game.title} • ${analyze(game)}"}
             5->task("Importando driver Vulkan…"){
                 val dir=File(filesDir,"drivers").apply{mkdirs()};val temp=File(dir,"selected.tmp");val target=File(dir,"selected.so")
                 try{
@@ -524,9 +536,10 @@ class MainActivity : Activity() {
             4->try{sources.add(uri);scanSources()}catch(e:Exception){message=e.message?:"Falha ao adicionar pasta";status.text=message;status.visibility=View.VISIBLE;if(setupView!=null)showSetup()}
             3->try{
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
-                val log=diagnosticLogs()
                 task("Exportando diagnóstico…"){
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this))}?:error("Não foi possível escrever")
+                    val log=diagnosticLogs()
+                    val probe=nativeVulkanProbe()
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe,nativeDiagnostics(4))}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}

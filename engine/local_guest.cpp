@@ -3,23 +3,15 @@
 #include <capstone/arm.h>
 #include <algorithm>
 #include <bit>
+#include <atomic>
+#include <set>
 #include <map>
 #include <stdexcept>
 #include <chrono>
+#include <sstream>
+#include <string_view>
 namespace pitaya::engine {
-VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){
- std::vector<VitaModule> modules;modules.push_back(load_guest_file(input));
- std::vector<std::filesystem::path> files;
- for(const auto& e:std::filesystem::directory_iterator(directory))if(e.is_regular_file()&&e.path().extension()==".suprx")files.push_back(e.path());
- if(files.size()>7)throw std::runtime_error("module count");
- std::sort(files.begin(),files.end());
- for(const auto& file:files){
-  uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
-  next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
-  modules.push_back(load_guest_file(file,uint32_t(next),true));
- }
- return link_modules(std::move(modules));
-}
+VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory){return load_module_group(input,directory);}
 LocalGuest::LocalGuest(VitaModule input):module(std::move(input)){
  uint64_t low=UINT32_MAX,high=0;
  for(auto& region:module.image.regions){low=std::min(low,uint64_t(region.base));high=std::max(high,uint64_t(region.base)+region.data.size());}
@@ -53,6 +45,9 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  uint32_t pc=start?start:module.image.entry;
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  unsigned itstate=0;
+ std::set<uint32_t> indirectTargets;
+ std::string mnemonic="decode";
+ auto unsupported=[&](){std::ostringstream out;out<<"[LOCAL] unsupported at "<<std::hex<<pc<<": "<<mnemonic;bridge.record(out.str());return -7;};
  bool n=*flags>>31,z=(*flags>>30)&1,c=(*flags>>29)&1,v=(*flags>>28)&1;
  auto finish=[&](int code){r[15]=pc;*flags=(*flags&0x0fffffffu)|(uint32_t(n)<<31)|(uint32_t(z)<<30)|(uint32_t(c)<<29)|(uint32_t(v)<<28);return code;};
  auto nz=[&](uint32_t x){n=x>>31;z=x==0;};
@@ -65,7 +60,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  try{
  for(uint32_t ticks=0;ticks<budget;++ticks){
   if(pc==0xffffffffu)return finish(0);
-  r[15]=pc;
+  r[15]=pc;mnemonic="decode";
   if(bridge.exited)return finish(1);
   if(!(ticks&1023)&&std::chrono::steady_clock::now()>=deadline)return finish(-5);
   if(auto it=imports.find(pc);it!=imports.end()){
@@ -77,9 +72,12 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   size_t bytes=0;for(auto& region:module.image.regions)if((region.flags&1)&&addr>=region.base&&uint64_t(addr)-region.base<region.data.size()){bytes=std::min<size_t>(4,region.data.size()-(addr-region.base));break;}
   if(bytes<(thumb?2u:4u))return finish(-3);
   const uint8_t* data=checked(addr,unsigned(bytes));uint64_t loc=addr;auto& decoder=thumb?thumbDecoder:arm;
-  if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(-7);
+  if(!cs_disasm_iter(decoder.h,&data,&bytes,&loc,decoder.ins))return finish(unsupported());
   auto& ins=*decoder.ins;auto& a=ins.detail->arm;auto id=ins.id;
+  std::string_view name=ins.mnemonic;if(!name.empty()&&name.size()<=40&&name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")==std::string_view::npos)mnemonic=name;
   uint32_t next=(addr+ins.size)|uint32_t(thumb);
+  // Capstone may expose NOP as HINT instead of ARM_INS_NOP. Match only real NOP encodings.
+  if(thumb&&((ins.size==2&&ins.bytes[0]==0x00&&ins.bytes[1]==0xbf)||(ins.size==4&&ins.bytes[0]==0xaf&&ins.bytes[1]==0xf3&&ins.bytes[2]==0x00&&ins.bytes[3]==0x80)))id=ARM_INS_NOP;
   if(id==ARM_INS_IT){
    if(!thumb||itstate||ins.size!=2)throw Unsupported{};
    unsigned mask=ins.bytes[0]&15,cc=ins.bytes[0]>>4;
@@ -89,6 +87,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
+  if(!insideIt&&thumb&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
   // Narrow Thumb arithmetic uses implicit S only outside IT; comparison still sets flags.
@@ -107,7 +106,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
    default:throw Unsupported{};}};
   auto value=[&](unsigned i){if(i>=a.op_count)throw Unsupported{};auto& o=a.operands[i];if(o.type==ARM_OP_IMM)return uint32_t(o.imm);if(o.type==ARM_OP_REG)return shift(rr(reg(o.reg)),o);throw Unsupported{};};
   auto dest=[&](unsigned i){if(i>=a.op_count||a.operands[i].type!=ARM_OP_REG)throw Unsupported{};return reg(a.operands[i].reg);};
-  auto target=[&](uint32_t x){if(itstate)throw Unsupported{};next=x;};
+  auto target=[&](uint32_t x){if(itstate)throw Unsupported{};if(indirectTargets.size()<64&&indirectTargets.insert(x).second){std::ostringstream out;out<<"[LOCAL] runtime branch target=0x"<<std::hex<<x;bridge.record(out.str());}next=x;};
   auto set=[&](unsigned d,uint32_t x){if(d==15)target(x);else r[d]=x;};
   switch(id){
    case ARM_INS_MRC:{
@@ -121,6 +120,17 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     }
     if(!localTls)throw MemoryFault{};r[(raw>>12)&15]=localTls+off;break;}
    case ARM_INS_NOP:break;
+   case ARM_INS_DMB:std::atomic_thread_fence(std::memory_order_seq_cst);break;
+   case ARM_INS_BKPT:return finish(-9);
+   case ARM_INS_TBB:case ARM_INS_TBH:{
+    if(!thumb||ins.size!=4)throw Unsupported{};
+    unsigned first=unsigned(ins.bytes[0])|(unsigned(ins.bytes[1])<<8),second=unsigned(ins.bytes[2])|(unsigned(ins.bytes[3])<<8);
+    unsigned rn=first&15,rm=second&15,width=id==ARM_INS_TBH?2:1;
+    if((first&0xfff0)!=0xe8d0||(second&0xfff0)!=(width==2?0xf010:0xf000)||rn==13||rm==13||rm==15)throw Unsupported{};
+    uint64_t at=uint64_t(rr(rn))+uint64_t(rr(rm))*width;if(at>UINT32_MAX)throw MemoryFault{};
+    uint64_t dest=uint64_t(addr)+4+2ull*read(uint32_t(at),width);if(dest>UINT32_MAX)throw MemoryFault{};
+    target(uint32_t(dest)|1u);break;}
+
    case ARM_INS_B:case ARM_INS_BL:case ARM_INS_BLX:case ARM_INS_BX:{
     if(a.op_count!=1)throw Unsupported{};auto x=value(0);
     if(id==ARM_INS_BL||id==ARM_INS_BLX)r[14]=next;
@@ -159,11 +169,11 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(d==15&&(store||width!=4))throw Unsupported{};
     if(store)write(at,width,r[d]);else{auto x=read(at,width);if(id==ARM_INS_LDRSB)x=uint32_t(int32_t(int8_t(x)));if(id==ARM_INS_LDRSH)x=uint32_t(int32_t(int16_t(x)));set(d,x);}
     if(a.writeback)r[b]=wb;break;}
-   default:return finish(-7);
+   default:return finish(unsupported());
   }
   pc=next;
  }
  return finish(pc==0xffffffffu?0:-1);
- }catch(const MemoryFault&){return finish(-2);}catch(...){return finish(-7);}
+ }catch(const MemoryFault&){return finish(-2);}catch(...){return finish(unsupported());}
 }
 }

@@ -17,6 +17,31 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
  auto require=[&](bool yes,const char* reason){if(!yes)throw std::runtime_error(reason);};
  if(n==0xB0F1E4EC){require(!initialized&&a.size()>=1,"GXM already initialized");mem.view(a[0],20);
    require(word(a[0])==0&&word(a[0]+4)==1&&word(a[0]+8)==0&&word(a[0]+12)==0&&word(a[0]+16)>=0x40000,"unsupported GXM queue/initialization parameters");initialized=true;return 0;}
+ // Public metadata queries work before context creation. Return guest
+ // addresses only after validating the original GXP table.
+ if(n==0xD5D5FCCD||n==0x06FF9151){
+   require(a[0]&&uint64_t(a[0])+152<=UINT32_MAX,"invalid GXP pointer");
+   mem.view(a[0],152);auto size=word(a[0]+8);
+   require(size>=152&&size<=16*1024*1024&&uint64_t(a[0])+size<=UINT32_MAX,"invalid GXP size");
+   auto program=gxm::parse_gxp(mem.view(a[0],size));
+   if(n==0xD5D5FCCD)return int32_t(program.parameters.size());
+   if(a[1]>=program.parameters.size())return 0;
+   auto addr=uint32_t(uint64_t(a[0])+40+word(a[0]+40)+uint64_t(a[1])*16);
+   require(uniformParameters.size()<65536||uniformParameters.contains(addr),"GXP parameter cache limit");
+   uniformParameters[addr]=program.parameters[a[1]];
+   return int32_t(addr);
+ }
+ if(n==0x1997DC17||n==0x6AF88A5D||n==0x5C79D59A||n==0x7B9023C3){
+   auto it=uniformParameters.find(a[0]);require(it!=uniformParameters.end(),"unknown GXP parameter");
+   const auto& p=it->second;mem.view(a[0],16);
+   if(n==0x1997DC17)return p.category;
+   if(n==0x5C79D59A)return int32_t(p.resource);
+   if(n==0x7B9023C3)return p.type;
+   auto name=int64_t(a[0])+int32_t(word(a[0]));require(name>0&&uint64_t(name)+p.name.size()+1<=UINT32_MAX,"invalid GXP name pointer");
+   auto bytes=mem.view(uint32_t(name),p.name.size()+1);
+   require(bytes.back()==0&&std::equal(p.name.begin(),p.name.end(),bytes.begin(),[](char x,uint8_t y){return uint8_t(x)==y;}),"GXP name changed");
+   return int32_t(name);
+ }
  require(initialized,"GXM not initialized");
  switch(n){
  case 0xE84CE5B4: {

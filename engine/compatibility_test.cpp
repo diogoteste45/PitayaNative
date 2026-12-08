@@ -1,4 +1,5 @@
 #include "compatibility.hpp"
+#include "cfg.hpp"
 #include <iostream>
 int main(){
  pitaya::VitaModule m;m.image.entry=0x1000;
@@ -19,6 +20,7 @@ int main(){
  for(auto s:{"loader=ok","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf","0x00001234\tlinked","lifted_share_basis_points=3333","udf\t0x00001000\tARM","udf\t0x00001008\tARM"})
    if(report.find(s)==std::string::npos)return 1;
  if(report.find("PRIVATE_SENTINEL")!=std::string::npos||report.find("e7f000f0")!=std::string::npos||report.find("1234567890abcdef")!=std::string::npos)return 2;
+ if(report.find("gxp_ordinal\tstage\tstatus\tcategory\n1\tfragment\topcode\t2:1")==std::string::npos)return 9;
  if(report.find("embedded_gxp_failed=1")==std::string::npos||report.find("first_rejected_instruction_count\topcode_class\n1\t2\n")==std::string::npos)return 3;
  pitaya::VitaModule provider;
  provider.image.regions.push_back({0x4000,5,{0x1e,0xff,0x2f,0xe1}});
@@ -31,5 +33,13 @@ int main(){
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
  std::vector<uint8_t> unknown(128,0x5a);
  try{pitaya::load_vita(unknown);return 6;}catch(const std::exception& e){if(std::string(e.what())!="unrecognized executable header")return 7;}
+ // Original data table with two independent Thumb leaf functions.
+ pitaya::VitaModule discovery;discovery.image.entry=0x1000;
+ discovery.image.regions.push_back({0x1000,5,{0x1e,0xff,0x2f,0xe1}});
+ discovery.image.regions.push_back({0x2000,5,{1,0x20,0x70,0x47,2,0x20,0x70,0x47}});
+ discovery.image.regions.push_back({0x3000,4,{1,0x20,0,0,5,0x20,0,0}});
+ auto before=pitaya::analyze_cfg(discovery,false),after=pitaya::analyze_cfg(discovery,true);
+ std::cout<<"discovery bytes "<<before.coveredBytes<<"/"<<before.executableBytes<<" -> "<<after.coveredBytes<<"/"<<after.executableBytes<<"\\n";
+ if(before.coveredBytes!=4||after.coveredBytes!=12||after.executableBytes!=12)return 8;
  return 0;
 }

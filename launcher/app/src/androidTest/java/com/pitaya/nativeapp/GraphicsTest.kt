@@ -81,7 +81,7 @@ class GraphicsTest {
             }
             assertTrue("Vulkan diagnostic output: $result",result.contains("Vulkan textured triangle submitted and presented"))
             assertTrue(result,result.contains("driverName="))
-            assertTrue(result,result.contains("[PERF] frame=1 draw_calls=1 uploads=1 upload_bytes=16 barrier_calls=2 compute_dispatches=0"))
+            assertTrue(result,Regex("\\[PERF\\] frame=1 frame_cpu_us=[1-9][0-9]* draw_calls=1 uploads=1 upload_bytes=16 barrier_calls=2 compute_dispatches=0").containsMatchIn(result))
         }
     }
 }

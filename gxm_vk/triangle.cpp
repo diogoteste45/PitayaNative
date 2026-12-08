@@ -43,7 +43,7 @@ struct Triangle::Impl : VulkanDispatch {
   bool fsr=false,fsrReady=false;
   using Clock=std::chrono::steady_clock;
   static uint64_t microseconds(Clock::time_point from){return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-from).count());}
-  uint64_t totalDraws=0,totalUploads=0,totalBytes=0,totalBarriers=0,totalDispatches=0,initUs=0,uploadUs=0,recordUs=0,queueUs=0,readbackUs=0,framesDrawn=0;
+  uint64_t totalDraws=0,totalUploads=0,totalBytes=0,totalBarriers=0,totalDispatches=0,initUs=0,uploadUs=0,recordUs=0,queueUs=0,readbackUs=0,framesDrawn=0,frameCpuUs=0;
   uint64_t frameDraws=0,frameUploads=0,frameBytes=0,frameBarriers=0,frameDispatches=0,priorUploads=0,priorBytes=0,priorBarriers=0,priorDispatches=0;
   void trackedBarrier(VkCommandBuffer cb,VkPipelineStageFlags before,VkPipelineStageFlags after,VkDependencyFlags flags,uint32_t mc,const VkMemoryBarrier* m,uint32_t bc,const VkBufferMemoryBarrier* b,uint32_t ic,const VkImageMemoryBarrier* i){
     ++totalBarriers;vkCmdPipelineBarrier(cb,before,after,flags,mc,m,bc,b,ic,i);
@@ -437,7 +437,7 @@ struct Triangle::Impl : VulkanDispatch {
       size_t size=size_t(extent.width)*extent.height*4;readbackPixels.resize(size);void* mapped=nullptr;check(vkMapMemory(device,readbackMemory,0,size,0,&mapped),"readback map");std::memcpy(readbackPixels.data(),mapped,size);vkUnmapMemory(device,readbackMemory);
       if(bgra)for(size_t i=0;i<size;i+=4)std::swap(readbackPixels[i],readbackPixels[i+2]);
     }
-    readbackUs=microseconds(readStart);++framesDrawn;frameDraws=gxmFsr()?2:1;frameUploads=totalUploads-priorUploads;frameBytes=totalBytes-priorBytes;frameBarriers=totalBarriers-priorBarriers;frameDispatches=totalDispatches-priorDispatches;priorUploads=totalUploads;priorBytes=totalBytes;priorBarriers=totalBarriers;priorDispatches=totalDispatches;
+    readbackUs=microseconds(readStart);frameCpuUs=microseconds(recordStart);++framesDrawn;frameDraws=gxmFsr()?2:1;frameUploads=totalUploads-priorUploads;frameBytes=totalBytes-priorBytes;frameBarriers=totalBarriers-priorBarriers;frameDispatches=totalDispatches-priorDispatches;priorUploads=totalUploads;priorBytes=totalBytes;priorBarriers=totalBarriers;priorDispatches=totalDispatches;
     __android_log_print(ANDROID_LOG_INFO,"PitayaVK",guestDraw.queued?"GXM indexed draw submitted and presented %ux%u":"textured triangle submitted and presented %ux%u",extent.width,extent.height);
   }
 };
@@ -474,7 +474,7 @@ bool Triangle::verify_solid(unsigned channel)const{
 void Triangle::set_matrix(const std::array<float,16>& matrix){if(!p->guestDraw.matrixEnabled)throw std::runtime_error("matrix shader not bound");p->guestDraw.matrix=matrix;}
 std::vector<uint8_t> Triangle::pixels()const{return p->readbackPixels;}
 std::string Triangle::device_info() const{return p->deviceInfo;}
-std::string Triangle::performance_info()const{std::ostringstream o;o<<"[PERF] frame="<<p->framesDrawn<<" draw_calls="<<p->frameDraws<<" uploads="<<p->frameUploads<<" upload_bytes="<<p->frameBytes<<" barrier_calls="<<p->frameBarriers<<" compute_dispatches="<<p->frameDispatches<<" init_cpu_us="<<p->initUs<<" upload_cpu_total_us="<<p->uploadUs<<" acquire_record_cpu_us="<<p->recordUs<<" submit_present_wait_cpu_us="<<p->queueUs<<" readback_cpu_us="<<p->readbackUs;return o.str();}
+std::string Triangle::performance_info()const{std::ostringstream o;o<<"[PERF] frame="<<p->framesDrawn<<" frame_cpu_us="<<p->frameCpuUs<<" draw_calls="<<p->frameDraws<<" uploads="<<p->frameUploads<<" upload_bytes="<<p->frameBytes<<" barrier_calls="<<p->frameBarriers<<" compute_dispatches="<<p->frameDispatches<<" init_cpu_us="<<p->initUs<<" upload_cpu_total_us="<<p->uploadUs<<" acquire_record_cpu_us="<<p->recordUs<<" submit_present_wait_cpu_us="<<p->queueUs<<" readback_cpu_us="<<p->readbackUs;return o.str();}
 bool Triangle::verify_cube(unsigned channel) const{
  if(channel>2||!p->guestDraw.depthEnabled||p->guestDraw.indices.size()!=36||p->readbackPixels.empty()||p->extent.width<4||p->extent.height<4)return false;
  // The nearest face is red and is submitted before the far blue face.

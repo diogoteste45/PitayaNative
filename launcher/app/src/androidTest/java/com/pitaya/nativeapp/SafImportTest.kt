@@ -58,10 +58,18 @@ class SafImportTest{
       assertTrue(activity.nativeDiagnostics(3),activity.nativeDiagnostics(3).contains("nid=0xdeadbeef"))
       store.withAnalysisInput(game){input,modules,pfs->
         assertTrue(pfs);assertTrue(File(modules,"module-0.suprx").isFile);assertFalse(File(input.parentFile,"Data").exists())
-        activity.nativeCompile(input.absolutePath,modules.absolutePath)
+        val rejected=activity.nativeLocalBoot(access,input.absolutePath,modules.absolutePath,store.saveRoot(game).absolutePath,store.saveRoot(game).absolutePath,"TEST00001")
+        assertTrue(rejected,rejected.contains("module #1"))
         val report=activity.nativeDiagnostics(2)
         assertTrue(report,report.contains("loader=ok"));assertTrue(report,report.contains("module_candidates=1"))
         assertTrue(report,report.contains("pfs_metadata=present"));assertFalse(report,report.contains("TEST00001"))
+        assertTrue(report,report.contains("runtime_loader=failed"));assertTrue(report,report.contains("runtime_link_status=rejected"))
+        assertTrue(report,report.contains("decoded_instructions=2"))
+        val unknown=File(input.parentFile,"unknown.elf").apply{writeBytes(ByteArray(128))}
+        activity.nativeLocalBoot(access,unknown.absolutePath,modules.absolutePath,store.saveRoot(game).absolutePath,store.saveRoot(game).absolutePath,"TEST00001")
+        val refused=activity.nativeDiagnostics(2)
+        assertTrue(refused,refused.contains("loader=failed"));assertTrue(refused,refused.contains("cfg_status=unavailable_loader_rejected"))
+        assertTrue(refused,refused.contains("runtime_reason=module #0"))
       }
     }}
   }finally{game.folder.deleteRecursively();root.deleteRecursively();store.saveRoot(game).deleteRecursively()}
