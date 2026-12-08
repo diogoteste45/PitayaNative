@@ -31,7 +31,7 @@ class Gxm {
  std::map<uint32_t,gxm::Program> programs;
  std::map<uint32_t,uint32_t> programAddresses;
  std::map<uint32_t,gxm::Parameter> uniformParameters;
- std::set<uint32_t> matrixPrograms;
+ std::set<uint32_t> matrixPrograms,colorVertices,colorFragments;
  uint32_t defaultUniform=0,fragmentUniform=0,cullMode=0,stencilRef=0;
  std::array<uint32_t,6> stencil{0x0e000000,0,0,0,255,255};
  struct Ring {uint32_t address=0,size=0,used=0;};
