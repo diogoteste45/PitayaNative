@@ -33,9 +33,23 @@ std::vector<uint32_t> shader(bool fragment,const std::array<float,4>& color){
  s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});if(!fragment){value=s.id();s.op(61,{vec,value,in});}
  s.op(62,{out,value});s.op(253,{});s.op(56,{});return s.finish();
 }
-struct AlphaTest {float reference;unsigned comparison;};
+using Swizzle=std::array<unsigned,4>;
+static uint32_t apply_swizzle(Writer& s,uint32_t vec,uint32_t input,const Swizzle& lanes){
+ if(lanes==Swizzle{0,1,2,3})return input;
+ auto result=s.id();s.op(79,{vec,result,input,input,lanes[0],lanes[1],lanes[2],lanes[3]});return result;
+}
+// Float-to-half pack from two consecutive register pairs into PA0.
+// All control fields are checked before interpreting the independent lane selectors.
+static std::optional<Swizzle> decode_output_pack(uint64_t w,unsigned sourceBank){
+ constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
+ if((w&~allowed)||field(w,59,5)!=8||field(w,41,3)!=6||field(w,38,3)!=5||field(w,34,4)!=15||
+    field(w,32,2)!=2||field(w,30,2)!=sourceBank||field(w,28,2)!=sourceBank||field(w,21,7)||
+    field(w,8,6)||field(w,1,6)!=1)return {};
+ return Swizzle{field(w,7,1)*2+field(w,0,1),field(w,16,2),field(w,14,2),field(w,19,2)};
+}
+struct AlphaTest {float reference;unsigned comparison;Swizzle output{0,1,2,3};};
 struct ColorMath {unsigned op=0;bool halfInputs=false;std::optional<AlphaTest> alpha;};
-std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={}){
+std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={},std::optional<Swizzle> samplePack={}){
 
  Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id();
  auto pin=s.id(),pout=s.id(),uv=s.id(),color=s.id();
@@ -85,9 +99,11 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::option
      s.op(247,{keep,0});s.op(250,{pass,keep,discard});s.op(248,{discard});s.op(252,{});
      s.op(248,{keep});
      // Guest writes packed F16 color; quantize without requiring shaderFloat16.
+     value=apply_swizzle(s,v4,value,alpha->output);
      s.op(116,{v4,rounded,value});value=rounded;
    }
    if(math&&!alpha){auto rounded=s.id();s.op(116,{v4,rounded,value});value=rounded;}
+   if(samplePack){value=apply_swizzle(s,v4,value,*samplePack);auto rounded=s.id();s.op(116,{v4,rounded,value});value=rounded;}
    s.op(62,{color,value});
  }
  else{auto value=s.id();s.op(61,{v4,value,pos});
@@ -169,13 +185,9 @@ static std::optional<AlphaTest> alpha_test_flow(const Program& p){
  else return {};
  float reference=0;
  switch(field(test,0,7)){case 0:case 1:break;case 2:case 3:reference=1;break;case 12:reference=0.5f;break;default:return {};}
- constexpr uint64_t packAllowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
- if((pack&~packAllowed)||field(pack,59,5)!=8||field(pack,41,3)!=6||field(pack,38,3)!=5||
-    field(pack,34,4)!=15||field(pack,32,2)!=2||field(pack,30,2)!=2||field(pack,28,2)!=2||
-    field(pack,21,7)||field(pack,8,6)||field(pack,1,6)!=1||
-    field(pack,7,1)||field(pack,0,1)||field(pack,16,2)!=1||field(pack,14,2)!=2||field(pack,19,2)!=3)return {};
- // Literals are not read by this dataflow; all inputs are PA and constant ROM.
- return AlphaTest{reference,compare};
+ auto output=decode_output_pack(pack,2);if(!output)return {};
+ // All inputs are PA and constant ROM; the output pack may reorder channels.
+ return AlphaTest{reference,compare,*output};
 }
 // Validate a complete, bounded arithmetic dataflow over the actual PA/SA
 // and internal banks. Only recognized operations are lowered; parameter names
@@ -237,7 +249,19 @@ static std::optional<ColorMath> color_math_flow(const Program& p){
  auto alpha=alpha_test_flow(tail);if(!alpha)return {};
  return ColorMath{op,false,alpha};
 }
+// A nondependent F32 RGBA sample followed by an explicit F16 output pack.
+static std::optional<Swizzle> sampled_pack_flow(const Program& p){
+ std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+ std::array<uint8_t,32> query{};query[0]=1;query[1]=3;
+ if(p.flags!=0x00180805u||p.minor<5||p.interface!=iface||p.samplerQuery!=query||p.texunits!=1||
+    p.defaultUniformWords||p.defaultContainerWords||p.parameters.size()!=1||p.parameters[0].category!=2||
+    p.parameters[0].resource||p.parameters[0].arraySize!=1||!p.secondary.empty()||!p.literals.empty()||
+    (p.primary.size()!=2&&p.primary.size()!=3)||p.primary.front()!=0xfa44070000000000ull)return {};
+ if(p.primary.size()==3&&p.primary[1]!=0xf800094000000000ull)return {};
+ return decode_output_pack(p.primary.back(),2);
+}
 bool texture_fragment(const Program& p){
+ if(sampled_pack_flow(p))return true;
  if(color_math_flow(p))return true;
  if(alpha_test_flow(p))return true;
  std::array<uint8_t,32> expected{};expected[10]=1;expected[11]=4;expected[12]=1;expected[14]=1;expected[16]=4;expected[21]=0xf9;expected[28]=0x40;
@@ -247,21 +271,17 @@ bool texture_fragment(const Program& p){
 }
 // A uniform-only fragment has no sampled inputs: copy the declared SA
 // float4 to packed F16 output. This is a real color uniform, not a fake clear.
-static bool uniform_color_flow(const Program& p){
+static std::optional<Swizzle> uniform_color_flow(const Program& p){
  if(p.flags!=0x00180001u||p.texunits||p.defaultUniformWords!=4||p.defaultContainerWords!=4||p.defaultUniformBase||
     p.parameters.size()!=1||!p.secondary.empty()||!p.literals.empty()||p.primary.size()!=2||
-    p.primary.front()!=0xfa44070000000000ull)return false;
+    p.primary.front()!=0xfa44070000000000ull)return {};
  const auto& v=p.parameters[0];
- if(v.category!=1||v.type||v.components!=4||v.container!=14||v.arraySize!=1||v.resource)return false;
+ if(v.category!=1||v.type||v.components!=4||v.container!=14||v.arraySize!=1||v.resource)return {};
  std::array<uint8_t,20> iface{};iface[10]=1;iface[11]=4;iface[16]=4;
- if(!std::equal(iface.begin(),iface.end(),p.interface.begin())||p.samplerQuery!=std::array<uint8_t,32>{})return false;
- auto w=p.primary.back();
- constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
- return !(w&~allowed)&&field(w,59,5)==8&&field(w,41,3)==6&&field(w,38,3)==5&&field(w,34,4)==15&&
-   field(w,32,2)==2&&field(w,30,2)==3&&field(w,28,2)==3&&!field(w,21,7)&&!field(w,8,6)&&
-   field(w,1,6)==1&&!field(w,7,1)&&!field(w,0,1)&&field(w,16,2)==1&&field(w,14,2)==2&&field(w,19,2)==3;
+ if(!std::equal(iface.begin(),iface.end(),p.interface.begin())||p.samplerQuery!=std::array<uint8_t,32>{})return {};
+ return decode_output_pack(p.primary.back(),3);
 }
-static std::vector<uint32_t> uniform_color_shader(){
+static std::vector<uint32_t> uniform_color_shader(const Swizzle& lanes){
  Writer s;auto main=s.id(),vt=s.id(),fn=s.id(),flt=s.id(),vec=s.id(),outp=s.id(),out=s.id();
  auto block=s.id(),bp=s.id(),uniform=s.id(),vp=s.id(),integer=s.id(),zero=s.id();
  s.op(17,{1});s.op(14,{0,1});s.op(15,{4,main,0x6e69616d,0,out});s.op(16,{main,7});
@@ -269,12 +289,13 @@ static std::vector<uint32_t> uniform_color_shader(){
  s.op(19,{vt});s.op(33,{fn,vt});s.op(22,{flt,32});s.op(23,{vec,flt,4});s.op(21,{integer,32,0});s.op(43,{integer,zero,0});
  s.op(30,{block,vec});s.op(32,{bp,9,block});s.op(32,{vp,9,vec});s.op(32,{outp,3,vec});s.op(59,{bp,uniform,9});s.op(59,{outp,out,3});
  s.op(54,{vt,main,0,fn});s.op(248,{s.id()});auto ptr=s.id(),value=s.id(),rounded=s.id();
- s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
+ s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});value=apply_swizzle(s,vec,value,lanes);s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
 }
 static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
- if(uniform_color_flow(p))return uniform_color_shader();
+ if(auto lanes=uniform_color_flow(p))return uniform_color_shader(*lanes);
+ if(auto lanes=sampled_pack_flow(p))return texture_shader(true,false,{},{},lanes);
  if(auto math=color_math_flow(p))return texture_shader(true,false,math->alpha,math);
  if(auto alpha=alpha_test_flow(p))return texture_shader(true,false,alpha);
  if(texture_fragment(p)){

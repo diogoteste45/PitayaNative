@@ -50,7 +50,7 @@ int main(int argc,char** argv){
  if(!discard||!compare||!quantize||afs==tfs)return 20;
  af.primary=makeAlpha(1,12,2);if(translate_spirv(af)!=afs)return 21;
  af.primary=makeAlpha(0,0,1);if(translate_spirv(af)==afs)return 22;
- for(auto [index,bit]:{std::pair{1u,14u},std::pair{1u,36u},std::pair{2u,41u},std::pair{5u,19u}}){
+ for(auto [index,bit]:{std::pair{1u,14u},std::pair{1u,36u},std::pair{2u,41u},std::pair{5u,18u}}){
    af.primary=makeAlpha(0,12,2);af.primary[index]^=1ull<<bit;
    if(texture_fragment(af))return 23;
    try{translate_spirv(af);return 24;}catch(const std::exception&){}
@@ -78,6 +78,22 @@ int main(int argc,char** argv){
  clear.primary={0xfa44070000000000ull,uniformPack};
  auto clearFs=translate_spirv(clear);if(texture_fragment(clear)||clearFs==fs)return 32;
  clear.primary[1]^=1ull<<30;try{translate_spirv(clear);return 33;}catch(const std::exception&){}
+ // Reorder RGBA to BGRA with the split VPCK component fields.
+ auto bgra=[](uint64_t w){return (w&~((1ull<<7)|(1ull<<0)|(3ull<<16)|(3ull<<14)|(3ull<<19)))|(1ull<<7)|(1ull<<16)|(3ull<<19);};
+ auto hasBgra=[](const std::vector<uint32_t>& words){
+   for(size_t i=5;i<words.size();i+=words[i]>>16)
+     if((words[i]&65535)==79&&(words[i]>>16)==9&&words[i+5]==2&&words[i+6]==1&&words[i+7]==0&&words[i+8]==3)return true;
+   return false;
+ };
+ clear.primary[1]=bgra(uniformPack);auto swizzleFs=translate_spirv(clear);
+ if(swizzleFs==clearFs||!hasBgra(swizzleFs)||texture_fragment(clear))return 34;
+ Program packed=af;packed.flags=0x00180805;packed.primary={0xfa44070000000000ull,0xf800094000000000ull,bgra(makeAlpha(0,12,2).back())};
+ auto packedFs=translate_spirv(packed);if(!texture_fragment(packed)||!hasBgra(packedFs)||packedFs==tfs)return 35;
+ packed.primary.erase(packed.primary.begin()+1);if(translate_spirv(packed)!=packedFs)return 36;
+ packed.primary.back()^=1ull<<18;if(texture_fragment(packed))return 37;
+ try{translate_spirv(packed);return 38;}catch(const std::exception&){}
+ af.primary=makeAlpha(0,12,2);af.primary.back()=bgra(af.primary.back());
+ auto alphaSwizzleFs=translate_spirv(af);if(!hasBgra(alphaSwizzleFs)||alphaSwizzleFs==afs)return 39;
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
  if(!blend||blend->mask!=7||blend->colorFunc!=2||blend->alphaFunc!=3||blend->colorSrc!=5||blend->colorDst!=4||blend->alphaSrc!=9||blend->alphaDst!=2)return 25;
@@ -96,6 +112,6 @@ int main(int argc,char** argv){
   if(cached_spirv(tv,cache,hit)!=tvs||hit)return 11;
   if(cached_spirv(tv,cache,hit)!=tvs||!hit)return 12;
   std::filesystem::remove_all(cache);
-  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
+  std::string path=argv[1];for(auto [name,data]:{std::pair{"guest.vert.spv",&vs},std::pair{"guest.frag.spv",&fs},std::pair{"texture.vert.spv",&tvs},std::pair{"texture.frag.spv",&tfs},std::pair{"matrix-repeat.vert.spv",&mvs},std::pair{"alpha-test.frag.spv",&afs},std::pair{"tint.frag.spv",&tintFs},std::pair{"add.frag.spv",&addFs},std::pair{"tint-alpha.frag.spv",&tintAlphaFs},std::pair{"uniform-color.frag.spv",&clearFs},std::pair{"uniform-swizzle.frag.spv",&swizzleFs},std::pair{"sample-pack.frag.spv",&packedFs},std::pair{"alpha-swizzle.frag.spv",&alphaSwizzleFs}}){std::ofstream out(path+"/"+name,std::ios::binary);out.write(reinterpret_cast<const char*>(data->data()),data->size()*4);if(!out)return 4;}}
  std::cout<<"USSE VMOV fields -> SPIR-V (vertex input / literal fragment), mutation and rejection tests passed\n";
 }
