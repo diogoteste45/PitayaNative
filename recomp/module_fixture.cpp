@@ -57,6 +57,20 @@ int main(int argc,char** argv){
  auto inspectedTls=load_vita(withInit,0x81001000u,true,true);
  if(inspectedTls.tlsExportCount!=1||inspectedTls.symbols.size()!=1)return 10;
  try{link_modules({a,inspectedTls});return 11;}catch(const std::runtime_error&){}
+ // Actual PRX2 variable import record with both signed short and long addends.
+ auto raw=fixture(false);
+ auto putRaw=[&](size_t pos,uint32_t v){for(unsigned i=0;i<4;++i)raw.at(pos+i)=uint8_t(v>>(8*i));};
+ // Variable NID/address tables at +148/+152; reference table at +156.
+ putRaw(128+104,1);putRaw(128+148,0x93b8aa67u);putRaw(128+108,0xcae9ace6u);
+ putRaw(128+156,24u<<4);putRaw(128+160,(2u<<8)|1u|(uint32_t(uint16_t(-4))<<16));putRaw(128+164,192);
+ putRaw(128+168,(2u<<8)|2u);putRaw(128+172,8);putRaw(128+176,196);
+ // Add ordinary relocation entries for variable table pointers and reftable pointer.
+ putRaw(100,72);putRaw(104,72);
+ for(unsigned i=0;i<3;++i){unsigned offsets[]={124,128,152},values[]={148,152,156};putRaw(420+12*i,2u<<8);putRaw(424+12*i,values[i]);putRaw(428+12*i,offsets[i]);}
+ auto parsed=load_vita(raw);if(parsed.symbols.size()!=2||!parsed.symbols[1].dataRefsValid||parsed.symbols[1].dataRefs.size()!=2)return 19;
+ auto linkedRaw=link_modules({parsed});if(linkedRaw.image.read32(0x810000c0u)!=linkedRaw.stackGuardAddress-4||linkedRaw.image.read32(0x810000c4u)!=linkedRaw.stackGuardAddress+8)return 20;
+ putRaw(128+168,3);try{load_vita(raw);return 21;}catch(const std::runtime_error&){}
+ auto inspection=load_vita(raw,0x81000000u,false,true);if(inspection.symbols[1].dataRefsValid)return 22;
  // Checked data imports use guest exports, with separate function/data namespaces.
  VitaModule dataConsumer;dataConsumer.image.entry=0x1000;dataConsumer.image.regions.push_back({0x1000,5,{0x1e,0xff,0x2f,0xe1}});dataConsumer.image.regions.push_back({0x2000,6,std::vector<uint8_t>(8)});
  Nid dataImport{0x1234,0x4567,0x2000,true,true};dataImport.dataRefsValid=true;dataImport.dataRefs={{0x2000,2,4}};dataConsumer.symbols.push_back(dataImport);
