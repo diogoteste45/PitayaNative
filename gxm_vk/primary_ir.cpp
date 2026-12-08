@@ -1,4 +1,5 @@
 #include "primary_ir.hpp"
+#include "usse.hpp"
 #include "secondary_ir.hpp"
 #include "sample_ir.hpp"
 #include <array>
