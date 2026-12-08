@@ -163,6 +163,11 @@ int main(int argc,char** argv){
  LinkAudit perfAudit;auto perf=link_modules({perfMain,perfLib},&perfAudit);auto pointer=perf.perfCapturePointer;
  if(!pointer||(pointer&3)||perfAudit.variableBindings!=2||perfAudit.rejectedImports||perf.image.read32(0x2000)!=pointer||perf.image.read32(0x3000)!=pointer||perf.image.read32(pointer)!=pointer+4||perf.image.read32(pointer+4)!=0)return 53;
  perf.image.write32(pointer+4,1);if(perf.image.read32(perf.image.read32(perf.image.read32(0x3000)))!=1)return 54;
+ // MAINEXPORT module_start supplies Thumb mode for the same header RVA.
+ auto startMode=fixture(true);auto setMode=[&](size_t pos,uint32_t value){for(unsigned i=0;i<4;++i)startMode.at(pos+i)=uint8_t(value>>(8*i));};
+ setMode(128+68,224);setMode(128+100,0x00018000);setMode(128+112,0);setMode(128+140,0x935cd196);setMode(388+24,225);setMode(128+224,0x47702000);
+ auto modeModule=load_vita(startMode,0x81001000u,true);
+ if(modeModule.headerStart!=0x810010e0u||modeModule.exportStart!=0x810010e1u||modeModule.image.entry!=0x810010e1u)return 55;
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);

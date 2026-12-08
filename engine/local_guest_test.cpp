@@ -24,6 +24,13 @@ int main(){
  // Thumb TBH [PC,r0,LSL #1], two entries, two independent targets.
  m.image.regions.push_back({0xa000,5,{0xdf,0xe8,0x10,0xf0,0x02,0x00,0x04,0x00,0x0b,0x20,0x70,0x47,0x16,0x20,0x70,0x47}});
  m.image.regions.push_back({0xb000,5,{0x00,0xbe}});
+ // CMP r0,#0; SUBSNE r0,r0,#1; BX LR.
+ m.image.regions.push_back({0xe000,5,{0x00,0x00,0x50,0xe3,0x01,0x00,0x50,0x12,0x1e,0xff,0x2f,0xe1}});
+ // SUBS r0,r0,r0,LSL #1; BX LR.
+ m.image.regions.push_back({0xe100,5,{0x80,0x00,0x50,0xe0,0x1e,0xff,0x2f,0xe1}});
+ // SUB pc,lr,#0 versus privileged SUBS pc,lr,#0.
+ m.image.regions.push_back({0xe200,5,{0x00,0xf0,0x4e,0xe2}});
+ m.image.regions.push_back({0xe300,5,{0x00,0xf0,0x5e,0xe2}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
@@ -51,6 +58,8 @@ int main(){
  if(!run(0x6000,-3,0,0x6000))return 6;
  if(!run(0x7001,0,1)||!run(0x7001,0,2,0,9))return 7;
  if(!run(0x9001,0,9)||!run(0xa001,0,11)||!run(0xa001,0,22,0,1)||!run(0xb001,-9,0,0xb001))return 17;
+ if(!run(0xe000,0,0,0,0)||!run(0xe000,0,4,0,5)||!run(0xe200,0,7,0,7)||!run(0xe300,-7,0,0xe300))return 22;
+ {uint32_t regs[16]{},flags=0;regs[0]=1;regs[14]=0xffffffffu;if(b.execute(regs,&flags,64,0xe100)||regs[0]!=0xffffffffu||(flags&0xf0000000u)!=0x80000000u)return 23;}
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;

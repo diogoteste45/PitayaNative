@@ -240,6 +240,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
    m.entry=add(base,start);bool exec=false;for(auto& r:m.regions)if((r.flags&1)&&(m.entry&~1u)>=r.base&&uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
    if(!exec)throw std::runtime_error("module start outside executable memory");
  }
+ result.headerStart=m.entry;
  auto symbols=[&](uint32_t lib,uint32_t nids,uint32_t entries,uint32_t n,bool imported,bool variable){
    if(n>65536||result.symbols.size()+n>65536)throw std::runtime_error("NID table limit");
    for(uint32_t i=0;i<n;++i){
@@ -311,6 +312,17 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
    }
  };
  tables(field(36),field(40),false);tables(field(44),field(48),true);
+ // MAINEXPORT module_start carries the relocated function pointer and ISA bit.
+ for(const auto& n:result.symbols)if(n.main_export()&&!n.variable&&n.nid==0x935cd196u&&n.address){
+   auto address=n.address&~1u;unsigned width=n.address&1u?2u:4u;
+   bool valid=(n.address&1u)||!(address&3u);
+   valid=valid&&std::any_of(m.regions.begin(),m.regions.end(),[&](const Region& region){return (region.flags&1)&&address>=region.base&&uint64_t(address)-region.base+width<=region.data.size();});
+   if(!valid)throw std::runtime_error("invalid module_start export");
+   if(result.exportStart&&result.exportStart!=n.address)throw std::runtime_error("ambiguous module_start export");
+   result.exportStart=n.address;
+ }
+ // Reconcile only identical code addresses; no arbitrary entry rebasing.
+ if(result.headerStart&&result.exportStart&&(result.headerStart&~1u)==(result.exportStart&~1u))m.entry=result.exportStart;
  // Public ABI names identify these three std:: tag objects as data.
  // Their raw byte address (including bit zero) must not be normalized as Thumb.
  for(auto& n:result.symbols)if(!n.imported&&!n.variable&&!n.main_export()&&n.library==0xf7629240u&&
