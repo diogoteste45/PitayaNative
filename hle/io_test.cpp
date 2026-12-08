@@ -33,6 +33,17 @@ int main(){
  if(call(0xFDB32293,{uint32_t(input),buf,8})||call(0x34EFD876,{uint32_t(output),src,3})!=3||call(0x34EFD876,{uint32_t(error),src,2})!=2||k.stdio_snapshot(1)!="abc"||k.stdio_snapshot(2)!="ab")return 71;
  if(k.seek(output,0,0)!=int32_t(0x8001001du)||call(0x34EFD876,{uint32_t(input),src,3})!=int32_t(0x80010009u))return 72;
  if(call(0xC70B8886,{uint32_t(output)})||call(0x34EFD876,{uint32_t(output),src,3})!=int32_t(0x80010009u))return 73;
+ // Public mutex aliases, recursive count, ownership and nonblocking wait.
+ Kernel::guestThreadId=1;auto mx=call(0xED53334A,{0,2,1,0});if(mx<=0)return 74;
+ if(call(0x1D8D7945,{uint32_t(mx),2,0})||call(0x1A372EC8,{uint32_t(mx),4})!=int32_t(0x80028144u))return 75;
+ Kernel::guestThreadId=2;
+ if(call(0x72FC1F54,{uint32_t(mx),1})!=int32_t(0x80028145u)||call(0x1A372EC8,{uint32_t(mx),1})!=int32_t(0x80028146u))return 76;
+ Kernel::guestThreadId=1;
+ if(call(0x1A372EC8,{uint32_t(mx),3}))return 77;
+ Kernel::guestThreadId=2;
+ if(call(0x72FC1F54,{uint32_t(mx),1})||call(0x1A372EC8,{uint32_t(mx),1})||call(0xCB78710D,{uint32_t(mx)}))return 78;
+ if(call(0x72FC1F54,{uint32_t(mx),1})!=int32_t(0x80028141u))return 79;
+ Kernel::guestThreadId=1;
  auto fd=call(0x6C60AC61,{path,1,0});if(fd<1)return 1;
  if(call(0xFDB32293,{uint32_t(fd),buf,16})!=6)return 2;
  auto b=k.memory.view(buf,6);if(std::string(b.begin(),b.end())!="pitaya")return 3;

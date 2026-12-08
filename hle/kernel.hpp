@@ -8,7 +8,7 @@
 namespace pitaya::hle {
 // Prototype subset of user-mode NIDs, not a complete Vita kernel ABI.
 class Kernel {
-  struct Mutex {std::mutex guard;std::condition_variable cv;std::thread::id owner;bool locked=false,deleted=false;};
+  struct Mutex {std::mutex guard;std::condition_variable cv;uint32_t attr=0,owner=0,count=0,waiters=0;bool deleted=false;};
   struct LwMutex {std::condition_variable cv;uint32_t uid,work,attr,owner,count,waiters=0;bool deleted=false;};
   struct LwWaiter {uint32_t thread;bool signaled=false;};
   struct LwCond {std::condition_variable cv;uint32_t uid,work,attr;std::shared_ptr<LwMutex> mutex;std::vector<std::shared_ptr<LwWaiter>> waiting;bool deleted=false;};

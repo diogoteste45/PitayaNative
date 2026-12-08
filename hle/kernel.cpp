@@ -113,25 +113,55 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x83C0E2AF,"sceKernelWaitEventFlag",5,[=](auto a){return waitEvent(a,false);});
   bind(0xDAB1B1C8,"_sceKernelPollEventFlag",4,[=](auto a){return waitEvent(a,true);});
   bind(0x1FBB0FE1,"sceKernelPollEventFlag",4,[=](auto a){return waitEvent(a,true);});
-  bind(0x92667AE5,"_sceKernelCreateMutex",4,[this](auto a){
-    if(a[1]||a[2]||a[3])return unsupported;return int32_t(insert(mutexes,std::make_shared<Mutex>()));
+  auto createMutex=[this](auto a)->int32_t{
+    constexpr uint32_t recursive=2u;
+    if(a[1]&~recursive||a[2]>INT32_MAX||(!(a[1]&recursive)&&a[2]>1))return invalid;
+    if(a[3]&&getword(memory,a[3])!=4)return invalid;
+    if(a[0])guest_string(a[0]);
+    auto m=std::make_shared<Mutex>();m->attr=a[1];m->count=a[2];m->owner=a[2]?guestThreadId:0;
+    return int32_t(insert(mutexes,std::move(m)));
+  };
+  bind(0x92667AE5,"_sceKernelCreateMutex",4,createMutex);
+  bind(0xED53334A,"sceKernelCreateMutex",4,createMutex);
+  auto lockMutex=[this](auto a,bool poll)->int32_t{
+    std::shared_ptr<Mutex> m;try{m=get(mutexes,a[0]);}catch(...){return int32_t(0x80028141u);}
+    std::unique_lock lk(m->guard);
+    if(m->deleted)return int32_t(0x80028141u);
+    uint32_t n=a[1],tid=guestThreadId;
+    if(!n||n>INT32_MAX||(!(m->attr&2u)&&n!=1))return invalid;
+    if(m->count&&m->owner==tid){
+      if(!(m->attr&2u))return int32_t(0x80028142u);
+      if(n>uint32_t(INT32_MAX)-m->count)return int32_t(0x80028143u);
+      m->count+=n;return 0;
+    }
+    if(m->count&&poll)return int32_t(0x80028145u);
+    if(!poll){
+      uint32_t us=a[2]?getword(memory,a[2]):5000000;if(us>5000000)return invalid;
+      auto now=std::chrono::steady_clock::now();
+      ++m->waiters;
+      bool ok=m->cv.wait_for(lk,std::chrono::microseconds(us),[&]{return !m->count||m->deleted;});
+      --m->waiters;
+      if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
+      if(m->deleted)return int32_t(0x80028007u);
+      if(!ok)return waitTimeout;
+    }
+    m->owner=tid;m->count=n;return 0;
+  };
+  bind(0x7FA945AD,"_sceKernelLockMutex",3,[lockMutex](auto a){return lockMutex(a,false);});
+  bind(0x1D8D7945,"sceKernelLockMutex",3,[lockMutex](auto a){return lockMutex(a,false);});
+  bind(0x72FC1F54,"sceKernelTryLockMutex",2,[lockMutex](auto a){return lockMutex(a,true);});
+  bind(0x1A372EC8,"sceKernelUnlockMutex",2,[this](auto a)->int32_t{
+    std::shared_ptr<Mutex> m;try{m=get(mutexes,a[0]);}catch(...){return int32_t(0x80028141u);}
+    std::lock_guard lk(m->guard);if(m->deleted)return int32_t(0x80028141u);
+    if(!a[1]||a[1]>INT32_MAX)return invalid;
+    if(!m->count||m->owner!=guestThreadId)return int32_t(0x80028146u);
+    if(a[1]>m->count)return int32_t(0x80028144u);
+    m->count-=a[1];if(!m->count){m->owner=0;m->cv.notify_one();}return 0;
   });
-  bind(0x7FA945AD,"_sceKernelLockMutex",3,[this](auto a){
-    if(a[1]!=1)return invalid;auto m=get(mutexes,a[0]);std::unique_lock lk(m->guard);
-    if(m->locked&&m->owner==std::this_thread::get_id())return int32_t(0x80028142u);
-    uint32_t us=a[2]?getword(memory,a[2]):5000000;if(us>5000000)return invalid;
-    auto now=std::chrono::steady_clock::now();
-    bool ok=m->cv.wait_for(lk,std::chrono::microseconds(us),[&]{return !m->locked||m->deleted;});
-    if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
-    if(m->deleted)return int32_t(0x800281a2u);
-    if(!ok)return waitTimeout;m->locked=true;m->owner=std::this_thread::get_id();return 0;
-  });
-  bind(0x1A372EC8,"sceKernelUnlockMutex",2,[this](auto a){
-    if(a[1]!=1)return unsupported;auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);
-    if(!m->locked||m->owner!=std::this_thread::get_id())return int32_t(0x80028146u);m->locked=false;m->owner={};m->cv.notify_one();return 0;
-  });
-  bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a){
-    auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);if(m->locked)return unsupported;m->deleted=true;m->cv.notify_all();return remove(mutexes,a[0]);
+  bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a)->int32_t{
+    std::shared_ptr<Mutex> m;try{m=get(mutexes,a[0]);}catch(...){return int32_t(0x80028141u);}
+    {std::lock_guard lk(m->guard);if(m->deleted)return int32_t(0x80028141u);m->deleted=true;m->cv.notify_all();}
+    return remove(mutexes,a[0]);
   });
   bind(0xF51523CB,"_sceDisplaySetFrameBuf",3,[this](auto a)->int32_t{
     if(a[1]!=1)return int32_t(0x80290006u); // next-frame mode only
