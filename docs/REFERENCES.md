@@ -74,3 +74,8 @@ Compared public tree changes from 5616246d through 713bd4b1: no new vendor tree,
 - Module-info version offsets: [public SceModuleInfo layout research](https://github.com/CreepNT/VitaLoaderRedux/blob/master/src/main/java/vitaloaderredux/scetypes/SceModuleInfo.java); original parser and v2/v3 fixtures, not copied implementation.
 
 - [Vita3K public loader lifecycle behavior](https://github.com/Vita3K/Vita3K/blob/master/vita3k/kernel/src/load_self.cpp) establishes precedence of explicit module_start export over header RVA. Original validation/selection and fixtures; no implementation copied.
+
+
+## Lightweight synchronization ABI (2026-12-08)
+- VitaSDK public thread manager declarations: https://docs.vitasdk.org/group__SceThreadMgrUser.html (32-byte work area, public signatures and options); public NID metadata already pinned by tools/prepare_nid_names.sh.
+- Vita3K (GPL-3.0), researched only for ABI facts: https://github.com/Vita3K/Vita3K/blob/master/vita3k/kernel/include/kernel/types.h and https://github.com/Vita3K/Vita3K/blob/master/vita3k/modules/SceLibKernel/SceLibKernel.cpp (guest work-area field offsets, error constants, public entry signatures). Original Pitaya synchronization implementation; no Vita3K code copied. Host waits are bounded, priority scheduling not implemented, inline guest atomic work-area manipulation and callback/raw variants remain unverified. No real game input committed.

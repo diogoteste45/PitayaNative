@@ -61,6 +61,7 @@ void Kernel::set_touch(unsigned port,std::span<const TouchPoint> points){
 }
 Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memory(bytes),gxm(memory){
   imports.set_logger(logger);
+  install_lw_sync();
   auto bind=[&](uint32_t nid,const char* name,size_t argc,auto fn){
     imports.name(nid,name);
     imports.bind(nid,[=](std::span<const uint32_t> a)->int32_t{

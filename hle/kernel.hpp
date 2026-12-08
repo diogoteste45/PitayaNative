@@ -9,6 +9,24 @@ namespace pitaya::hle {
 // Prototype subset of user-mode NIDs, not a complete Vita kernel ABI.
 class Kernel {
   struct Mutex {std::mutex guard;std::condition_variable cv;std::thread::id owner;bool locked=false,deleted=false;};
+  struct LwMutex {
+    uint32_t uid, attr, count, owner, waiting=0;
+    bool deleted=false;
+    std::condition_variable cv;
+  };
+  struct LwWaiter { bool signaled=false; std::condition_variable cv; };
+  struct LwCond {
+    uint32_t uid, mutex;
+    bool deleted=false;
+    std::vector<std::shared_ptr<LwWaiter>> waiters;
+  };
+  std::mutex lwGuard;
+  uint32_t lwNext=1;
+  std::unordered_map<uint32_t,std::shared_ptr<LwMutex>> lwMutexes;
+  std::unordered_map<uint32_t,std::shared_ptr<LwCond>> lwConds;
+  static thread_local uint32_t lwThread;
+  void sync_lw(uint32_t address,const LwMutex& m);
+  void install_lw_sync();
   struct MemBlock {uint32_t address,size,type;};
   std::unordered_map<uint32_t,std::shared_ptr<MemBlock>> blocks;
   std::unordered_map<uint32_t,size_t> heap;
@@ -35,6 +53,7 @@ class Kernel {
     std::lock_guard lk(guard);return map.erase(id)?0:unsupported;
   }
 public:
+  static void set_guest_thread(uint32_t id){lwThread=id;}
   Imports imports;
   Memory memory;
   Gxm gxm;
