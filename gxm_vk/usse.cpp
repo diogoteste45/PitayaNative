@@ -1,6 +1,7 @@
 #include "usse.hpp"
 #include "secondary_ir.hpp"
 #include "sample_ir.hpp"
+#include "primary_ir.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -317,7 +318,7 @@ static std::optional<DualSampleFlow> dual_sample_flow(const Program& p){
  auto lanes=decode_output_pack(p.primary[2],2);if(!lanes)return {};
  return DualSampleFlow{*lanes,sample->lodMode==3};
 }
-bool dual_texture_fragment(const Program& p){return bool(dual_sample_flow(p));}
+bool dual_texture_fragment(const Program& p){return bool(dual_sample_flow(p))||bool(lower_primary_fragment(p));}
 static std::vector<uint32_t> dual_sample_shader(const DualSampleFlow& flow){
  Writer s;auto main=s.id(),vt=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id(),inPtr=s.id(),outPtr=s.id(),uv=s.id(),out=s.id();
  auto image=s.id(),sampled=s.id(),samplerPtr=s.id(),tex0=s.id(),tex1=s.id();
@@ -371,6 +372,7 @@ static std::vector<uint32_t> uniform_color_shader(const Swizzle& lanes){
  s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});value=apply_swizzle(s,vec,value,lanes);s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
 }
 static std::vector<uint32_t> translate_impl(const Program& p){
+ if(auto spirv=lower_primary_fragment(p))return std::move(*spirv);
  if(!p.secondary.empty()){
    if(!(p.flags&1)||p.defaultUniformBase!=0||(p.defaultUniformWords!=4&&p.defaultUniformWords!=8))
      throw UsseContextUnsupported(UsseContext::secondary_program);
