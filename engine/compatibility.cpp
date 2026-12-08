@@ -46,7 +46,7 @@ std::string loader_rejection(std::string_view e){
  if(e.find("variable import unresolved")!=std::string_view::npos||e.find("ambiguous library/NID export")!=std::string_view::npos){
    auto parse=[&](std::string_view marker,uint32_t& value){auto pos=e.find(marker);if(pos==std::string_view::npos)return false;pos+=marker.size();auto result=std::from_chars(e.data()+pos,e.data()+e.size(),value);return result.ec==std::errc{}&&result.ptr!=e.data()+pos;};
    uint32_t lib=0,nid=0;
-   if(parse(" library=",lib)&&parse(" nid=",nid)){label+="; library="+hex(lib)+" nid="+hex(nid);if(auto name=public_nid(lib,nid))label+=" "+std::string(name->functionName);}
+   if(parse(" library=",lib)&&parse(" nid=",nid)){label+="; library="+hex(lib)+" nid="+hex(nid);if(auto name=public_nid(lib,nid))label+=" "+std::string(name->functionName);else if(lib==0x5ad9c136u&&nid==0xdf084dfau)label+=" __sce_libcparam";}
    uint32_t x=0;if(parse(" import_version=",x))label+="; import_version="+std::to_string(x);if(parse(" providers=",x))label+="; providers="+std::to_string(x);
    for(unsigned i=0;i<8;++i){
      auto marker=" candidate"+std::to_string(i)+"=";auto pos=e.find(marker);if(pos==std::string_view::npos)continue;pos+=marker.size();
@@ -150,12 +150,12 @@ std::string module_inventory(const VitaModule& main,const std::vector<VitaModule
    if(n.variable){
      if(!n.dataRefsValid)status="variable_reference_unsupported";
      else if(candidates==1)status="variable_export_candidate";
-     else if(candidates>1)status="ambiguous_variable_export";
+     else if(candidates>1)status="multiple_variable_export_candidates";
      else if(n.library==0xcae9ace6u&&n.nid==0x93b8aa67u)status="variable_guard_candidate";
      else status="variable_provider_missing";
    }
    else if(candidates==1)status="external_export_candidate";
-   else if(candidates>1)status="ambiguous_export";
+   else if(candidates>1)status="multiple_export_candidates";
    else if(auto direct=Bridge::direct_import_status(n.nid);direct&&std::string_view(direct)=="hle")status="internal_hle";
    else if(bridge.kernel.imports.bound(n.nid))status="internal_hle";
    else if(Bridge::direct_import_status(n.nid)||!bridge.kernel.imports.label(n.nid).empty())status="internal_stub";
@@ -196,7 +196,8 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    inventory+="export_inspection_address_space=per-module analysis mapping; runtime reason uses strict group mapping\n";
    auto inspectExports=[&](const VitaModule& m,size_t ordinal){for(size_t i=0;i<m.symbols.size();++i){auto issue=export_issue(m,m.symbols[i],ordinal,i);if(!issue.empty()){if(badExports<128)inventory+="export_inspection_issue="+loader_rejection(issue)+"\n";++badExports;}}};
    inspectExports(module,0);for(size_t i=0;i<libraries.size();++i)inspectExports(libraries[i],libraryOrdinals[i]);
-   inventory+="export_inspection_invalid_count="+std::to_string(badExports)+"\n";
+   unsigned abiData=0;for(const auto& m:libraries)for(const auto& n:m.symbols)if(n.abiDataExport)++abiData;
+   inventory+="export_inspection_invalid_count="+std::to_string(badExports)+"\nabi_data_exports_reclassified="+std::to_string(abiData)+"\n";
    std::string report;LinkAudit audit;
    try{
      auto linked=load_module_group(input,moduleDirectory,&audit);
@@ -205,6 +206,8 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
      report=compatibility_report(module)+inventory+"runtime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }
    report+="link_audit_scope=checked partial bindings; not a successful group or executed imports\nlink_audit_function_bindings="+std::to_string(audit.functionBindings)+"\nlink_audit_variable_bindings="+std::to_string(audit.variableBindings)+"\nlink_audit_rejected_imports="+std::to_string(audit.rejectedImports)+"\nlink_audit_unavailable_exports="+std::to_string(audit.unavailableExports)+"\nlink_audit_planned_initializers="+std::to_string(audit.plannedInitializers)+"\n";
+   report+="link_audit_missing_guest_function_providers="+std::to_string(audit.missingFunctionProviders)+"\nlink_audit_provider_choices="+std::to_string(audit.providerChoices)+"\n";
+   for(const auto& choice:audit.choices)report+=choice+"\n";
    for(const auto& issue:audit.issues)report+="link_audit_issue="+loader_rejection(issue)+"\n";
    report+=mainCoverage;
    report+=discovery.str()+"module_duplicates="+std::to_string(duplicates)+"\nmodule_name_collisions="+std::to_string(nameCollisions)+"\n";

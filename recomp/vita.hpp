@@ -3,7 +3,7 @@
 #include <filesystem>
 namespace pitaya {
 struct DataRef {uint32_t address,code,addend;};
-struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};std::vector<DataRef> dataRefs;bool dataRefsValid{};uint32_t tableOffset{},exportIndex{},entrySlot{},exportAttributes{},exportHashInfo{};bool exportUnavailable{};bool main_export()const{return !imported&&(library==0||(exportAttributes&0x8000u));}};
+struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};std::vector<DataRef> dataRefs;bool dataRefsValid{};uint32_t tableOffset{},exportIndex{},entrySlot{},exportAttributes{},exportHashInfo{};bool exportUnavailable{},abiDataExport{};bool main_export()const{return !imported&&(library==0||(exportAttributes&0x8000u));}};
 struct TlsExport {uint32_t library,nid,offset;};
 struct TlsTemplate {uint32_t address{},memorySize{};std::vector<uint8_t> initial;};
 struct ModuleTlsRange {uint32_t base,size,offset;bool hasTemplate;};
@@ -11,7 +11,7 @@ struct VitaModule {MappedElf image;std::string name;uint32_t moduleNid{};std::ve
 VitaModule load_vita(std::span<const uint8_t> bytes,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 VitaModule load_guest_file(const std::filesystem::path& path,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex);
-struct LinkAudit {uint32_t functionBindings{},variableBindings{},rejectedImports{},unavailableExports{},plannedInitializers{};std::vector<std::string> issues;};
+struct LinkAudit {uint32_t functionBindings{},variableBindings{},rejectedImports{},unavailableExports{},plannedInitializers{},missingFunctionProviders{},providerChoices{};std::vector<std::string> issues,choices;};
 VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit=nullptr);
 struct ModuleCandidate {std::filesystem::path path;std::string basename,source,digest;uint64_t size{};unsigned ordinal{},duplicateOf{};};
 std::string sha256(std::span<const uint8_t> data);

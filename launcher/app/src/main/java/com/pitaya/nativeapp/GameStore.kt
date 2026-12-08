@@ -52,7 +52,7 @@ class GameStore(private val context: Context) {
                 val buffer=ByteArray(65536);var size=0L
                 while(true){val n=src.read(buffer);if(n<0)break;size+=n;total+=n;require(size<=256L*1024*1024&&total<=320L*1024*1024){"Limite de análise excedido"};dst.write(buffer,0,n)}
             }}}
-            fun staged(i:Int,source:String,name:String):File { val safe=name.map{if(it in 'a'..'z'||it in 'A'..'Z'||it in '0'..'9'||it in ".-_")it else '_'}.joinToString("");return File(modules,"module-"+i.toString().padStart(2,'0')+"-"+source+"-"+safe.take(120).removeSuffix(".suprx").removeSuffix(".SUPRX")+".suprx") }
+            fun staged(i:Int,source:String,name:String):File { val safe=name.map{if(it in 'a'..'z'||it in 'A'..'Z'||it in '0'..'9'||it in ".-_")it else '_'}.joinToString("");return File(modules,"module-"+i.toString().padStart(2,'0')+"-"+source+"-"+(if(safe.length<=120)safe else safe.substringBeforeLast(".").take(114)+".suprx")) }
             val pfs=if(game.tree!=null){
                 val saf=SafGameAccess(context,game.tree,game.documentId!!)
                 copy(saf.open("eboot.bin"),executable)

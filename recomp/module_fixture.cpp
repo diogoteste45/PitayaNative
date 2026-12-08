@@ -46,10 +46,19 @@ int main(int argc,char** argv){
  }
  if(argc!=2)return 1;
  auto a=load_vita(fixture(false)),b=load_vita(fixture(true),0x81001000u,true);
+ if(sha256({})!="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"||sha256(std::vector<uint8_t>{'a','b','c'})!="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")return 47;
+ auto temp=std::filesystem::path(argv[1])/"discovery-fixture";std::filesystem::create_directories(temp/"sce_module");
+ auto writeBytes=[&](const std::filesystem::path& path,const std::vector<uint8_t>& bytes){std::ofstream file(path,std::ios::binary);file.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());};
+ writeBytes(temp/"eboot.bin",fixture(false));auto libBytes=fixture(true);
+ writeBytes(temp/"sce_module"/"module-00-saf-one.suprx",libBytes);writeBytes(temp/"sce_module"/"module-01-saf-repeat-alias.suprx",libBytes);
+ auto distinct=libBytes;distinct[128+224]=43;writeBytes(temp/"sce_module"/"module-02-folder-two.suprx",distinct);
+ auto candidates=discover_modules(temp/"sce_module");if(candidates.size()!=3||candidates[1].duplicateOf!=1||candidates[2].duplicateOf||candidates[1].source!="saf-repeat"||candidates[1].basename!="alias.suprx")return 48;
+ LinkAudit groupAudit;auto group=load_module_group(temp/"eboot.bin",temp/"sce_module",&groupAudit);if(group.image.regions.size()!=3||group.symbols[0].target!=0x810010e0u||groupAudit.providerChoices!=1)return 49;
+ std::filesystem::remove_all(temp);
  auto result=link_modules({a,b});
  if(result.image.regions.size()!=2||result.symbols.size()!=2||result.symbols[0].target!=0x810010e0u)return 2;
  try{link_modules({a,load_vita(fixture(true),0x81000000u,true)});return 3;}catch(const std::runtime_error&){}
- try{link_modules({a,b,load_vita(fixture(true),0x81002000u,true)});return 4;}catch(const std::runtime_error&){}
+ LinkAudit choices;auto first=link_modules({a,b,load_vita(fixture(true),0x81002000u,true)},&choices);if(first.symbols[0].target!=0x810010e0u||choices.providerChoices!=1)return 4;
  auto b2=load_vita(fixture(true),0x81002000u,true);
  a.symbols[0].version=2;b.symbols[0].version=1;b2.symbols[0].version=2;
  auto versioned=link_modules({a,b,b2});if(versioned.symbols[0].target!=0x810020e0u)return 15;
@@ -134,6 +143,18 @@ int main(int argc,char** argv){
  if(!export_issue(split,split.symbols[0],1,0).empty()||!export_issue(split,split.symbols[1],1,1).empty())return 43;
  auto mixed=a;mixed.image.regions.push_back({0x81004000,6,std::vector<uint8_t>(4)});Nid dataRef{0x1357,0x4567,0x81004000,true,true};dataRef.dataRefsValid=true;dataRef.dataRefs={{0x81004000,2,0}};mixed.symbols.push_back(dataRef);
  auto both=link_modules({mixed,split});if(both.symbols[0].target!=0x810010e1u||both.image.read32(0x81004000)!=0x81002004u||both.image.read32(0x81002004u)!=0x11223344u)return 44;
+ // Real process parameter pointer is used for libc data relocation.
+ VitaModule proc;proc.image.entry=0x1000;proc.image.regions.push_back({0x1000,5,{0x1e,0xff,0x2f,0xe1}});proc.image.regions.push_back({0x2000,6,std::vector<uint8_t>(256)});
+ proc.image.write32(0x2000,0x34);proc.image.write32(0x2004,0x32505350);proc.image.write32(0x2008,6);proc.image.write32(0x202c,0x2040);proc.image.write32(0x2040,0x38);
+ proc.symbols.push_back({0,0x70fba1e7,0x2000,false,true});
+ Nid param{0x5ad9c136,0xdf084dfa,0x20c0,true,true};param.dataRefsValid=true;param.dataRefs={{0x20c0,2,0}};proc.symbols.push_back(param);
+ auto processLinked=link_modules({proc});if(processLinked.image.read32(0x20c0)!=0x2040)return 50;
+ proc.image.write32(0x2004,0);try{link_modules({proc});return 51;}catch(const std::runtime_error&){}
+ // Known C++ tag object declared in function portion of the table.
+ auto tag=split_exports();auto putTag=[&](size_t pos,uint32_t value){for(unsigned i=0;i<4;++i)tag.at(pos+i)=uint8_t(value>>(8*i));};
+ putTag(160+112,0xf7629240);putTag(160+140,0xeffb20f0);putTag(480+24,(2u<<8)|(1u<<4));putTag(484+24,5);
+ auto tagModule=load_vita(tag,0x81001000u,true);
+ if(!tagModule.symbols[0].variable||!tagModule.symbols[0].abiDataExport||tagModule.symbols[0].address!=0x81002005u)return 52;
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);

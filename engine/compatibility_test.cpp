@@ -36,7 +36,7 @@ int main(){
  provider.symbols.push_back(provider.symbols[0]);
  if(pitaya::engine::module_inventory(m,{provider}).find("2\t0x00000001\t0xdeadbeef\texternal_export_candidate")==std::string::npos)return 13;
  auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
- if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
+ if(ambiguous.find("0xdeadbeef\tmultiple_export_candidates")==std::string::npos)return 5;
  pitaya::VitaModule bad;bad.image.regions.push_back({0x5000,6,{1,2,3,4},3});
  pitaya::Nid invalid{1,2,0x5001,false,false};
  auto issue=pitaya::engine::loader_rejection(pitaya::export_issue(bad,invalid,2,4));

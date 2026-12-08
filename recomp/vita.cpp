@@ -311,6 +311,13 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
    }
  };
  tables(field(36),field(40),false);tables(field(44),field(48),true);
+ // Public ABI names identify these three std:: tag objects as data.
+ // Their raw byte address (including bit zero) must not be normalized as Thumb.
+ for(auto& n:result.symbols)if(!n.imported&&!n.variable&&!n.main_export()&&n.library==0xf7629240u&&
+    (n.nid==0x8ef0f4a8u||n.nid==0xeffb20f0u||n.nid==0xf3f04352u)){
+   auto it=std::find_if(m.regions.begin(),m.regions.end(),[&](const Region& region){return !(region.flags&1)&&n.address>=region.base&&uint64_t(n.address)-region.base<region.data.size();});
+   if(it!=m.regions.end()){n.variable=true;n.abiDataExport=true;}
+ }
  return result;
 }
 VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBase,bool library,bool inspectionOnly){
@@ -408,6 +415,28 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      result.image.regions.push_back(std::move(region));
    }
  }
+ // __sce_libcparam is the main process parameter's relocated libc pointer.
+ // Use only an actual, validated MAINEXPORT SceProcessParam v5/v6.
+ uint32_t libcParam=0;
+ for(const auto& n:modules.front().symbols)if(n.main_export()&&n.variable&&n.nid==0x70fba1e7u){
+   try{
+     auto& image=result.image;auto size=image.read32(n.address),magic=image.read32(add(n.address,4)),version=image.read32(add(n.address,8));
+     if(magic!=0x32505350u||!((version==5&&size==0x30)||(version==6&&size==0x34)))continue;
+     image.at(n.address,size);auto address=image.read32(add(n.address,44));
+     if(!address||(address&3u))continue;
+     auto libsize=image.read32(address);if(libsize<0x34||libsize>4096)continue;
+     image.at(address,libsize);
+     // Must be inside the main executable's original mapping, not another module.
+     auto insideMain=[&](uint32_t p,uint32_t count){return std::any_of(result.image.regions.begin(),result.image.regions.end(),[&](const Region& region){
+       // Moved-from regions retain base/flags, so check the original main TLS ranges
+       // is insufficient for data; use count of main regions below.
+       return p>=region.base&&uint64_t(p)-region.base+count<=region.data.size()&& &region<result.image.regions.data()+modules.front().image.regions.size();
+     });};
+     if(!insideMain(n.address,size)||!insideMain(address,libsize))continue;
+     if(libcParam&&libcParam!=address)throw std::runtime_error("ambiguous libc process parameter");
+     libcParam=address;
+   }catch(const std::out_of_range&){}catch(const std::runtime_error&){}
+ }
  std::string firstError;
  for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported){try{
    auto it=exports.find({n.library,n.nid,n.variable});
@@ -422,6 +451,19 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
        bool sameVersion=std::all_of(choices.begin(),choices.end(),[&](const auto& e){return e.version==choices.front().version;});
        if(sameVersion){std::vector<Export> valid;for(const auto& e:choices)if(e.issue.empty())valid.push_back(e);if(valid.size()==1)choices=std::move(valid);}
      }
+     if(choices.size()>1){
+       const auto version=choices.front().version;
+       bool same=std::all_of(choices.begin(),choices.end(),[&](const Export& e){return e.version==version;});
+       std::vector<Export> valid;for(const auto& e:choices)if(e.issue.empty())valid.push_back(e);
+       // Only known compatible versions may use discovery-order precedence.
+       // Reject conflicting entries within a single provider; never guess code.
+       bool conflict=false;for(size_t i=0;i<valid.size();++i)for(size_t j=i+1;j<valid.size();++j)if(valid[i].owner==valid[j].owner)conflict=true;
+       if(same&&!conflict&&!valid.empty()){
+         auto selected=*std::min_element(valid.begin(),valid.end(),[](const auto& x,const auto& y){return x.owner<y.owner;});
+         if(audit){++audit->providerChoices;if(audit->choices.size()<256)audit->choices.push_back("provider_choice consumer="+std::to_string(owners[i])+" library="+std::to_string(n.library)+" nid="+std::to_string(n.nid)+" version="+std::to_string(selected.version)+" chosen="+std::to_string(selected.owner)+" candidates="+std::to_string(choices.size())+" rule=first_discovered_valid");}
+         choices={selected};
+       }
+     }
      if(choices.size()!=1){
        std::string error="module #"+std::to_string(owners[i])+": ambiguous library/NID export library="+std::to_string(n.library)+" nid="+std::to_string(n.nid)+" import_version="+std::to_string(n.version)+" providers="+std::to_string(choices.size());
        for(size_t j=0;j<std::min<size_t>(choices.size(),8);++j){const auto& provider=choices[j];error+=" candidate"+std::to_string(j)+"="+std::to_string(provider.owner)+","+std::to_string(provider.version)+","+std::to_string(provider.address)+","+std::to_string(provider.issue.empty());}
@@ -430,6 +472,8 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      auto selected=choices.front();if(!selected.issue.empty())throw std::runtime_error(selected.issue);
      n.target=selected.address;
      if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
+   }else if(n.variable&&n.library==0x5ad9c136u&&n.nid==0xdf084dfau&&libcParam){
+     n.target=libcParam;
    }else if(n.variable&&n.library==0xcae9ace6u&&n.nid==0x93b8aa67u){
      if(!result.stackGuardAddress){
        uint64_t end=0;for(auto& region:result.image.regions)end=std::max(end,uint64_t(region.base)+region.data.size());
@@ -447,6 +491,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      }
    }
    if(audit&&n.target){if(n.variable)++audit->variableBindings;else ++audit->functionBindings;}
+   else if(audit&&!n.variable&&!n.target)++audit->missingFunctionProviders;
    }catch(const std::exception& e){
      n.target=0;if(firstError.empty())firstError=e.what();
      if(audit){++audit->rejectedImports;if(audit->issues.size()<128)audit->issues.push_back(e.what());}
