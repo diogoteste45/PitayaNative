@@ -1,5 +1,6 @@
 #include "local_guest.hpp"
 #include <iostream>
+#include <array>
 using namespace pitaya;
 using namespace pitaya::engine;
 int main(){
@@ -13,6 +14,9 @@ int main(){
  // Thumb CMP; ITE EQ; MOV r0,#1; MOV r0,#2; BX LR.
  m.image.regions.push_back({0x7000,5,{0x00,0x28,0x0c,0xbf,0x01,0x20,0x02,0x20,0x70,0x47}});
  m.tls.memorySize=16;m.tls.initial={0x34,0x12,0,0};
+ m.tlsExportCount=1;m.tlsExports.push_back({0x1111,0x2222,0});
+ // Worker: MRC r1, read own template, store argument, return previous value.
+ m.image.regions.push_back({0x8000,5,{0x70,0x1f,0x1d,0xee,0x00,0x20,0x91,0xe5,0x00,0x00,0x81,0xe5,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x4000,5,{0xf0,0x00,0xf0,0xe7}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  LocalGuest guest(std::move(m));
@@ -29,5 +33,15 @@ int main(){
  if(!run(0x5000,-6,0,0x5000))return 5;
  if(!run(0x6000,-3,0,0x6000))return 6;
  if(!run(0x7001,0,1)||!run(0x7001,0,2,0,9))return 7;
+ // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
+ std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
+ auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;
+ args={};args[0]=uint32_t(t1);if(b.thread_call(0xF08DE149,args))return 9;
+ args[0]=uint32_t(t2);if(b.thread_call(0xF08DE149,args))return 10;
+ b.finish_threads();
+ auto a=b.threads.at(t1),c=b.threads.at(t2);if(a->result!=0x1234||c->result!=0x1234||a->moduleTls==c->moduleTls||a->moduleTls==b.mainModuleTls)return 11;
+ for(auto t:{a,c}){auto bytes=b.kernel.memory.view(t->moduleTls,4);if(bytes[0]||bytes[1]||bytes[2]||bytes[3])return 12;}
+ if(!run(0x3000,0,0x1234))return 13;
+ args={};args[0]=uint32_t(t1);args[1]=3;auto k1=b.thread_call(0xBACA6891,args);args[0]=uint32_t(t2);auto k2=b.thread_call(0xBACA6891,args);if(!k1||!k2||k1==k2)return 14;
  return 0;
 }
