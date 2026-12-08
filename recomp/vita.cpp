@@ -282,6 +282,34 @@ VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBas
  auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
  std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library,inspectionOnly);
 }
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory){
+ std::vector<VitaModule> modules;
+ try{modules.push_back(load_guest_file(input));}catch(const std::exception& e){throw std::runtime_error("module #0: "+std::string(e.what()));}
+ std::vector<std::filesystem::path> files;
+ if(!directory.empty()&&std::filesystem::is_directory(directory)){
+   for(const auto& e:std::filesystem::directory_iterator(directory)){
+     if(e.is_symlink()||!e.is_regular_file())continue;
+     auto ext=e.path().extension().string();for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+     if(ext==".suprx"){if(files.size()>=7)throw std::runtime_error("module count limit");files.push_back(e.path());}
+   }
+ }
+ std::sort(files.begin(),files.end());uint64_t total=0,mapped=0;
+ for(const auto& region:modules.front().image.regions)mapped+=region.data.size();
+ for(const auto& file:files){
+   try{
+     auto bytes=std::filesystem::file_size(file);
+     if(bytes>64u*1024*1024||total+bytes>64u*1024*1024)throw std::runtime_error("guest file size limit");
+     total+=bytes;
+     uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
+     next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
+     auto module=load_guest_file(file,uint32_t(next),true);
+     for(const auto& region:module.image.regions)mapped+=region.data.size();
+     if(mapped>128u*1024*1024)throw std::runtime_error("Vita segment size limit");
+     modules.push_back(std::move(module));
+   }catch(const std::exception& e){throw std::runtime_error("module #"+std::to_string(modules.size())+": "+e.what());}
+ }
+ return link_modules(std::move(modules));
+}
 VitaModule link_modules(std::vector<VitaModule> modules){
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
