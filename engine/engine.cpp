@@ -38,6 +38,7 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
    log(s.str());return std::pair{status,r[0]};
   };
   log("[LOCAL] mapped and linked plaintext modules; ARM/Thumb interpreter");
+  if(guest.module.opaqueTlsExports)log("[LOCAL] TLS export metadata unbound count="+std::to_string(guest.module.opaqueTlsExports)+"; cross-module TLS imports rejected");
   for(auto init:guest.module.initializers){
    auto [status,result]=run(init,1000000u);
    if(status||result){bridge.finish_threads();return "Inicializador local: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";}
