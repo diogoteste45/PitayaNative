@@ -27,7 +27,7 @@ std::string safe_relocation_fields(std::string_view e){
 }
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
- for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","duplicate library/NID export","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
+ for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","duplicate library/NID export","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
    if(e.find(label)!=std::string_view::npos)return label;
  return "invalid or unsupported ELF/SELF layout";
 }
@@ -143,7 +143,14 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
        }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];}
      }
    }
-   auto report=compatibility_report(module)+module_inventory(module,libraries);
+   auto inventory=module_inventory(module,libraries);
+   std::string report;
+   try{
+     auto linked=load_module_group(input,moduleDirectory);
+     report=compatibility_report(linked)+inventory+"runtime_link_status=linked\n";
+   }catch(const std::exception& e){
+     report=compatibility_report(module)+inventory+"runtime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
+   }
    report+="module_candidates="+std::to_string(candidates)+"\nmodule_parsed="+std::to_string(libraries.size())+"\nmodule_rejected="+std::to_string(rejected)+"\n";
    unsigned initCount=0,tlsCount=0;for(const auto& m:libraries){if(m.image.entry)++initCount;if(m.tls.memorySize||m.tlsImportCount||m.tlsExportCount)++tlsCount;}
    report+="module_requires_initializer="+std::to_string(initCount)+"\nmodule_requires_tls="+std::to_string(tlsCount)+"\nmodule_inspection_only=1\n";
