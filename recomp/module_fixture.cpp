@@ -121,6 +121,13 @@ int main(int argc,char** argv){
  if(order.initializers!=std::vector<uint32_t>{0x3008}||initAudit.plannedInitializers!=1||initAudit.functionBindings!=2)return 37;
  y.image.entry=0x4008;try{link_modules({root,x,y});return 38;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic module initialization dependencies")==std::string::npos)return 39;}
  x.symbols.pop_back();auto acyclic=link_modules({root,y,x});if(acyclic.initializers!=std::vector<uint32_t>{0x3008,0x4008})return 40;
+ // MAINEXPORT is metadata/lifecycle, not a normal library provider.
+ auto mainExport=split_exports();mainExport[160+100]=0;mainExport[160+101]=0x80;
+ auto mainMeta=load_vita(mainExport,0x81001000u,true);
+ if(!mainMeta.symbols[0].main_export()||!mainMeta.symbols[1].main_export())return 45;
+ mainMeta.symbols[0].address=0x81002004u; // lifecycle/metadata table may name data
+ auto metadataGroup=link_modules({a,mainMeta});
+ if(metadataGroup.symbols[0].target||!metadataGroup.exportIssues.empty())return 46;
  auto split=load_vita(split_exports(),0x81001000u,true);
  if(split.symbols.size()!=2||split.symbols[0].variable||!split.symbols[1].variable||split.symbols[0].address!=0x810010e1u||split.symbols[1].address!=0x81002004u||split.exportHashRecords!=1)return 41;
  if(split.symbols[0].entrySlot!=0x81001094u||split.symbols[1].exportIndex!=1||split.image.regions[1].segmentIndex!=1)return 42;

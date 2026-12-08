@@ -2,6 +2,7 @@
  
 ## PR #7 — export/provider audit
 - Actual invalid exported address not available in old device report. Do not claim root cause fixed for PCSE00640; new report distinguishes non-executable/zero/outside/misaligned/truncated, logs only numeric fields. Invalid entries are unavailable, never blindly executed.
+- MAINEXPORT attribute classification is corrected. The actual failing module and table attributes were not provided in the earlier ZIP; confirm on device.
 - Four ambiguous libc/C++ variable providers and unresolved function exports require exact provider evidence. Partial bindings are not usable if strict group link fails.
 - Real primary-image coverage remains 1.25%; unsupported LDREX and indirect target remain, shaders remain 3/74 translated. No menu or physical game initialization confirmed.
 - Previous checkpoint test failure fixed in code; wait for final exact SHA CI. Do not merge pending/failed jobs.

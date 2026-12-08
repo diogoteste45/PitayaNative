@@ -347,7 +347,7 @@ VitaModule load_module_group(const std::filesystem::path& input,const std::files
  return link_modules(std::move(modules),audit);
 }
 std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex){
- if(symbol.imported||!symbol.library)return {};
+ if(symbol.imported||symbol.main_export())return {};
  uint32_t address=symbol.variable?symbol.address:symbol.address&~1u;
  const Region* region=nullptr;size_t ri=0;
  for(size_t i=0;i<module.image.regions.size();++i){const auto& x=module.image.regions[i];if(address>=x.base&&uint64_t(address)-x.base<x.data.size()){region=&x;ri=i;break;}}
@@ -400,7 +400,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
    auto executable=[&](uint32_t address){auto p=address&~1u;return std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](const Region& a){return (a.flags&1)&&p>=a.base&&uint64_t(p)-a.base<a.data.size();});};
    for(size_t si=0;si<m.symbols.size();++si){
      auto& n=m.symbols[si];
-     if(n.library&&!n.imported){
+     if(!n.imported&&!n.main_export()){
        auto issue=export_issue(m,n,i,si);
        if(!issue.empty()){if(audit)++audit->unavailableExports;n.exportUnavailable=true;if(result.exportIssues.size()<128)result.exportIssues.push_back(issue);}
        auto& choices=exports[{n.library,n.nid,n.variable}];

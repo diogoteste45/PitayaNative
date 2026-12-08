@@ -82,6 +82,7 @@ std::string compatibility_report(VitaModule& module){
    out<<"unsupported_address_sample_limit_per_mnemonic=16\n";
  }catch(const std::exception&){out<<"cfg_status=structural_failure\n";}
  out<<"instruction_scope=reachable CFG lower bound; not a whole executable census\n";
+ out<<"main_export_entries="<<std::count_if(module.symbols.begin(),module.symbols.end(),[](const Nid& n){return n.main_export();})<<"\n";
  out<<"unavailable_export_samples="<<module.exportIssues.size()<<"\n";for(const auto& issue:module.exportIssues)out<<"export_issue="<<loader_rejection(issue)<<"\n";
  Bridge bridge([](const std::string&){});
  using Key=std::tuple<uint32_t,uint32_t,std::string,std::string>;
@@ -136,7 +137,7 @@ std::string compatibility_report(VitaModule& module){
 std::string module_inventory(const VitaModule& main,const std::vector<VitaModule>& libraries){
  Bridge bridge([](const std::string&){});
  using Key=std::tuple<uint32_t,uint32_t,bool>;std::map<Key,std::vector<std::tuple<size_t,uint32_t,uint16_t>>> exports;
- for(size_t i=0;i<libraries.size();++i){auto& m=libraries[i];for(auto& n:m.symbols)if(!n.imported&&n.library){
+ for(size_t i=0;i<libraries.size();++i){auto& m=libraries[i];for(auto& n:m.symbols)if(!n.imported&&!n.main_export()){
    bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){auto address=n.variable?n.address:n.address&~1u;return (n.variable||(r.flags&1))&&address>=r.base&&uint64_t(address)-r.base<r.data.size();});
    if(executable&&export_issue(m,n,i+1,0).empty()){auto& providers=exports[{n.library,n.nid,n.variable}];auto entry=std::tuple{i,n.address,n.version};if(std::find(providers.begin(),providers.end(),entry)==providers.end())providers.push_back(entry);}
  }}

@@ -3,7 +3,7 @@
 #include <filesystem>
 namespace pitaya {
 struct DataRef {uint32_t address,code,addend;};
-struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};std::vector<DataRef> dataRefs;bool dataRefsValid{};uint32_t tableOffset{},exportIndex{},entrySlot{},exportAttributes{},exportHashInfo{};bool exportUnavailable{};};
+struct Nid {uint32_t library,nid,address;bool imported,variable;uint32_t target{};uint16_t version{};std::vector<DataRef> dataRefs;bool dataRefsValid{};uint32_t tableOffset{},exportIndex{},entrySlot{},exportAttributes{},exportHashInfo{};bool exportUnavailable{};bool main_export()const{return !imported&&(library==0||(exportAttributes&0x8000u));}};
 struct TlsExport {uint32_t library,nid,offset;};
 struct TlsTemplate {uint32_t address{},memorySize{};std::vector<uint8_t> initial;};
 struct ModuleTlsRange {uint32_t base,size,offset;bool hasTemplate;};
