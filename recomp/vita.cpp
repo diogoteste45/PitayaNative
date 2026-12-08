@@ -473,6 +473,17 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
    }else if(n.variable&&n.library==0x5ad9c136u&&n.nid==0xdf084dfau&&libcParam){
      n.target=libcParam;
+   }else if(n.variable&&n.library==0x447f047du&&n.nid==0x936a5f31u){
+     // Process-global guest pointer to a disabled capture flag. Both words
+     // live in writable guest memory, not in host memory or a fake handle.
+     if(!result.perfCapturePointer){
+       uint64_t end=0;for(const auto& region:result.image.regions)end=std::max(end,uint64_t(region.base)+region.data.size());
+       end=(end+15)&~15ULL;if(end+8>UINT32_MAX)throw std::runtime_error("variable storage overflow");
+       result.perfCapturePointer=uint32_t(end);
+       result.image.regions.push_back({uint32_t(end),6,std::vector<uint8_t>(8)});
+       result.image.write32(result.perfCapturePointer,result.perfCapturePointer+4);
+     }
+     n.target=result.perfCapturePointer;
    }else if(n.variable&&n.library==0xcae9ace6u&&n.nid==0x93b8aa67u){
      if(!result.stackGuardAddress){
        uint64_t end=0;for(auto& region:result.image.regions)end=std::max(end,uint64_t(region.base)+region.data.size());

@@ -27,6 +27,7 @@ class GuestProbeService : Service() {
                 val snapshot=nativeProbe().trim().lines().lastOrNull().orEmpty()
                 // Only the controlled numeric register/NID snapshot can leave the process.
                 if(!GuestProbeClient.validSnapshot(snapshot)) {
+                    android.util.Log.e("PitayaEngine","Synthetic checkpoint schema mismatch: "+snapshot.take(512))
                     failed(if(snapshot.isEmpty())"native_empty" else "schema_mismatch")
                 }else{
                     GuestProbeClient.writeFile(File(filesDir,"isolated-probe-state.txt"),

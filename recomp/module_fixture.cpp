@@ -155,6 +155,14 @@ int main(int argc,char** argv){
  putTag(160+112,0xf7629240);putTag(160+140,0xeffb20f0);putTag(480+24,(2u<<8)|(1u<<4));putTag(484+24,5);
  auto tagModule=load_vita(tag,0x81001000u,true);
  if(!tagModule.symbols[0].variable||!tagModule.symbols[0].abiDataExport||tagModule.symbols[0].address!=0x81002005u)return 52;
+ // Two independent consumers must share the same real guest pointer and flag.
+ VitaModule perfMain;perfMain.image.entry=0x1000;perfMain.image.regions.push_back({0x1000,5,{0x1e,0xff,0x2f,0xe1}});perfMain.image.regions.push_back({0x2000,6,std::vector<uint8_t>(4)});
+ VitaModule perfLib;perfLib.image.regions.push_back({0x3000,6,std::vector<uint8_t>(4)});
+ Nid capture{0x447f047d,0x936a5f31,0x2000,true,true};capture.dataRefsValid=true;capture.dataRefs={{0x2000,2,0}};perfMain.symbols.push_back(capture);
+ capture.address=0x3000;capture.dataRefs={{0x3000,2,0}};perfLib.symbols.push_back(capture);
+ LinkAudit perfAudit;auto perf=link_modules({perfMain,perfLib},&perfAudit);auto pointer=perf.perfCapturePointer;
+ if(!pointer||(pointer&3)||perfAudit.variableBindings!=2||perfAudit.rejectedImports||perf.image.read32(0x2000)!=pointer||perf.image.read32(0x3000)!=pointer||perf.image.read32(pointer)!=pointer+4||perf.image.read32(pointer+4)!=0)return 53;
+ perf.image.write32(pointer+4,1);if(perf.image.read32(perf.image.read32(perf.image.read32(0x3000)))!=1)return 54;
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);
