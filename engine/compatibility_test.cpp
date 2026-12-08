@@ -29,6 +29,10 @@ int main(){
  if(inventory.find("2\t0x00000001\t0xdeadbeef\texternal_export_candidate")==std::string::npos||
     inventory.find("0x7205bfdb\tinternal_hle")==std::string::npos||
     inventory.find("0x9a004680\tinternal_stub")==std::string::npos)return 4;
+ pitaya::Nid var{1,0xabcd,0x2020,true,true};var.dataRefsValid=true;m.symbols.push_back(var);
+ provider.image.regions.push_back({0x5000,6,{1,2,3,4}});provider.symbols.push_back({1,0xabcd,0x5000,false,true});
+ auto variableInventory=pitaya::engine::module_inventory(m,{provider});
+ if(variableInventory.find("0x0000abcd\tvariable_export_candidate")==std::string::npos)return 10;
  auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
  std::vector<uint8_t> unknown(128,0x5a);

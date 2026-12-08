@@ -114,19 +114,27 @@ std::string compatibility_report(VitaModule& module){
 }
 std::string module_inventory(const VitaModule& main,const std::vector<VitaModule>& libraries){
  Bridge bridge([](const std::string&){});
- using Key=std::pair<uint32_t,uint32_t>;std::map<Key,unsigned> exports;
- for(auto& m:libraries)for(auto& n:m.symbols)if(!n.imported&&!n.variable&&n.library){
-   bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){return (r.flags&1)&&(n.address&~1u)>=r.base&&uint64_t(n.address&~1u)-r.base<r.data.size();});
-   if(executable)++exports[{n.library,n.nid}];
+ using Key=std::tuple<uint32_t,uint32_t,bool>;std::map<Key,std::vector<uint16_t>> exports;
+ for(auto& m:libraries)for(auto& n:m.symbols)if(!n.imported&&n.library){
+   bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){auto address=n.variable?n.address:n.address&~1u;return (n.variable||(r.flags&1))&&address>=r.base&&uint64_t(address)-r.base<r.data.size();});
+   if(executable)exports[{n.library,n.nid,n.variable}].push_back(n.version);
  }
  std::map<std::tuple<uint32_t,uint32_t,std::string>,uint64_t> counts;
  for(auto& n:main.symbols)if(n.imported){
    std::string status="missing";
-   if(n.variable)status="variable_unsupported";
+   auto& providers=exports[{n.library,n.nid,n.variable}];auto candidates=providers.size();
+   if(n.version){auto exact=std::count(providers.begin(),providers.end(),n.version);if(exact)candidates=exact;}
+   if(n.variable){
+     if(!n.dataRefsValid)status="variable_reference_unsupported";
+     else if(candidates==1)status="variable_export_candidate";
+     else if(candidates>1)status="ambiguous_variable_export";
+     else if(n.library==0xcae9ace6u&&n.nid==0x93b8aa67u)status="variable_guard_candidate";
+     else status="variable_provider_missing";
+   }
+   else if(candidates==1)status="external_export_candidate";
+   else if(candidates>1)status="ambiguous_export";
    else if(auto direct=Bridge::direct_import_status(n.nid);direct&&std::string_view(direct)=="hle")status="internal_hle";
    else if(bridge.kernel.imports.bound(n.nid))status="internal_hle";
-   else if(exports[{n.library,n.nid}]==1)status="external_export_candidate";
-   else if(exports[{n.library,n.nid}]>1)status="ambiguous_export";
    else if(Bridge::direct_import_status(n.nid)||!bridge.kernel.imports.label(n.nid).empty())status="internal_stub";
    ++counts[{n.library,n.nid,status}];
  }
