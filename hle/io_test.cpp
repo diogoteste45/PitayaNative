@@ -38,6 +38,8 @@ int main(){
  if(call(0x1D8D7945,{uint32_t(mx),2,0})||call(0x1A372EC8,{uint32_t(mx),4})!=int32_t(0x80028144u))return 75;
  Kernel::guestThreadId=2;
  if(call(0x72FC1F54,{uint32_t(mx),1})!=int32_t(0x80028145u)||call(0x1A372EC8,{uint32_t(mx),1})!=int32_t(0x80028146u))return 76;
+  auto waitWord=k.memory.allocate(4,4);put32(waitWord,1000);
+ if(call(0x1D8D7945,{uint32_t(mx),1,waitWord})!=int32_t(0x80028005u)||read32(waitWord)!=0)return 80;
  Kernel::guestThreadId=1;
  if(call(0x1A372EC8,{uint32_t(mx),3}))return 77;
  Kernel::guestThreadId=2;

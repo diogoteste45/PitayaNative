@@ -142,7 +142,7 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
       bool ok=m->cv.wait_for(lk,std::chrono::microseconds(us),[&]{return !m->count||m->deleted;});
       --m->waiters;
       if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
-      if(m->deleted)return int32_t(0x80028007u);
+      if(m->deleted)return int32_t(0x800281a2u);
       if(!ok)return waitTimeout;
     }
     m->owner=tid;m->count=n;return 0;
