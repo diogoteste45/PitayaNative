@@ -94,6 +94,41 @@ std::array<float,SecondaryIR::registers> evaluate_secondary(const SecondaryIR& i
  auto out=input;for(unsigned i=0;i<out.size();++i)if(ir.outputs[i]!=SecondaryIR::invalid)out[i]=values.at(ir.outputs[i]);
  return out;
 }
+SecondaryUniformPlan prepare_secondary_uniforms(const Program& p){
+ SecondaryUniformPlan plan;plan.ir=decode_secondary(p.secondary);
+ constexpr unsigned regs=SecondaryIR::registers;
+ if(p.defaultUniformWords){
+   if(p.defaultUniformBase==UINT32_MAX||p.defaultContainerWords!=p.defaultUniformWords||
+      p.defaultUniformBase>=regs||p.defaultUniformWords>regs-p.defaultUniformBase)
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+   plan.uniformBase=p.defaultUniformBase;plan.uniformWords=p.defaultUniformWords;
+ }
+ if(!p.literals.empty()){
+   if(p.literalBase>=regs||!p.literalContainerWords||p.literalContainerWords>regs-p.literalBase)
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+   for(auto [offset,raw]:p.literals){
+     if(offset>=p.literalContainerWords)throw UsseContextUnsupported(UsseContext::secondary_program);
+     unsigned reg=p.literalBase+offset;
+     if(reg>=plan.uniformBase&&reg-plan.uniformBase<plan.uniformWords)
+       throw UsseContextUnsupported(UsseContext::secondary_program);
+     plan.literalBits.emplace(reg,raw);
+   }
+ }
+ for(const auto& n:plan.ir.nodes)if(n.op==SecondaryOp::Input){
+   bool uniform=n.a>=plan.uniformBase&&n.a-plan.uniformBase<plan.uniformWords;
+   if(!uniform&&!plan.literalBits.contains(n.a))
+     throw UsseContextUnsupported(UsseContext::secondary_program);
+ }
+ return plan;
+}
+std::array<float,SecondaryIR::registers> run_secondary_uniforms(
+ const SecondaryUniformPlan& plan,std::span<const float> uniforms){
+ if(uniforms.size()!=plan.uniformWords)throw std::runtime_error("secondary uniform count");
+ std::array<float,SecondaryIR::registers> sa{};
+ for(unsigned i=0;i<uniforms.size();++i)sa[plan.uniformBase+i]=uniforms[i];
+ for(auto [reg,raw]:plan.literalBits)sa.at(reg)=std::bit_cast<float>(raw);
+ return evaluate_secondary(plan.ir,sa);
+}
 std::vector<uint32_t> secondary_compute_spirv(const SecondaryIR& ir){
  Writer s;auto main=s.id(),ext=s.id(),vt=s.id(),ft=s.id(),ut=s.id(),fn=s.id(),len=s.id(),arr=s.id(),block=s.id(),bp=s.id(),fp=s.id(),buf=s.id(),one=s.id();
  std::array<uint32_t,SecondaryIR::registers> indices{};for(auto& i:indices)i=s.id();
