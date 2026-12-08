@@ -2,6 +2,7 @@
 #include "runtime.hpp"
 #include "../gxm_vk/draw.hpp"
 #include "../gxm_vk/gxp.hpp"
+#include "../gxm_vk/secondary_ir.hpp"
 #include <map>
 #include <set>
 #include <array>
@@ -40,6 +41,7 @@ class Gxm {
  uint64_t heartbeatCount=0;
  std::map<uint32_t,std::vector<uint32_t>> vertices,fragments;
  std::map<uint32_t,gxm::Blend> fragmentBlends;
+ std::map<uint32_t,gxm::SecondaryUniformPlan> fragmentSecondary;
  std::set<uint32_t> syncs,texturedFragments;
  std::map<uint32_t,uint32_t> strides;
  std::array<uint32_t,4> texture{};bool textureBound=false;
