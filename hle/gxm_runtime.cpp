@@ -227,7 +227,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    if(a[4]){auto decoded=gxm::decode_blend(word(a[4]));if(!decoded)return unsupportedValue;blend=*decoded;}
    std::optional<gxm::SecondaryUniformPlan> secondary;
     if(!it->second.secondary.empty())secondary=gxm::prepare_secondary_uniforms(it->second);
-    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();if(secondary)fragmentSecondary.emplace(id,std::move(*secondary));fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);if(gxm::color_fragment(it->second))colorFragments.insert(id);put(a[6],id);return 0;
+    bool hit=false;auto code=gxm::cached_spirv(it->second,shaderCache,hit);if(hit)++shaderHits;else ++shaderMisses;auto id=handle();if(secondary)fragmentSecondary.emplace(id,std::move(*secondary));fragments.emplace(id,std::move(code));fragmentBlends.emplace(id,blend);uniformSizes[id]=uniformSizes.at(a[1]);if(gxm::texture_fragment(it->second))texturedFragments.insert(id);if(gxm::dual_texture_fragment(it->second))dualTextureFragments.insert(id);if(gxm::color_fragment(it->second))colorFragments.insert(id);put(a[6],id);return 0;
  }
  case 0x277794C4:{
    auto it=programAddresses.find(a[0]);require(it!=programAddresses.end(),"unregistered GXP parameter lookup");
