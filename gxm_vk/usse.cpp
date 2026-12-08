@@ -49,7 +49,7 @@ static std::optional<Swizzle> decode_output_pack(uint64_t w,unsigned sourceBank)
 }
 struct AlphaTest {float reference;unsigned comparison;Swizzle output{0,1,2,3};};
 struct ColorMath {unsigned op=0;bool halfInputs=false;std::optional<AlphaTest> alpha;};
-std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={},std::optional<Swizzle> samplePack={}){
+std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={},std::optional<Swizzle> samplePack={},bool position3=false){
 
  Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id();
  auto pin=s.id(),pout=s.id(),uv=s.id(),color=s.id();
@@ -57,6 +57,7 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::option
  auto image=fragment?s.id():0,sampled=fragment?s.id():0,ptr=fragment?s.id():0,sampler=fragment?s.id():0;
  auto block=matrix?s.id():0,blockPtr=matrix?s.id():0,uniform=matrix?s.id():0,vecPtr=matrix?s.id():0,integer=matrix?s.id():0;
  auto boolType=alpha?s.id():0,threshold=alpha?s.id():0;
+ auto one=position3?s.id():0;
  auto fblock=math?s.id():0,fblockPtr=math?s.id():0,funiform=math?s.id():0,fvecPtr=math?s.id():0,fint=math?s.id():0;
  auto idx0=math?s.id():0,idx1=math&&math->op==3?s.id():0;
  auto ext=math&&math->op==3?s.id():0;
@@ -75,6 +76,7 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::option
    s.op(32,{fblockPtr,9,fblock});s.op(32,{fvecPtr,9,v4});s.op(59,{fblockPtr,funiform,9});
  }
  if(alpha){s.op(20,{boolType});s.op(43,{f,threshold,std::bit_cast<uint32_t>(alpha->reference)});}
+ if(one)s.op(43,{f,one,0x3f800000u});
  if(matrix){s.op(21,{integer,32,0});for(unsigned i=0;i<4;++i)s.op(43,{integer,indices[i],i});s.op(30,{block,v4,v4,v4,v4});s.op(32,{blockPtr,9,block});s.op(32,{vecPtr,9,v4});s.op(59,{blockPtr,uniform,9});}
  s.op(32,{pin,1,v2});s.op(32,{pout,3,v4});s.op(59,{pin,uv,1});s.op(59,{pout,color,3});
  if(fragment){s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{ptr,0,sampled});s.op(59,{ptr,sampler,0});}
@@ -107,12 +109,36 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::option
    s.op(62,{color,value});
  }
  else{auto value=s.id();s.op(61,{v4,value,pos});
+  if(position3){auto homogeneous=s.id();s.op(82,{v4,homogeneous,one,value,3});value=homogeneous;}
   if(matrix){std::array<uint32_t,4> dots{};for(unsigned i=0;i<4;++i){auto p=s.id(),row=s.id();dots[i]=s.id();s.op(65,{vecPtr,p,uniform,indices[i]});s.op(61,{v4,row,p});s.op(148,{f,dots[i],row,value});}value=s.id();s.op(80,{v4,value,dots[0],dots[1],dots[2],dots[3]});}
   s.op(62,{color,value});s.op(62,{uvout,tc});}
  s.op(253,{});s.op(56,{});return s.finish();
 }
 }
+// Two unpredicated VMULs write XY and Z1 from PA, using the verified
+// F32 constant-ROM entry 1.y (1.0); the separate VMOV forwards UV.
+bool position3_vertex(const Program& p){
+ std::array<uint8_t,32> iface{};iface[0]=0x37;iface[17]=0x10;iface[19]=6;iface[20]=1;
+ if(p.flags!=0x00190004u||p.parameters.size()!=2||p.interface!=iface||p.texunits||
+    p.defaultUniformWords||!p.secondary.empty()||!p.literals.empty()||p.primary.size()!=5||
+    p.primary.front()!=0xfa44070000000000ull||p.primary.back()!=0xfb275000a0200000ull)return false;
+ for(unsigned i=0;i<2;++i){const auto& a=p.parameters[i];if(a.category||a.type||a.components!=4||a.resource!=4*i||a.arraySize!=1)return false;}
+ auto mv=p.primary[1];
+ constexpr uint64_t mvAllowed=(31ull<<59)|(1ull<<55)|(1ull<<43)|(7ull<<40)|(15ull<<35)|(3ull<<32)|(3ull<<30)|(15ull<<24)|(63ull<<18)|(63ull<<6);
+ if((mv&~mvAllowed)||field(mv,59,5)!=7||field(mv,40,3)!=5||field(mv,35,4)!=4||field(mv,32,2)!=1||
+    field(mv,30,2)!=2||field(mv,24,4)!=3||field(mv,18,6)!=2||field(mv,6,6)!=2)return false;
+ constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(3ull<<53)|(1ull<<50)|(1ull<<48)|(15ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(127ull<<15)|(7ull<<12)|(63ull<<6)|63ull;
+ for(unsigned pair=0;pair<2;++pair){
+   auto w=p.primary[2+pair];
+   unsigned sw=field(w,15,7)|(field(w,34,2)<<7)|(field(w,50,1)<<9)|(field(w,53,2)<<10);
+   if((w&~allowed)||field(w,59,5)!=1||!field(w,48,1)||field(w,44,4)!=1||field(w,39,4)!=3||
+      field(w,32,2)!=1||field(w,30,2)!=2||field(w,28,2)!=1||field(w,22,6)!=pair||
+      field(w,12,3)||field(w,6,6)!=pair||field(w,0,6)!=1||(sw&63)!=(pair?40u:8u))return false;
+ }
+ return true;
+}
 bool texture_vertex(const Program& p){
+ if(position3_vertex(p))return true;
  std::array<uint8_t,32> expected{};expected[0]=0x3f;expected[17]=0x10;expected[19]=6;expected[20]=1;
  return p.flags==0x00090000u&&p.parameters.size()==2&&p.interface==expected&&p.secondary.empty()&&p.literals.empty()
   &&p.parameters[0].category==0&&p.parameters[0].type==0&&p.parameters[0].components==4&&p.parameters[0].resource==0&&p.parameters[0].arraySize==1
@@ -294,6 +320,7 @@ static std::vector<uint32_t> uniform_color_shader(const Swizzle& lanes){
 static std::vector<uint32_t> translate_impl(const Program& p){
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(matrix_vertex(p))return texture_shader(false,true);
+ if(position3_vertex(p))return texture_shader(false,false,{},{},{},true);
  if(auto lanes=uniform_color_flow(p))return uniform_color_shader(*lanes);
  if(auto lanes=sampled_pack_flow(p))return texture_shader(true,false,{},{},lanes);
  if(auto math=color_math_flow(p))return texture_shader(true,false,math->alpha,math);
