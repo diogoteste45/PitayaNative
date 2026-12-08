@@ -59,6 +59,8 @@ int main(){
  m.image.regions.push_back({0x11000,5,{0x40,0xf8,0x04,0x1d,0x50,0xf8,0x04,0x2b,0x70,0x47}});
  // A32 STMIA r0!,{r1,r2}; LDMDB r0!,{r3,r4}; BX LR.
  m.image.regions.push_back({0x11100,5,{0x06,0x00,0xa0,0xe8,0x18,0x00,0x30,0xe9,0x1e,0xff,0x2f,0xe1}});
+ // Reuse the project's original AOT VFP fixture to check local parity.
+ {Region region{0x11300,5,{}};for(uint16_t h:{0xeeb7,0x0a00,0xeef8,0x0a00,0xef87,0x2f58,0xed2d,0x0b08,0xeeb0,0x0a08,0xef80,0x2f50,0xecbd,0x0b08,0xee10,0x0a10,0xee10,0x1a90,0xee12,0x2a10,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -112,6 +114,11 @@ int main(){
  regs[0]=3;status=b.execute(regs,&flags,64,0x11200);
  if(status!=2||Bridge::initializer_completed(status,regs[0])||Bridge::initializer_completed(1,0))return 57;
  if(b.execute(regs,&flags,64,0x5000)!=-6||Bridge::initializer_completed(2,0))return 58;}
+ // Scalar and vector immediates alias S/D/Q views, VFP stack preserves
+ // the complete register list, core moves return exact bit patterns.
+ {auto sp=b.kernel.memory.allocate(64,8)+64;uint32_t regs[16]{},flags=0x60000000;regs[13]=sp;regs[14]=0xffffffffu;
+ auto status=b.execute(regs,&flags,128,0x11301);
+ if(status||regs[0]!=0x3f800000u||regs[1]!=0xc0000000u||regs[2]!=0x3fc00000u||regs[13]!=sp||flags!=0x60000000)return 59;}
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;
