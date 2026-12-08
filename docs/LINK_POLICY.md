@@ -13,3 +13,6 @@ SceLibcParam::__sce_libcparam is bound to the actual mapped libc parameter point
 
 ## Accounting
 Inspection follows group mapping order for unique candidates. Strict linker independently validates its actual segment ranges. Partial inspection after an error is labeled. Report candidate ordinals separately from runtime module indexes, partial binding counts separately from execution, and the main-image coverage denominator separately from aggregate linked-group statistics.
+
+## ScePerf and initializer evidence
+The exact ScePerf capture pointer variable receives shared 32-bit guest storage pointing to a writable zero-initialized 32-bit flag; no host address. Only an exact data NID match uses this fallback. The audit records each resolved target and per-module import categories even on group rejection. Main-only CFG and GXP statistics remain comparable across link outcomes. Module_start order, elapsed time, return status, and skipped starts are logged separately from link status; arbitrary init arrays are not claimed. Runtime byte reach is a distinct decoded-main-image metric.

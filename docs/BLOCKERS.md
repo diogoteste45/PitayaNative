@@ -1,5 +1,10 @@
 # Engine blockers and actual attempts
  
+## PR #9 — remaining blockers
+- The sole observed data import rejection is addressed by a real guest flag pointer. Actual group linking may reveal dependency cycles or further strict runtime validation failures; not yet tested on the physical game.
+- Five reported module starts need execution; initialization may reach missing imports or unsupported instructions. Existing local interpreter resolves indirect targets at runtime, but lacks full ISA. Independent init arrays and hard timeout for blocking HLE are not implemented. Do not bypass failed starts.
+- Main coverage remains 1.25% measured at 7189368, GXP 3/74. No new physical runtime bytes or menu evidence. Full CI must pass before merge.
+
 ## PR #8 — remaining blockers
 - Original physical duplicate file identity and source not yet measured. Same-name distinct binaries are not discarded. Actual dynamic load order not implemented.
 - __sce_libcparam requires real validated process parameter data; missing/unsupported layouts still reject. Unknown imports, dependency cycles, ISA and GXP remain.

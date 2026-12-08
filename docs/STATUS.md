@@ -1,4 +1,15 @@
 # Pitaya Native — engine status, 2026-12-07
+## PR #9 — capture flag and initializer telemetry
+
+Physical diagnostic at 7189368: seven distinct SHA-256 module identities, no duplicate content, no invalid exports; 181 function and 18 data bindings, one rejected variable (ScePerf, module 7). Main partial audit: 76 function bindings, all five data imports resolved, zero main import rejections; libc process parameter validated. 744 group function imports lacked a guest provider (includes HLE/stub/missing, not 744 proven runtime failures). Main CFG 44,822 / 3,582,528 bytes (1.25%); GXP 3/74. No initializer executed.
+
+- Implemented exact ScePerf library 0x447f047d / variable 0x936a5f31 as two aligned, writable guest words: pointer to process-local capture flag and initially zero flag. Shared across consumers; normal guest export takes precedence. Pinned VitaSDK ScePerf metadata identifies no other capture-pointer variable; do not infer arbitrary storage for functions or unknown NIDs.
+- Original fixtures verify checked relocation, repeated consumer identity, pointer dereference and local guest memory. Intermediate d2d5229 passed native ARM64 and desktop. Final SHA needs own CI.
+- Audit retains the result of each import and reports per-module category counts, plus main import categories updated with checked bindings, even when another import rejects. Main CFG and embedded GXP metrics remain on the original main image; no conflation with group statistics.
+- Added module ordinal/address/order and actual elapsed/result telemetry for each planned module_start. Guest interpreter retains 10 s instruction-loop deadline and 1M instruction initializer budget; blocking HLE calls can exceed it. Subsequent initializers are marked not_run after failure; entry does not bypass failed initialization. Separate arbitrary ELF init arrays are not yet implemented.
+- Runtime reached-byte bitmap counts unique decoded bytes in main executable PT_LOADs, including conditional instructions reached but skipped. It excludes imported stubs intercepted before decode and library bytes. Worker updates use atomic words. This is a runtime reach lower bound, not static CFG coverage. No new physical measurement until device retest.
+- PR #8 Android failures: outdated staged module filename assertion corrected; native isolated checkpoint schema mismatch logged with bounded synthetic snapshot only. Final green CI required before merge.
+
 ## PR #8 — module identity and provider selection
 
 Owner's physical f26212a diagnostic: 7 candidates; repeated libc/libm/libstdc++ provider offsets 0x53000 and Fios offsets 0x32000 strongly suggest duplicate modules but do not prove identical bytes. Group audit: 0 function bindings, 8 variable bindings, 192 rejected imports, 6 unavailable exports, 0 planned initializers. Main: 44,822 / 3,582,528 executable bytes (1.25%); 93 HLE, 7 generic stubs, 457 missing, 5 variables unresolved; 3/74 shaders translated. No after-measurement available.
