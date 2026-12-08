@@ -95,7 +95,7 @@ std::string compatibility_report(VitaModule& module){
    else if(auto direct=Bridge::direct_import_status(n.nid))status=direct;
    else if(bridge.kernel.imports.bound(n.nid))status="hle";
    else if(!name.empty())status="stub";
-   if(name.empty()){if(auto info=public_nid(n.library,n.nid))name=info->functionName;else name="-";}
+   if(name.empty()){if(auto info=public_nid(n.library,n.nid))name=info->functionName;else if(n.library==0x5ad9c136u&&n.nid==0xdf084dfau)name="__sce_libcparam";else name="-";}
    ++imports[{n.library,n.nid,status,name}];
  }
  out<<"import_count\tlibrary_nid\tfunction_nid\tstatus\tname\n";
@@ -172,19 +172,21 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    unsigned candidates=0,rejected=0,duplicates=0,nameCollisions=0;std::map<std::string,unsigned> reasons;
    auto files=discover_modules(moduleDirectory);std::ostringstream discovery;std::map<std::string,unsigned> names;
    std::map<unsigned,std::string> exportedLibraries;
-   uint64_t mappedTotal=0;
+   uint64_t mappedTotal=0,nextBase=0x81000000u;for(const auto& region:module.image.regions)nextBase=std::max(nextBase,uint64_t(region.base)+region.data.size());
+   bool mappingMatchesStrict=true;
    for(const auto& item:files){
      ++candidates;discovery<<"module_candidate="<<item.ordinal<<" basename="<<item.basename<<" source="<<item.source<<" size="<<item.size<<" sha256="<<item.digest;
      if(item.duplicateOf){++duplicates;discovery<<" duplicate_of="<<item.duplicateOf<<" libraries="<<exportedLibraries[item.duplicateOf]<<"\n";continue;}
      try{
-       auto m=load_guest_file(item.path,0x85000000u,true,true);uint64_t mapped=0;for(auto& region:m.image.regions)mapped+=region.data.size();
+       nextBase=(nextBase+4095)&~4095ULL;if(nextBase>UINT32_MAX)throw std::runtime_error("module address range");
+       auto m=load_guest_file(item.path,uint32_t(nextBase),true,true);uint64_t mapped=0;for(auto& region:m.image.regions){mapped+=region.data.size();nextBase=std::max(nextBase,uint64_t(region.base)+region.data.size());}
        if(mapped>64*1024*1024||mappedTotal+mapped>64*1024*1024)throw std::runtime_error("guest file size limit");mappedTotal+=mapped;
        if(!m.name.empty()){auto [it,fresh]=names.emplace(m.name,item.ordinal);if(!fresh){++nameCollisions;discovery<<" same_module_name_as="<<it->second;}}
        std::set<uint32_t> ids;for(const auto& n:m.symbols)if(!n.imported&&!n.main_export())ids.insert(n.library);
        std::string libs;for(auto id:ids){if(!libs.empty())libs+=",";libs+=hex(id);}exportedLibraries[item.ordinal]=libs;
        discovery<<" runtime_index="<<libraries.size()+1<<" libraries="<<libs<<"\n";
        libraries.push_back(std::move(m));libraryOrdinals.push_back(item.ordinal);
-     }catch(const std::exception& e){++rejected;++reasons[loader_error(e.what())];discovery<<" rejected="<<loader_error(e.what())<<"\n";}
+     }catch(const std::exception& e){mappingMatchesStrict=false;++rejected;++reasons[loader_error(e.what())];discovery<<" rejected="<<loader_error(e.what())<<"\n";}
    }
    // Compare the same main image even when the group eventually links.
    std::string mainCoverage;
@@ -193,7 +195,7 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    }catch(const std::exception&){mainCoverage="main_cfg_status=structural_failure\n";}
    auto inventory=module_inventory(module,libraries);
    unsigned badExports=0;
-   inventory+="export_inspection_address_space=per-module analysis mapping; runtime reason uses strict group mapping\n";
+   inventory+=mappingMatchesStrict?"export_inspection_address_space=group_order_mapping; strict loader validates own image\n":"export_inspection_address_space=partial_group_mapping; strict loader may reject earlier\n";
    auto inspectExports=[&](const VitaModule& m,size_t ordinal){for(size_t i=0;i<m.symbols.size();++i){auto issue=export_issue(m,m.symbols[i],ordinal,i);if(!issue.empty()){if(badExports<128)inventory+="export_inspection_issue="+loader_rejection(issue)+"\n";++badExports;}}};
    inspectExports(module,0);for(size_t i=0;i<libraries.size();++i)inspectExports(libraries[i],libraryOrdinals[i]);
    unsigned abiData=0;for(const auto& m:libraries)for(const auto& n:m.symbols)if(n.abiDataExport)++abiData;
@@ -201,11 +203,12 @@ std::string compatibility_file(const std::filesystem::path& input,const std::fil
    std::string report;LinkAudit audit;
    try{
      auto linked=load_module_group(input,moduleDirectory,&audit);
-     report=compatibility_report(linked)+inventory+"runtime_link_status=linked\n";
+     report=compatibility_report(linked)+inventory+"runtime_link_status=linked\nimport_report_image=linked_group\n";
    }catch(const std::exception& e){
-     report=compatibility_report(module)+inventory+"runtime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
+     report=compatibility_report(module)+inventory+"import_report_image=main_only\nruntime_link_status=rejected\nruntime_link_reason="+loader_rejection(e.what())+"\n";
    }
    report+="link_audit_scope=checked partial bindings; not a successful group or executed imports\nlink_audit_function_bindings="+std::to_string(audit.functionBindings)+"\nlink_audit_variable_bindings="+std::to_string(audit.variableBindings)+"\nlink_audit_rejected_imports="+std::to_string(audit.rejectedImports)+"\nlink_audit_unavailable_exports="+std::to_string(audit.unavailableExports)+"\nlink_audit_planned_initializers="+std::to_string(audit.plannedInitializers)+"\n";
+   report+="link_audit_main_function_bindings="+std::to_string(audit.mainFunctionBindings)+"\nlink_audit_main_variable_bindings="+std::to_string(audit.mainVariableBindings)+"\nlink_audit_main_rejected_imports="+std::to_string(audit.mainRejectedImports)+"\nlibc_param_status="+audit.libcParamStatus+"\n";
    report+="link_audit_missing_guest_function_providers="+std::to_string(audit.missingFunctionProviders)+"\nlink_audit_provider_choices="+std::to_string(audit.providerChoices)+"\n";
    for(const auto& choice:audit.choices)report+=choice+"\n";
    for(const auto& issue:audit.issues)report+="link_audit_issue="+loader_rejection(issue)+"\n";

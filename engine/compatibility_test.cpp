@@ -41,6 +41,8 @@ int main(){
  pitaya::Nid invalid{1,2,0x5001,false,false};
  auto issue=pitaya::engine::loader_rejection(pitaya::export_issue(bad,invalid,2,4));
  for(auto field:{"module #2","module_type=suprx","symbol_index=4","library=0x00000001","nid=0x00000002","raw_address=0x00005001","segment_index=3","segment_flags=6","mode=thumb","rule=non_executable_segment"})if(issue.find(field)==std::string::npos)return 12;
+ auto libcReason=pitaya::engine::loader_rejection("module #1: variable import unresolved library="+std::to_string(0x5ad9c136u)+" nid="+std::to_string(0xdf084dfau));
+ if(libcReason.find("__sce_libcparam")==std::string::npos)return 14;
  auto reason=pitaya::engine::loader_rejection("module #0: variable import unresolved library=1 nid=43981");
  if(reason.find("library=0x00000001 nid=0x0000abcd")==std::string::npos)return 11;
  std::vector<uint8_t> unknown(128,0x5a);

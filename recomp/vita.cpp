@@ -415,28 +415,27 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      result.image.regions.push_back(std::move(region));
    }
  }
- // __sce_libcparam is the main process parameter's relocated libc pointer.
- // Use only an actual, validated MAINEXPORT SceProcessParam v5/v6.
- uint32_t libcParam=0;
- for(const auto& n:modules.front().symbols)if(n.main_export()&&n.variable&&n.nid==0x70fba1e7u){
+ // __sce_libcparam refers to a genuine SceProcessParam v5/v6 field.
+ uint32_t libcParam=0;bool paramSeen=false,paramAmbiguous=false;
+ auto mainRegionCount=modules.front().image.regions.size();
+ auto insideMain=[&](uint32_t p,uint32_t size){
+   for(size_t i=0;i<mainRegionCount;++i){const auto& region=result.image.regions[i];if(p>=region.base&&uint64_t(p)-region.base+size<=region.data.size())return true;}
+   return false;
+ };
+ for(const auto& n:modules.front().symbols)if(n.main_export()&&n.nid==0x70fba1e7u){
+   paramSeen=true;
    try{
-     auto& image=result.image;auto size=image.read32(n.address),magic=image.read32(add(n.address,4)),version=image.read32(add(n.address,8));
-     if(magic!=0x32505350u||!((version==5&&size==0x30)||(version==6&&size==0x34)))continue;
-     image.at(n.address,size);auto address=image.read32(add(n.address,44));
-     if(!address||(address&3u))continue;
-     auto libsize=image.read32(address);if(libsize<0x34||libsize>4096)continue;
-     image.at(address,libsize);
-     // Must be inside the main executable's original mapping, not another module.
-     auto insideMain=[&](uint32_t p,uint32_t count){return std::any_of(result.image.regions.begin(),result.image.regions.end(),[&](const Region& region){
-       // Moved-from regions retain base/flags, so check the original main TLS ranges
-       // is insufficient for data; use count of main regions below.
-       return p>=region.base&&uint64_t(p)-region.base+count<=region.data.size()&& &region<result.image.regions.data()+modules.front().image.regions.size();
-     });};
-     if(!insideMain(n.address,size)||!insideMain(address,libsize))continue;
-     if(libcParam&&libcParam!=address)throw std::runtime_error("ambiguous libc process parameter");
-     libcParam=address;
-   }catch(const std::out_of_range&){}catch(const std::runtime_error&){}
+     auto& image=result.image;if(!insideMain(n.address,48))continue;
+     auto size=image.read32(n.address),magic=image.read32(add(n.address,4)),version=image.read32(add(n.address,8));
+     if(magic!=0x32505350u||!((version==5&&size==0x30)||(version==6&&size==0x34))||!insideMain(n.address,size))continue;
+     auto address=image.read32(add(n.address,44));
+     if(!address||(address&3u)||!insideMain(address,4))continue;
+     auto libsize=image.read32(address);if(libsize<0x34||libsize>4096||!insideMain(address,libsize))continue;
+     if(libcParam&&libcParam!=address)paramAmbiguous=true;else libcParam=address;
+   }catch(const std::exception&){}
  }
+ if(paramAmbiguous)libcParam=0;
+ if(audit)audit->libcParamStatus=paramAmbiguous?"ambiguous":libcParam?"validated_main_process_param":paramSeen?"unsupported_or_invalid_layout":"main_export_absent";
  std::string firstError;
  for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported){try{
    auto it=exports.find({n.library,n.nid,n.variable});
@@ -490,11 +489,11 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
        Segment target{};target.base=region->base;target.memSize=uint32_t(region->data.size());patch(result.image,target,ref.address-region->base,ref.code,n.target,ref.addend);
      }
    }
-   if(audit&&n.target){if(n.variable)++audit->variableBindings;else ++audit->functionBindings;}
+   if(audit&&n.target){if(n.variable){++audit->variableBindings;if(owners[i]==0)++audit->mainVariableBindings;}else{++audit->functionBindings;if(owners[i]==0)++audit->mainFunctionBindings;}}
    else if(audit&&!n.variable&&!n.target)++audit->missingFunctionProviders;
    }catch(const std::exception& e){
      n.target=0;if(firstError.empty())firstError=e.what();
-     if(audit){++audit->rejectedImports;if(audit->issues.size()<128)audit->issues.push_back(e.what());}
+     if(audit){++audit->rejectedImports;if(owners[i]==0)++audit->mainRejectedImports;if(audit->issues.size()<128)audit->issues.push_back(e.what());}
    }
  }}
  if(!firstError.empty())throw std::runtime_error(firstError);
