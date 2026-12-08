@@ -1,5 +1,6 @@
 #include "compatibility.hpp"
 #include "cfg.hpp"
+#include "nid_names.hpp"
 #include "bridge.hpp"
 #include "../gxm_vk/usse.hpp"
 #include <algorithm>
@@ -70,11 +71,14 @@ std::string compatibility_report(VitaModule& module){
    else if(auto direct=Bridge::direct_import_status(n.nid))status=direct;
    else if(bridge.kernel.imports.bound(n.nid))status="hle";
    else if(!name.empty())status="stub";
-   if(name.empty())name="-";
+   if(name.empty()){if(auto info=public_nid(n.library,n.nid))name=info->functionName;else name="-";}
    ++imports[{n.library,n.nid,status,name}];
  }
  out<<"import_count\tlibrary_nid\tfunction_nid\tstatus\tname\n";
  for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;out<<count<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<status<<'\t'<<name<<'\n';}
+ out<<"public_nid_library\tlibrary_nid\tfunction_nid\tfunction_name\n";
+ for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;if(auto info=public_nid(lib,nid))out<<info->libraryName<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<info->functionName<<'\n';}
+ out<<"nid_name_source=VitaSDK vita-headers 3.60 c00157c2; names do not imply implementation\n";
  out<<"import_scope=static import entries; HLE may support only a subset; library namespaces not fully checked\n";
  // Inspect only valid embedded GXP headers, bounded to 256 candidates and 64 MiB.
  uint64_t candidates=0,valid=0,rejected=0,translated=0,failed=0,scanned=0;

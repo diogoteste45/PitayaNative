@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/check_public_inputs.py
+      - run: bash tools/prepare_nid_names.sh
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
       - name: Verify native ARM64 runner
         run: |
