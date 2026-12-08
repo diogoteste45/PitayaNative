@@ -1,5 +1,8 @@
 # Engine blockers and actual attempts
  
+## PR #11
+- First Fios initializer reaches missing sceKernelCreateLwMutex. Implemented HLE-only mutex semantics; priority ordering and direct work-area atomic accesses still need dedicated support. Retest on physical device; no initializer completion yet.
+
 ## PR #10 — physical first-start blocker
 - Group linking is now confirmed on device. First libc initializer traps on SUBSNE; exact operands/entry ISA were not captured. New A32 SUB path and entry ISA reconciliation tested with original fixtures only. Privileged exception return remains unsupported in user mode. Retest physical game before claiming initialization or coverage progress.
 
