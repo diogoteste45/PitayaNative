@@ -11,6 +11,7 @@ struct VitaModule {MappedElf image;std::string name;uint32_t moduleNid{};std::ve
 VitaModule load_vita(std::span<const uint8_t> bytes,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 VitaModule load_guest_file(const std::filesystem::path& path,uint32_t relocationBase=0x81000000u,bool library=false,bool inspectionOnly=false);
 std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex);
-VitaModule link_modules(std::vector<VitaModule> modules);
-VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory);
+struct LinkAudit {uint32_t functionBindings{},variableBindings{},rejectedImports{},unavailableExports{};std::vector<std::string> issues;};
+VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit=nullptr);
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory,LinkAudit* audit=nullptr);
 }

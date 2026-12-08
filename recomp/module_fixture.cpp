@@ -92,7 +92,9 @@ int main(int argc,char** argv){
  Nid guard{0xcae9ace6,0x93b8aa67,0x2004,true,true};guard.dataRefsValid=true;guard.dataRefs={{0x2004,2,0}};dataConsumer.symbols.push_back(guard);
  VitaModule dataProvider;dataProvider.image.regions.push_back({0x3000,6,std::vector<uint8_t>(8)});dataProvider.symbols.push_back({0x1234,0x4567,0x3000,false,true});
  auto dataLinked=link_modules({dataConsumer,dataProvider});if(dataLinked.image.read32(0x2000)!=0x3004||!dataLinked.stackGuardAddress||dataLinked.image.read32(0x2004)!=dataLinked.stackGuardAddress)return 17;
- try{link_modules({dataConsumer});return 18;}catch(const std::runtime_error&){}
+ LinkAudit audit;try{link_modules({dataConsumer},&audit);return 18;}catch(const std::runtime_error&){}
+ if(audit.variableBindings!=1||audit.rejectedImports!=1||audit.issues.size()!=1)return 33;
+ auto cyclic=a;cyclic.symbols.push_back({0x1357,0x2468,cyclic.symbols[0].address,false,false});try{link_modules({cyclic});return 34;}catch(const std::runtime_error& ex){if(std::string(ex.what()).find("cyclic function re-export")==std::string::npos)return 35;}
  // Original runtime fixture: library start changes its own local TLS from 7 to 42.
  withInit=fixture(true);
  put(128+68,204);put(128+56,160);put(128+60,4);put(128+64,16);put(128+160,7);

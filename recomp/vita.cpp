@@ -318,7 +318,7 @@ VitaModule load_guest_file(const std::filesystem::path& p,uint32_t relocationBas
  auto n=f.tellg();if(n<=0||n>256*1024*1024)throw std::runtime_error("guest file size limit");
  std::vector<uint8_t> b(static_cast<size_t>(n));f.seekg(0);if(!f.read(reinterpret_cast<char*>(b.data()),n))throw std::runtime_error("guest read failed");return load_vita(b,relocationBase,library,inspectionOnly);
 }
-VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory){
+VitaModule load_module_group(const std::filesystem::path& input,const std::filesystem::path& directory,LinkAudit* audit){
  std::vector<VitaModule> modules;
  try{modules.push_back(load_guest_file(input));}catch(const std::exception& e){throw std::runtime_error("module #0: "+std::string(e.what()));}
  std::vector<std::filesystem::path> files;
@@ -344,7 +344,7 @@ VitaModule load_module_group(const std::filesystem::path& input,const std::files
      modules.push_back(std::move(module));
    }catch(const std::exception& e){throw std::runtime_error("module #"+std::to_string(modules.size())+": "+e.what());}
  }
- return link_modules(std::move(modules));
+ return link_modules(std::move(modules),audit);
 }
 std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex){
  if(symbol.imported||!symbol.library)return {};
@@ -367,7 +367,8 @@ std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordin
  <<" segment_size="<<(region?region->data.size():0)<<" mode="<<(symbol.variable?"data":symbol.address&1u?"thumb":"arm")<<" rule="<<rule;
  return out.str();
 }
-VitaModule link_modules(std::vector<VitaModule> modules){
+VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
+ if(audit)*audit={};
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
  if(modules.size()==1&&modules[0].symbols.empty())return std::move(modules.front());
@@ -401,7 +402,7 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      auto& n=m.symbols[si];
      if(n.library&&!n.imported){
        auto issue=export_issue(m,n,i,si);
-       if(!issue.empty()){n.exportUnavailable=true;if(result.exportIssues.size()<128)result.exportIssues.push_back(issue);}
+       if(!issue.empty()){if(audit)++audit->unavailableExports;n.exportUnavailable=true;if(result.exportIssues.size()<128)result.exportIssues.push_back(issue);}
        auto& choices=exports[{n.library,n.nid,n.variable}];
        if(std::none_of(choices.begin(),choices.end(),[&](const auto& e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version,std::move(issue)});
      }
@@ -416,14 +417,18 @@ VitaModule link_modules(std::vector<VitaModule> modules){
      result.image.regions.push_back(std::move(region));
    }
  }
- for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported){
+ std::string firstError;
+ for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported){try{
    auto it=exports.find({n.library,n.nid,n.variable});
    if(it!=exports.end()){
      // Do not pick an arbitrary provider for duplicate NIDs. Exact known
      // version is preferred; a sole provider remains compatible with old records.
      auto choices=it->second;
      if(n.version){std::vector<Export> exact;for(auto e:choices)if(e.version==n.version)exact.push_back(e);if(!exact.empty())choices=std::move(exact);}
-     if(choices.size()!=1)throw std::runtime_error("module #"+std::to_string(owners[i])+": ambiguous library/NID export");
+     if(choices.size()!=1){
+       std::string error="module #"+std::to_string(owners[i])+": ambiguous library/NID export library="+std::to_string(n.library)+" nid="+std::to_string(n.nid)+" import_version="+std::to_string(n.version)+" providers="+std::to_string(choices.size());
+       throw std::runtime_error(error);
+     }
      auto selected=choices.front();if(!selected.issue.empty())throw std::runtime_error(selected.issue);
      n.target=selected.address;
      if(owners[i]!=selected.owner&&selected.owner!=0)dependencies[owners[i]].push_back(selected.owner);
@@ -443,7 +448,28 @@ VitaModule link_modules(std::vector<VitaModule> modules){
        Segment target{};target.base=region->base;target.memSize=uint32_t(region->data.size());patch(result.image,target,ref.address-region->base,ref.code,n.target,ref.addend);
      }
    }
+   if(audit&&n.target){if(n.variable)++audit->variableBindings;else ++audit->functionBindings;}
+   }catch(const std::exception& e){
+     n.target=0;if(firstError.empty())firstError=e.what();
+     if(audit){++audit->rejectedImports;if(audit->issues.size()<128)audit->issues.push_back(e.what());}
+   }
  }}
+ if(!firstError.empty())throw std::runtime_error(firstError);
+ // A re-export may point to a mapped import stub; follow only resolved edges,
+ // rejecting self/long cycles instead of looping until the watchdog.
+ std::map<uint32_t,const Nid*> stubs;
+ for(const auto& n:result.symbols)if(n.imported&&!n.variable){
+   auto [it,ok]=stubs.emplace(n.address&~1u,&n);
+   if(!ok&&(it->second->library!=n.library||it->second->nid!=n.nid))throw std::runtime_error("ambiguous import address");
+ }
+ for(auto& n:result.symbols)if(n.imported&&!n.variable&&n.target){
+   std::vector<uint32_t> seen{n.address&~1u};auto current=n.target;
+   while(current){
+     auto at=current&~1u;auto it=stubs.find(at);if(it==stubs.end())break;
+     if(std::find(seen.begin(),seen.end(),at)!=seen.end()||seen.size()>=128)throw std::runtime_error("cyclic function re-export");
+     seen.push_back(at);current=it->second->target;
+   }
+ }
  // Start dependencies before consumers; the main module entry runs last.
  // Cycles have no proven initialization order and are rejected explicitly.
  std::vector<unsigned> visit(modules.size());
