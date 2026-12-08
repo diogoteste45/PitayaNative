@@ -14,12 +14,15 @@ int main(){
  // Thumb CMP; ITE EQ; MOV r0,#1; MOV r0,#2; BX LR.
  m.image.regions.push_back({0x7000,5,{0x00,0x28,0x0c,0xbf,0x01,0x20,0x02,0x20,0x70,0x47}});
  m.tls.memorySize=16;m.tls.initial={0x34,0x12,0,0};
- m.tlsExportCount=1;m.tlsExports.push_back({0x1111,0x2222,0});
- // Worker: MRC r1, read own template, store argument, return previous value.
- m.image.regions.push_back({0x8000,5,{0x70,0x1f,0x1d,0xee,0x00,0x20,0x91,0xe5,0x00,0x00,0x81,0xe5,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ VitaModule provider;provider.tls.memorySize=16;provider.tls.initial={0x78,0x56,0,0};
+ provider.tlsExportCount=1;provider.tlsExports.push_back({0x1111,0x2222,0});
+ // Worker: MRC r1, read its module template, store argument, return previous value.
+ provider.image.regions.push_back({0x8000,5,{0x70,0x1f,0x1d,0xee,0x00,0x20,0x91,0xe5,0x00,0x00,0x81,0xe5,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x4000,5,{0xf0,0x00,0xf0,0xe7}});
+ m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
- LocalGuest guest(std::move(m));
+ LocalGuest guest(link_modules({std::move(m),std::move(provider)}));
+ if(guest.module.tlsExports.size()!=1||guest.module.tlsExports[0].offset!=16)return 15;
  Bridge b([](const std::string& s){std::cout<<s<<"\n";});guest.attach(b);
  auto run=[&](uint32_t start,int expected,uint32_t value,uint32_t fault=0,uint32_t arg=0){
    uint32_t r[16]{},f=0;r[0]=arg;r[13]=guest.base+uint32_t(guest.memory.size())-16;r[14]=0xffffffffu;
@@ -36,11 +39,13 @@ int main(){
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;
- args={};args[0]=uint32_t(t1);if(b.thread_call(0xF08DE149,args))return 9;
- args[0]=uint32_t(t2);if(b.thread_call(0xF08DE149,args))return 10;
+ auto data=b.kernel.memory.allocate(8,4);
+ args={};args[0]=uint32_t(t1);args[1]=4;args[2]=data;if(b.thread_call(0xF08DE149,args))return 9;
+ args[0]=uint32_t(t2);args[1]=8;if(b.thread_call(0xF08DE149,args))return 10;
  b.finish_threads();
- auto a=b.threads.at(t1),c=b.threads.at(t2);if(a->result!=0x1234||c->result!=0x1234||a->moduleTls==c->moduleTls||a->moduleTls==b.mainModuleTls)return 11;
- for(auto t:{a,c}){auto bytes=b.kernel.memory.view(t->moduleTls,4);if(bytes[0]||bytes[1]||bytes[2]||bytes[3])return 12;}
+ auto a=b.threads.at(t1),c=b.threads.at(t2);if(a->result!=0x5678||c->result!=0x5678||a->moduleTls==c->moduleTls||a->moduleTls==b.mainModuleTls)return 11;
+ for(auto [t,expected]:{std::pair{a,4},std::pair{c,8}}){auto bytes=b.kernel.memory.view(t->moduleTls+guest.module.tlsExports[0].offset,4);if(bytes[0]!=expected||bytes[1]||bytes[2]||bytes[3])return 12;}
+ if(b.kernel.memory.view(b.mainModuleTls+16,2)[0]!=0x78)return 16;
  if(!run(0x3000,0,0x1234))return 13;
  args={};args[0]=uint32_t(t1);args[1]=3;auto k1=b.thread_call(0xBACA6891,args);args[0]=uint32_t(t2);auto k2=b.thread_call(0xBACA6891,args);if(!k1||!k2||k1==k2)return 14;
  return 0;
