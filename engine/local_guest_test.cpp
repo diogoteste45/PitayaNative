@@ -74,6 +74,8 @@ int main(){
  // Independently assembled Thumb VFP IA/DB lists and A32 upper D registers.
  {Region region{0x11900,5,{}};for(uint16_t h:{0xecb0,0x0b04,0xeca1,0x0b04,0xf101,0x0110,0xed30,0x2a04,0xed21,0x2a04,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
  m.image.regions.push_back({0x11a00,5,{0x04,0x0b,0xd0,0xec,0x04,0x0b,0xc1,0xec,0x1e,0xff,0x2f,0xe1}});
+ // VFP signed/unsigned conversions, NaN/saturation and overlapping NEON lanes.
+ {Region region{0x11b00,5,{}};for(uint16_t h:{0xee00,0x0a10,0xeeb8,0x0a40,0xee10,0x1a10,0xee00,0x2a90,0xeef8,0x0ae0,0xee10,0x3a90,0xee01,0x4a10,0xeebc,0x1ac1,0xee11,0x5a10,0xee01,0x6a90,0xeefd,0x1ae1,0xee11,0x7a90,0xee02,0x0a10,0xeeb8,0x3b42,0xeebc,0x2bc3,0xee12,0x8a10,0xee02,0x6a10,0xeeb7,0x3ac2,0xeeb7,0x2bc3,0xee12,0x9a10,0xeea8,0x2b10,0xffbb,0x86c8,0xffbb,0x87c8,0xf90a,0x8a8f,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -157,6 +159,11 @@ int main(){
  regs[0]=in;regs[1]=out+32;regs[14]=0xffffffffu;
  if(b.execute(regs,&flags,64,0x11a00)||regs[0]!=in||regs[1]!=out+32||flags!=0x90000000)return 66;
  auto dest=b.kernel.memory.view(out,48);for(unsigned i=0;i<48;++i)if(dest[i]!=src[i%16])return 67;
+ }
+ {auto out=b.kernel.memory.allocate(16,16);
+ uint32_t regs[16]{},flags=0x90000000;regs[0]=42;regs[2]=UINT32_MAX;regs[4]=0x7fc12345u;regs[6]=0xc0600000u;regs[10]=out;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,128,0x11b01)||regs[1]!=0x42280000u||regs[3]!=0xbf800000u||regs[5]||regs[7]!=0xfffffffdu||regs[8]!=42||regs[9]!=regs[6]||flags!=0x90000000)return 68;
+ auto result=b.kernel.memory.view(out,16);for(auto x:result)if(x!=0xff)return 69;
  }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;

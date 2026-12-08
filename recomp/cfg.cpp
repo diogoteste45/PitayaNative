@@ -561,13 +561,17 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
         case ARM_VECTORDATA_F32S32:case ARM_VECTORDATA_F32U32:case ARM_VECTORDATA_F64S32:case ARM_VECTORDATA_F64U32:{
           bool dbl=a.vector_data==ARM_VECTORDATA_F64S32||a.vector_data==ARM_VECTORDATA_F64U32;
           bool sign=a.vector_data==ARM_VECTORDATA_F32S32||a.vector_data==ARM_VECTORDATA_F64S32;
-          if(x.size!=4||d.size!=(dbl?8:4))fail();
-          op=fmt::format("s.p{}({},{}(s.fget({},4)));",d.size*8,to,sign?"int32_t":"uint32_t",from);break;}
+          if(!d.size||!x.size||(dbl?(x.size!=4||d.size!=8):(x.size!=d.size)))fail();
+          if(dbl)op=fmt::format("s.p64({},{}(s.fget({},4)));",to,sign?"int32_t":"uint32_t",from);
+          else op=fmt::format("for(unsigned i=0;i<{};i+=4)s.p32({}+i,{}(s.fget({}+i,4)));",d.size,d.offset,sign?"int32_t":"uint32_t",x.offset);
+          break;}
         case ARM_VECTORDATA_S32F32:case ARM_VECTORDATA_U32F32:case ARM_VECTORDATA_S32F64:case ARM_VECTORDATA_U32F64:{
           bool dbl=a.vector_data==ARM_VECTORDATA_S32F64||a.vector_data==ARM_VECTORDATA_U32F64;
           bool sign=a.vector_data==ARM_VECTORDATA_S32F32||a.vector_data==ARM_VECTORDATA_S32F64;
-          if(d.size!=4||x.size!=(dbl?8:4))fail();
-          op=fmt::format("s.fput({},4,s.fcvt(s.f{}({}),{}));",to,x.size*8,from,sign?"true":"false");break;}
+          if(!d.size||!x.size||(dbl?(d.size!=4||x.size!=8):(d.size!=x.size)))fail();
+          if(dbl)op=fmt::format("s.fput({},4,s.fcvt(s.f64({}),{}));",to,from,sign?"true":"false");
+          else op=fmt::format("for(unsigned i=0;i<{};i+=4)s.fput({}+i,4,s.fcvt(s.f32({}+i),{}));",d.size,d.offset,x.offset,sign?"true":"false");
+          break;}
         case ARM_VECTORDATA_F32F64:if(d.size!=4||x.size!=8)fail();op=fmt::format("s.p32({},float(s.f64({})));",to,from);break;
         case ARM_VECTORDATA_F64F32:if(d.size!=8||x.size!=4)fail();op=fmt::format("s.p64({},s.f32({}));",to,from);break;
         default:fail();

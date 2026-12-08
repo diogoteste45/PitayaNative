@@ -408,6 +408,32 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
       else rawWrite(at+off,4,uint32_t(fp.get(regs[i].offset+j,4)));
     }
     r[13]=pop?at+total:at;break;}
+   case ARM_INS_VCVT:{
+    if(a.op_count!=2||a.operands[0].neon_lane>=0||a.operands[1].neon_lane>=0)throw Unsupported{};
+    auto d=fpOperand(0),x=fpOperand(1);
+    auto toInt=[](double v,bool sign)->uint32_t{
+      if(std::isnan(v))return 0;
+      if(sign){if(v>=2147483648.0)return 0x7fffffffu;if(v<=-2147483648.0)return 0x80000000u;return uint32_t(int32_t(v));}
+      if(v<=0)return 0;if(v>=4294967296.0)return UINT32_MAX;return uint32_t(v);
+    };
+    switch(a.vector_data){
+      case ARM_VECTORDATA_F32S32:case ARM_VECTORDATA_F32U32:case ARM_VECTORDATA_F64S32:case ARM_VECTORDATA_F64U32:{
+        bool dbl=a.vector_data==ARM_VECTORDATA_F64S32||a.vector_data==ARM_VECTORDATA_F64U32;
+        bool sign=a.vector_data==ARM_VECTORDATA_F32S32||a.vector_data==ARM_VECTORDATA_F64S32;
+        if(dbl?(x.width!=4||d.width!=8):(d.width!=x.width))throw Unsupported{};
+        unsigned count=dbl?1:d.width/4;
+        for(unsigned i=0;i<count;++i){uint32_t v=uint32_t(fp.get(x.offset+4*i,4));double value=sign?double(std::bit_cast<int32_t>(v)):double(v);fp.scalar({d.offset+4*i,dbl?8u:4u},value);}
+        break;}
+      case ARM_VECTORDATA_S32F32:case ARM_VECTORDATA_U32F32:case ARM_VECTORDATA_S32F64:case ARM_VECTORDATA_U32F64:{
+        bool dbl=a.vector_data==ARM_VECTORDATA_S32F64||a.vector_data==ARM_VECTORDATA_U32F64;
+        bool sign=a.vector_data==ARM_VECTORDATA_S32F32||a.vector_data==ARM_VECTORDATA_S32F64;
+        if(dbl?(d.width!=4||x.width!=8):(d.width!=x.width))throw Unsupported{};
+        for(unsigned i=0;i<d.width/4;++i)fp.put(d.offset+4*i,4,toInt(fp.scalar({x.offset+4*i,dbl?8u:4u}),sign));
+        break;}
+      case ARM_VECTORDATA_F32F64:if(d.width!=4||x.width!=8)throw Unsupported{};fp.scalar(d,fp.scalar(x));break;
+      case ARM_VECTORDATA_F64F32:if(d.width!=8||x.width!=4)throw Unsupported{};fp.scalar(d,fp.scalar(x));break;
+      default:throw Unsupported{};
+    }break;}
    case ARM_INS_VCMP:case ARM_INS_VCMPE:{
     if(a.op_count!=2)throw Unsupported{};
     auto d=fpOperand(0);if(d.width!=4&&d.width!=8)throw Unsupported{};

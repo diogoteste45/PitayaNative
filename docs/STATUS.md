@@ -251,3 +251,6 @@ The latest physical report reached 12,976 main bytes and all seven starts, then 
 
 ## First independent run using CI-built Linux engine
 Workflow 48108202284 passed original fixtures and produced a portable host binary. Running the actual locally supplied plaintext guest in a separate private environment reproduced the Android path, passed PLD, completed 7/7 module starts, and stopped at VLDMIA (0x814e7cb3); main coverage 12,976 / 3,582,384 and zero frames. No game files were sent to GitHub. Add both load/store multiple forms, IA/DB, S/D banks and writeback to both local and AOT engines. Independently assembled fixtures check exact memory, upper D registers and base writeback. Further boot faults must be reproduced on the headless probe before any device test.
+
+## Second independent full-guest run (CI host 3da2c0c)
+Automated guest boot probe workflow 48108957039 passed. Actual private run advanced beyond VFP multiple transfers, then through further semaphore/mutex calls, to VCVT.F32.U32 at 0x81213a0f. Main reached 23,406 / 3,582,384 bytes; 7/7 initializers; no display frames. Implement signed/unsigned conversions, F32/F64, and vector lanes. Float-to-integer conversion truncates and clamps, NaN returns zero. FPSCR exception flags and non-default rounding still incomplete. No new device test requested.
