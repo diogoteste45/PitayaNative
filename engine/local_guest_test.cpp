@@ -196,6 +196,19 @@ int main(){
  if(invoke(0xb220b00b,{})||invoke(0xb220b00b,{})!=0x80100601u||invoke(0xdaffe671,{init,boot,0,0}))return 83;
  if(invoke(0xb220b00b,{}))return 84;
  }
+ // Module reference counts and offline NP state; never manufacture an account.
+ {auto out=b.kernel.memory.allocate(36,4),region=b.kernel.memory.allocate(4,4),config=b.kernel.memory.allocate(12,4);
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(b.kernel.imports.invoke(nid,args));};
+ if(invoke(0x79a0160a,{0,0,0,0})!=0x805a1000u||invoke(0x79a0160a,{0x55,0,0,0})!=0x805a10ffu)return 85;
+ if(invoke(0x53099b7a,{0x15,0,0,0})!=0x805a1001u||invoke(0x04d9f484,{config,0,0,0})!=0x80550002u)return 86;
+ if(invoke(0x79a0160a,{0x15,0,0,0})||invoke(0x79a0160a,{0x15,0,0,0})||invoke(0x53099b7a,{0x15,0,0,0}))return 87;
+ if(invoke(0x04d9f484,{config,0,0,0})||invoke(0x04d9f484,{config,0,0,0})!=0x80550001u)return 88;
+ if(invoke(0x54060df6,{out,0,0,0})||readWord(out)!=1)return 89;
+ if(invoke(0x3c94b4b4,{out,0,0,0})!=0x80550509u||readWord(out)!=1||invoke(0xfe835967,{region,out,0,0})!=0x80550509u)return 90;
+ if(invoke(0x31d87805,{0x15,0,0,0})||invoke(0x31d87805,{0x15,0,0,0})!=0x805a10ffu)return 91;
+ if(invoke(0x19e40ae1,{})||invoke(0x31d87805,{0x15,0,0,0})||invoke(0x53099b7a,{0x15,0,0,0})!=0x805a1001u)return 92;
+ if(invoke(0x54060df6,{out,0,0,0})!=0x80550502u)return 93;
+ }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
  regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;

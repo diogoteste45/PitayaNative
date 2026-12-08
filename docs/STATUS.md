@@ -260,3 +260,6 @@ CI host 479ae05 (48109556811) passed original fixtures. Full local game passed V
 
 ## Independent heap retest (51c68d5)
 CI Linux probe 48110623613 passed; actual guest passed 128 MiB allocation and base lookup, then advanced to 38,224 / 3,582,384 main bytes, 7/7 initializers, no display frames. Next missing NID 0xdaffe671 (SceAppUtilInit, library 0x48e01d74). Implement bounded offline cold-boot lifecycle, shutdown and deterministic system settings with documented guest ABI, no store or DRM operations. Preferences intentionally US English, cross confirm, UTC and synthetic username Player; save slots, events and background downloads remain unsupported.
+
+## Independent AppUtil retest (f45ebfc)
+Actual private guest reached sceAppUtilInit with two zero-initialized structures (64 and 40 bytes), passed, and reached 38,234 main bytes with 7/7 starts. Next strict import was sceSysmoduleLoadModule(0x15), SceNp. Implement reference-counted module lifecycle for the locally implemented AppUtil/NP subset, signed-out NP initialization, termination, service-state query and explicit account-unavailable responses. Other module IDs remain unsupported; no PSN account, entitlement, authentication, tickets or network state fabricated. Callback delivery not implemented yet.

@@ -676,7 +676,67 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x9A5370C4,"sceAudioOutGetRestSample",1,[this](auto a){return audio.remaining(a[0]);});
   bind(0x64167F11,"sceAudioOutSetVolume",3,[this](auto a){return audio.set_volume(memory,a[0],a[1],a[2]);});
   imports.name(0xEB03E265,"sceNetInit");imports.name(0xEA3CC286,"sceNetTerm");imports.name(0xF084FCE3,"sceNetSocket");
-  imports.name(0x79A0160A,"sceSysmoduleLoadModule");imports.name(0x53099B7A,"sceSysmoduleIsLoaded");imports.name(0x31D87805,"sceSysmoduleUnloadModule");
+  // Only locally implemented services have a module lifecycle. Unknown or
+  // unsupported module loads fail, rather than pretending firmware was loaded.
+  constexpr int32_t moduleInvalid=int32_t(0x805a1000u),moduleUnloaded=int32_t(0x805a1001u),moduleFatal=int32_t(0x805a10ffu);
+  bind(0x79A0160A,"sceSysmoduleLoadModule",1,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);
+    if(!a[0]||a[0]>0x55)return moduleInvalid;
+    if(a[0]!=0x0f&&a[0]!=0x15)return moduleFatal;
+    auto& count=hleModules[a[0]];if(count>=1024)return moduleFatal;++count;return 0;
+  });
+  bind(0x53099B7A,"sceSysmoduleIsLoaded",1,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);
+    if(!a[0]||a[0]>0x55)return moduleInvalid;
+    return hleModules.contains(a[0])?0:moduleUnloaded;
+  });
+  bind(0x31D87805,"sceSysmoduleUnloadModule",1,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);
+    if(!a[0]||a[0]>0x55)return moduleInvalid;
+    auto it=hleModules.find(a[0]);if(it==hleModules.end())return moduleUnloaded;
+    if(it->second==1&&((a[0]==0x0f&&appUtilInitialized)||(a[0]==0x15&&npInitialized)))return moduleFatal;
+    if(!--it->second)hleModules.erase(it);return 0;
+  });
+  constexpr int32_t npAlready=int32_t(0x80550001u),npNotInit=int32_t(0x80550002u),npInvalid=int32_t(0x80550003u);
+  constexpr int32_t npMgrNotInit=int32_t(0x80550502u),npMgrInvalid=int32_t(0x80550503u),npIdUnavailable=int32_t(0x80550509u);
+  bind(0x04D9F484,"sceNpInit",2,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);
+    if(npInitialized)return npAlready;
+    if(!hleModules.contains(0x15))return npNotInit;
+    try{
+      if(a[0]){
+        if(a[0]&3)return npInvalid;
+        memory.view(a[0],12);
+        uint32_t id=getword(memory,a[0]),pass=getword(memory,a[0]+4),sig=getword(memory,a[0]+8);
+        if(id)memory.view(id,12);
+        if(pass)memory.view(pass,128);
+        if(sig)memory.view(sig,160);
+      }
+      if(a[1]&&((a[1]&3)||getword(memory,a[1])!=4))return npInvalid;
+      // No network transport, credentials, authentication or entitlement grant.
+      npInitialized=true;return 0;
+    }catch(const std::out_of_range&){return npInvalid;}
+  });
+  bind(0x19E40AE1,"sceNpTerm",0,[this](auto)->int32_t{
+    std::lock_guard lk(guard);npInitialized=false;return 0;
+  });
+  bind(0x54060DF6,"sceNpGetServiceState",1,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);if(!npInitialized)return npMgrNotInit;
+    if(!a[0]||(a[0]&3))return npMgrInvalid;
+    try{putword(memory,a[0],1);return 0;}catch(const std::out_of_range&){return npMgrInvalid;}
+  });
+  bind(0x3C94B4B4,"sceNpManagerGetNpId",1,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);if(!npInitialized)return npMgrNotInit;
+    if(!a[0])return npMgrInvalid;
+    try{memory.view(a[0],36);}catch(const std::out_of_range&){return npMgrInvalid;}
+    return npIdUnavailable; // signed out, no PSN account
+  });
+  bind(0xFE835967,"sceNpManagerGetAccountRegion",2,[this](auto a)->int32_t{
+    std::lock_guard lk(guard);if(!npInitialized)return npMgrNotInit;
+    if(!a[0]||!a[1]||(a[1]&3))return npMgrInvalid;
+    try{memory.view(a[0],4);memory.view(a[1],4);}catch(const std::out_of_range&){return npMgrInvalid;}
+    return npIdUnavailable;
+  });
   auto initTexture=[this](auto a,gxm::Layout layout)->int32_t{
     if(a[5]>1)return int32_t(0x805b0009u);
     if(!a[0]||!a[1])return int32_t(0x805b0004u);
