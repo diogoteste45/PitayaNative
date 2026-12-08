@@ -60,6 +60,13 @@ int main(){
  if(!run(0x9001,0,9)||!run(0xa001,0,11)||!run(0xa001,0,22,0,1)||!run(0xb001,-9,0,0xb001))return 17;
  if(!run(0xe000,0,0,0,0)||!run(0xe000,0,4,0,5)||!run(0xe200,0,7,0,7)||!run(0xe300,-7,0,0xe300))return 22;
  {uint32_t regs[16]{},flags=0;regs[0]=1;regs[14]=0xffffffffu;if(b.execute(regs,&flags,64,0xe100)||regs[0]!=0xffffffffu||(flags&0xf0000000u)!=0x80000000u)return 23;}
+ // The fifth public LwMutex argument lives at guest SP, not in R0-R3.
+ {auto work=b.kernel.memory.allocate(32,8),name=b.kernel.memory.allocate(8,4),opt=b.kernel.memory.allocate(4,4),stack=b.kernel.memory.allocate(8,8);
+ auto nameBytes=b.kernel.memory.view(name,2);nameBytes[0]='m';nameBytes[1]=0;
+ auto put=[&](uint32_t at,uint32_t value){auto bytes=b.kernel.memory.view(at,4);for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(value>>(8*i));};
+ put(stack,opt);put(opt,3);uint32_t regs[16]{};regs[0]=work;regs[1]=name;regs[2]=0x2000;regs[13]=stack;
+ if(Bridge::call(&b,0xcae9ace6,0xda6ec8ef,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0]==0)return 24;
+ put(opt,4);regs[0]=work;if(Bridge::call(&b,0xcae9ace6,0xda6ec8ef,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0]||!readWord(work+16))return 25;}
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;

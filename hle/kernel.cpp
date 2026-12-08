@@ -69,6 +69,7 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
       catch(const std::exception& e){if(logger)logger(std::string("[HLE] ")+name+": "+e.what());return unsupported;}
     });
   };
+  bind_lwmutex();
   // Only default options/attributes are supported. Nondefault modes fail explicitly.
   bind(0x0D76458E,"_sceKernelCreateSema",5,[this](auto a){if(a[1]||a[4])return unsupported;return int32_t(insert(semas,std::make_shared<Semaphore>(a[2],a[3])));});
   bind(0xE6B761D1,"sceKernelSignalSema",2,[this](auto a){return get(semas,a[0])->signal(a[1])?0:unsupported;});
