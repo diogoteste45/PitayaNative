@@ -11,6 +11,7 @@ struct Bridge {
   std::function<void(uint32_t,uint32_t,uint32_t)> audit;
   std::function<void(const std::string&)> fault;
   int execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t start=0);
+  std::optional<uint32_t> invoke_guest_callback(uint32_t address,std::array<uint32_t,4> args);
   static thread_local uint32_t threadLastNid,threadLastLibrary;
   // Module start is invoked as a synchronous guest call. A real successful
   // exit of its module-start thread completes it, not the guest process.

@@ -76,6 +76,9 @@ int main(){
  m.image.regions.push_back({0x11a00,5,{0x04,0x0b,0xd0,0xec,0x04,0x0b,0xc1,0xec,0x1e,0xff,0x2f,0xe1}});
  // VFP signed/unsigned conversions, NaN/saturation and overlapping NEON lanes.
  {Region region{0x11b00,5,{}};for(uint16_t h:{0xee00,0x0a10,0xeeb8,0x0a40,0xee10,0x1a10,0xee00,0x2a90,0xeef8,0x0ae0,0xee10,0x3a90,0xee01,0x4a10,0xeebc,0x1ac1,0xee11,0x5a10,0xee01,0x6a90,0xeefd,0x1ae1,0xee11,0x7a90,0xee02,0x0a10,0xeeb8,0x3b42,0xeebc,0x2bc3,0xee12,0x8a10,0xee02,0x6a10,0xeeb7,0x3ac2,0xeeb7,0x2bc3,0xee12,0x9a10,0xeea8,0x2b10,0xffbb,0x86c8,0xffbb,0x87c8,0xf90a,0x8a8f,0x4770}){region.data.push_back(uint8_t(h));region.data.push_back(uint8_t(h>>8));}m.image.regions.push_back(std::move(region));}
+ // Independent ARM allocation/free callbacks: return userData and record size/pointer.
+ m.image.regions.push_back({0x11c00,5,{0x00,0x10,0x80,0xe5,0x1e,0xff,0x2f,0xe1}});
+ m.image.regions.push_back({0x11d00,5,{0x04,0x10,0x80,0xe5,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
  m.image.regions.push_back({0x11200,5,{0,0,0,0}});
@@ -257,6 +260,20 @@ int main(){
  if(invoke(0x32f280f0,{desc,0x3f000000})||readWord(desc+12)!=0x3f000000u)return 113;
  if(invoke(0x828c68e8,{data})||invoke(0xb627de66,{}))return 114;
  k.memory.release(data);
+ }
+ // Actual nested guest allocator/free callbacks, not an HLE fake success.
+ {auto& k=b.kernel;auto params=k.memory.allocate(20,4),pp=k.memory.allocate(68,4),out=k.memory.allocate(4,4),obj=k.memory.allocate(64,8);
+ auto data=k.memory.allocate(12288,4096);
+ auto put=[&](uint32_t p,uint32_t v){auto dst=k.memory.view(p,4);for(unsigned i=0;i<4;++i)dst[i]=uint8_t(v>>(8*i));};
+ auto invoke=[&](uint32_t nid,std::array<uint32_t,4> args){return uint32_t(k.imports.invoke(nid,args));};
+ put(params+4,1);put(params+16,0x40000);
+ if(invoke(0xb0f1e4ec,{params}))return 115;
+ put(pp,obj);put(pp+4,0x11c00);put(pp+8,0x11d00);
+ for(unsigned i=0;i<3;++i){unsigned off=i==0?20:i==1?36:56;put(pp+off,data+i*4096);put(pp+off+4,4096);}
+ if(invoke(0x5032658,{pp,out})||readWord(out)!=obj||readWord(obj)!=64)return 116;
+ if(invoke(0x96a7e6dd,{obj})!=obj||invoke(0xeaa5b100,{obj})||readWord(obj+4)!=obj)return 117;
+ if(invoke(0xeaa5b100,{obj})!=0x805b0004u||invoke(0xb627de66,{}))return 118;
+ k.memory.release(data);k.memory.release(obj);
  }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;

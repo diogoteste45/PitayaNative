@@ -250,6 +250,8 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0xE84CE5B4,"sceGxmCreateContext",2,[this](auto a){return gxm.invoke(0xE84CE5B4,a);});
   bind(0x207AF96B,"sceGxmCreateRenderTarget",2,[this](auto a){return gxm.invoke(0x207AF96B,a);});
   bind(0x5032658,"sceGxmShaderPatcherCreate",2,[this](auto a){return gxm.invoke(0x5032658,a);});
+  bind(0xEAA5B100,"sceGxmShaderPatcherDestroy",1,[this](auto a){return gxm.invoke(0xEAA5B100,a);});
+  bind(0x96A7E6DD,"sceGxmShaderPatcherGetUserData",1,[this](auto a){return gxm.invoke(0x96A7E6DD,a);});
   bind(0x277794C4,"sceGxmProgramFindParameterByName",2,[this](auto a){return gxm.invoke(0x277794C4,a);});
   bind(0x06FF9151,"sceGxmProgramGetParameter",2,[this](auto a){return gxm.invoke(0x06FF9151,a);});
   bind(0xD5D5FCCD,"sceGxmProgramGetParameterCount",1,[this](auto a){return gxm.invoke(0xD5D5FCCD,a);});

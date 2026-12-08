@@ -25,6 +25,27 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
  }
  return status;
 }
+std::optional<uint32_t> Bridge::invoke_guest_callback(uint32_t address,std::array<uint32_t,4> args){
+ // Local nested guest call, on the calling guest thread/TLS, with an
+ // independent bounded stack and architectural register context.
+ static thread_local bool active=false;
+ if(!localGuest||!address||active||exited)return {};
+ struct Scope {bool& active;~Scope(){active=false;}} scope{active};
+ active=true;constexpr size_t stackBytes=64*1024;
+ uint32_t stack=0;auto oldNid=threadLastNid,oldLibrary=threadLastLibrary;
+ std::optional<uint32_t> result;
+ try{
+   stack=kernel.memory.allocate(stackBytes,16);
+   uint32_t regs[16]{},flags=0;std::copy(args.begin(),args.end(),regs);
+   regs[13]=stack+stackBytes-16;regs[14]=0xffffffffu;
+   int status=execute(regs,&flags,1000000,address);
+   if(status==0)result=regs[0];
+   else record("[CALLBACK] guest callback failed status="+std::to_string(status));
+ }catch(const std::exception&){record("[CALLBACK] stack or execution failure");}
+ if(stack)kernel.memory.release(stack);
+ threadLastNid=oldNid;threadLastLibrary=oldLibrary;
+ return result;
+}
 uint32_t Bridge::allocate_module_tls(){
  if(!moduleTlsSize)return 0;
  auto p=kernel.memory.allocate(moduleTlsSize,16);

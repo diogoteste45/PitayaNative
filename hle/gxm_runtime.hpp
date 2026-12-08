@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <array>
+#include <optional>
 namespace pitaya::hle {
 // A deliberately restricted, single-context GXM command capture backend.
 // Guest render target memory is not updated; only host presentation is supported.
@@ -16,6 +17,9 @@ class Gxm {
  bool initialized=false,scene=false,ended=false;
  struct InitConfig {uint32_t flags=0,pending=0,callback=0,dataSize=0,parameterBytes=0;};
  InitConfig init;
+ bool patcherBusy=false;
+ uint32_t patcherUser=0,patcherHostFree=0;
+ std::array<uint32_t,6> patcherBuffers{};
  struct Mapping {uint32_t size,attributes,offset;};
  std::array<std::map<uint32_t,Mapping>,3> mappings; // data, vertex USSE, fragment USSE
  std::array<uint32_t,3> nextUsseOffset{0,4096,4096};
@@ -37,6 +41,7 @@ class Gxm {
  void put(uint32_t p,uint32_t x);
  uint32_t handle();
 public:
+ std::function<std::optional<uint32_t>(uint32_t,std::array<uint32_t,4>)> guestCallback;
  std::filesystem::path shaderCache;
  unsigned shaderHits=0,shaderMisses=0;
  gxm::Draw draw;

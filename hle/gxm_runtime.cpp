@@ -12,7 +12,8 @@ uint32_t Gxm::word(uint32_t p){auto b=mem.view(p,4);uint32_t v=0;for(unsigned i=
 void Gxm::put(uint32_t p,uint32_t v){auto b=mem.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(v>>(i*8));}
 uint32_t Gxm::handle(){if(next>=0x20000)throw std::runtime_error("GXM handle limit");return next++;}
 int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
- std::lock_guard lock(mutex);
+ std::unique_lock lock(mutex);
+ if(patcherBusy)return int32_t(0x805b0009u);
  constexpr int32_t invalid=int32_t(0x805b0000u);
  auto require=[&](bool yes,const char* reason){if(!yes)throw std::runtime_error(reason);};
  constexpr int32_t invalidValue=int32_t(0x805b0003u),invalidPointer=int32_t(0x805b0004u),invalidAlignment=int32_t(0x805b0005u),unsupportedValue=int32_t(0x805b0009u);
@@ -105,11 +106,54 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
    width=wh&65535;height=wh>>16;require(width&&height&&width<=960&&height<=544,"render target dimensions");target=handle();put(a[1],target);return 0;
  }
  case 0x05032658:{
-   require(!patcher,"one patcher supported");mem.view(a[0],68);mem.view(a[1],4);
-   for(unsigned i:{4u,8u,12u,16u,28u,32u,48u,52u})require(word(a[0]+i)==0,"patcher callbacks unsupported");
-   for(unsigned i:{20u,36u,56u}){auto p=word(a[0]+i),size=word(a[0]+i+4);require(p&&size>=2048&&size<=16*1024*1024,"invalid patcher buffer");mem.view(p,size);}
-   patcher=handle();put(a[1],patcher);return 0;
+   if(patcher)return unsupportedValue;
+   if(a.size()<2||!a[0]||!a[1]||((a[0]|a[1])&3))return invalidPointer;
+   mem.view(a[0],68);mem.view(a[1],4);
+   uint32_t user=word(a[0]),alloc=word(a[0]+4),release=word(a[0]+8);
+   if(bool(alloc)!=bool(release))return invalidValue;
+   if(alloc&&!guestCallback)return unsupportedValue;
+   for(unsigned i:{12u,16u,28u,32u,48u,52u})if(word(a[0]+i))return unsupportedValue;
+   std::array<uint32_t,6> buffers{};unsigned index=0;
+   for(unsigned i:{20u,36u,56u}){
+     auto p=word(a[0]+i),size=word(a[0]+i+4);
+     if(!p||size<2048||size>16*1024*1024)return invalidValue;
+     mem.view(p,size);buffers[index++]=p;buffers[index++]=size;
+     if(!mappings[0].empty()&&!mem.allocation_contains(p,size))return invalidPointer;
+     if(i!=20&&!mappings[i==36?1:2].empty()){
+       auto& table=mappings[i==36?1:2];auto it=table.find(p);
+       if(it==table.end()||size>it->second.size||word(a[0]+i+8)!=it->second.offset)return invalidValue;
+     }
+   }
+   uint32_t id=0;
+   if(alloc){
+     // Patcher's opaque guest object uses the actual host allocator. Do
+     // not hold the graphics lock while running guest code.
+     patcherBusy=true;lock.unlock();
+     std::optional<uint32_t> allocated;
+     try{allocated=guestCallback(alloc,{user,64,0,0});}catch(...){}
+     lock.lock();patcherBusy=false;
+     if(!allocated)return unsupportedValue;
+     if(!*allocated)return int32_t(0x805b0002u);
+     id=*allocated;
+     if(id&3)return invalidAlignment;
+     mem.view(id,64);
+   }else id=handle();
+   patcher=id;patcherUser=user;patcherHostFree=release;patcherBuffers=buffers;
+   put(a[1],patcher);return 0;
  }
+ case 0xEAA5B100:{
+   if(a.empty()||!patcher||a[0]!=patcher)return invalidPointer;
+   if(!programs.empty()||!vertices.empty()||!fragments.empty())return int32_t(0x805b000cu);
+   if(patcherHostFree){
+     patcherBusy=true;auto freeFn=patcherHostFree,user=patcherUser,id=patcher;lock.unlock();
+     std::optional<uint32_t> result;try{result=guestCallback(freeFn,{user,id,0,0});}catch(...){}
+     lock.lock();patcherBusy=false;if(!result)return unsupportedValue;
+   }
+   patcher=patcherUser=patcherHostFree=0;patcherBuffers={};return 0;
+ }
+ case 0x96A7E6DD:
+   if(a.empty()||!patcher||a[0]!=patcher)return 0;
+   return int32_t(patcherUser);
  case 0x2B528462:{
    require(patcher&&a[0]==patcher&&programs.size()<64,"invalid patcher/program limit");mem.view(a[2],4);
    mem.view(a[1],156);auto size=word(a[1]+8);require(size>=156&&size<=1024*1024,"GXP size");
