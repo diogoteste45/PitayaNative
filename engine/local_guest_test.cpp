@@ -300,7 +300,14 @@ int main(){
  set("192.0.2.1");if(invoke(0xd5eeb048,{2,str,out})!=1||readWord(out)!=0x010200c0u)return 128;
  auto err=invoke(0xe37f34aa,{});if(!err||err==invoke(0x9e248b76,{}))return 129;
  set("256.0.0.1");if(invoke(0xd5eeb048,{2,str,out})!=0x80410116u||readWord(err)!=22)return 130;
- if(invoke(0x5795e898,{}))return 131;
+ const auto capturedBefore=k.display.frames.load();
+ auto countBefore=invoke(0xb6fde0ba,{});
+ for(int pulse=0;pulse<2;++pulse){
+   if(invoke(0x5795e898,{}))return 131;
+   auto countAfter=invoke(0xb6fde0ba,{});
+   if(uint32_t(countAfter-countBefore)==0||k.display.frames.load()!=capturedBefore)return 132;
+   countBefore=countAfter;
+ }
  }
  // Doubleword accesses preserve register ordering, flags and writeback.
  {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
