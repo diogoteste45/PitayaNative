@@ -50,12 +50,12 @@ static std::optional<Swizzle> decode_output_pack(uint64_t w,unsigned sourceBank)
 }
 struct AlphaTest {float reference;unsigned comparison;Swizzle output{0,1,2,3};};
 struct ColorMath {unsigned op=0;bool halfInputs=false;std::optional<AlphaTest> alpha;};
-std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={},std::optional<Swizzle> samplePack={},bool position3=false){
+std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::optional<AlphaTest> alpha={},std::optional<ColorMath> math={},std::optional<Swizzle> samplePack={},bool position3=false,bool colorVarying=false){
 
  Writer s;auto main=s.id(),voidType=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id();
  auto pin=s.id(),pout=s.id(),uv=s.id(),color=s.id();
  auto pinpos=fragment?0:s.id(),pos=fragment?0:s.id(),uvout=fragment?0:s.id();
- auto image=fragment?s.id():0,sampled=fragment?s.id():0,ptr=fragment?s.id():0,sampler=fragment?s.id():0;
+ const bool samples=fragment&&!colorVarying;auto image=samples?s.id():0,sampled=samples?s.id():0,ptr=samples?s.id():0,sampler=samples?s.id():0;
  auto block=matrix?s.id():0,blockPtr=matrix?s.id():0,uniform=matrix?s.id():0,vecPtr=matrix?s.id():0,integer=matrix?s.id():0;
  auto boolType=alpha?s.id():0,threshold=alpha?s.id():0;
  auto one=position3?s.id():0;
@@ -66,7 +66,7 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::option
  s.op(17,{1});if(ext)s.op(11,{ext,0x4c534c47,0x6474732e,0x3035342e,0});s.op(14,{0,1});
  if(fragment)s.op(15,{4,main,0x6e69616d,0,uv,color});
  else s.op(15,{0,main,0x6e69616d,0,pos,uv,color,uvout});
- if(fragment){s.op(16,{main,7});s.op(71,{uv,30,0});s.op(71,{color,30,0});s.op(71,{sampler,34,0});s.op(71,{sampler,33,0});}
+ if(fragment){s.op(16,{main,7});s.op(71,{uv,30,0});s.op(71,{color,30,0});if(samples){s.op(71,{sampler,34,0});s.op(71,{sampler,33,0});}}
  else{s.op(71,{pos,30,0});s.op(71,{uv,30,1});s.op(71,{color,11,0});s.op(71,{uvout,30,0});}
  if(math){s.op(71,{fblock,2});s.op(72,{fblock,0,35,64});if(idx1)s.op(72,{fblock,1,35,80});}
  if(matrix){s.op(71,{block,2});for(unsigned i=0;i<4;++i)s.op(72,{block,i,35,i*16});}
@@ -79,12 +79,12 @@ std::vector<uint32_t> texture_shader(bool fragment,bool matrix=false,std::option
  if(alpha){s.op(20,{boolType});s.op(43,{f,threshold,std::bit_cast<uint32_t>(alpha->reference)});}
  if(one)s.op(43,{f,one,0x3f800000u});
  if(matrix){s.op(21,{integer,32,0});for(unsigned i=0;i<4;++i)s.op(43,{integer,indices[i],i});s.op(30,{block,v4,v4,v4,v4});s.op(32,{blockPtr,9,block});s.op(32,{vecPtr,9,v4});s.op(59,{blockPtr,uniform,9});}
- s.op(32,{pin,1,v2});s.op(32,{pout,3,v4});s.op(59,{pin,uv,1});s.op(59,{pout,color,3});
- if(fragment){s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{ptr,0,sampled});s.op(59,{ptr,sampler,0});}
- else{auto uvptr=s.id();s.op(32,{pinpos,1,v4});s.op(32,{uvptr,3,v2});s.op(59,{pinpos,pos,1});s.op(59,{uvptr,uvout,3});}
- s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});auto tc=s.id();s.op(61,{v2,tc,uv});
+ auto varyType=colorVarying?v4:v2;s.op(32,{pin,1,varyType});s.op(32,{pout,3,v4});s.op(59,{pin,uv,1});s.op(59,{pout,color,3});
+ if(samples){s.op(25,{image,f,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{ptr,0,sampled});s.op(59,{ptr,sampler,0});}
+ else if(!fragment){auto uvptr=s.id();s.op(32,{pinpos,1,v4});s.op(32,{uvptr,3,varyType});s.op(59,{pinpos,pos,1});s.op(59,{uvptr,uvout,3});}
+ s.op(54,{voidType,main,0,fn});s.op(248,{s.id()});auto tc=s.id();s.op(61,{varyType,tc,uv});
  if(fragment){
-   auto tex=s.id(),value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});
+   auto value=tc;if(samples){auto tex=s.id();value=s.id();s.op(61,{sampled,tex,sampler});s.op(87,{v4,value,tex,tc});}
    if(math){
      auto loadUniform=[&](uint32_t idx){auto ptr=s.id(),v=s.id();s.op(65,{fvecPtr,ptr,funiform,idx});s.op(61,{v4,v,ptr});return v;};
      auto narrow=[&](uint32_t v){auto out=s.id();s.op(116,{v4,out,v});return out;};
@@ -150,12 +150,12 @@ bool texture_vertex(const Program& p){
  // pack F32 position into an internal vector, then four dot products consume
  // successive uniform rows and rotate the output mask. The fourth position
  // component comes from the xyz1 swizzle, not an uninitialized register.
- static bool repeated_matrix_flow(const Program& p){
+ static bool repeated_matrix_flow(const Program& p,bool color=false){
    if(p.primary.size()!=5)return false;
    if(p.primary.front()!=0xfa44070000000000ull||p.primary.back()!=0xfb275000a0200000ull)return false;
    auto mv=p.primary[1],pk=p.primary[2],dp=p.primary[3];
-   constexpr uint64_t mvAllowed=(31ull<<59)|(1ull<<55)|(1ull<<43)|(7ull<<40)|(15ull<<35)|(3ull<<32)|(3ull<<30)|(15ull<<24)|(63ull<<18)|(63ull<<6);
-   if((mv&~mvAllowed)||field(mv,59,5)!=7||field(mv,40,3)!=5||field(mv,35,4)!=4||
+   constexpr uint64_t mvAllowed=(31ull<<59)|(1ull<<55)|(1ull<<43)|(3ull<<44)|(7ull<<40)|(15ull<<35)|(3ull<<32)|(3ull<<30)|(15ull<<24)|(63ull<<18)|(63ull<<6);
+   if(field(mv,44,2)!=(color?1u:0u)||(mv&~mvAllowed)||field(mv,59,5)!=7||field(mv,40,3)!=5||field(mv,35,4)!=4||
       field(mv,32,2)!=1||field(mv,30,2)!=2||field(mv,24,4)!=3||
       field(mv,18,6)!=2||field(mv,6,6)!=2)return false;
    // VPCK F32 -> F32, 3 lanes from adjacent PA pairs into a GPI alias.
@@ -185,15 +185,18 @@ bool matrix_vertex(const Program& p){
  if(repeated_matrix_flow(p))return true;
  return p.primary==std::vector<uint64_t>{0xfa44070000000000ull,0x38800d2183080080ull,0x40c00d9caf818002ull,0x40c00dbcffb9860eull,0x18b18f80cf491104ull,0x18b18f80cf451102ull,0x18b18181c0011100ull,0x18b18181c042d101ull,0xfb275000a0200000ull};
 }
-static std::optional<AlphaTest> alpha_test_flow(const Program& p){
+static std::optional<AlphaTest> alpha_test_flow(const Program& p,bool vertexColor=false){
  // A nondependent 2-D F32 RGBA fetch supplies PA0..3. Decode
  // VTST subtraction into a predicate, conditional KILL, then FP32->FP16
  // pack back to PA0..1. No fixture shader substitution or ignored discard.
  std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
  std::array<uint8_t,32> query{};query[0]=1;query[1]=3;
- if(p.flags!=0x00180809u||p.minor<5||p.interface!=iface||p.samplerQuery!=query||p.texunits!=1||
-    p.parameters.size()!=1||p.parameters[0].category!=2||p.parameters[0].resource||p.parameters[0].arraySize!=1||
-    !p.secondary.empty()||p.primary.size()!=6)return {};
+ if(vertexColor){
+   iface[14]=0;iface[21]=0;iface[20]=0x0f;iface[22]=0xc0;iface[23]=0x0e;iface[28]=0x30;
+   if(p.flags!=0x00181009u||p.interface!=iface||p.samplerQuery!=std::array<uint8_t,32>{}||p.texunits||!p.parameters.empty()||p.defaultUniformWords)return {};
+ }else if(p.flags!=0x00180809u||p.interface!=iface||p.samplerQuery!=query||p.texunits!=1||
+    p.parameters.size()!=1||p.parameters[0].category!=2||p.parameters[0].resource||p.parameters[0].arraySize!=1)return {};
+ if(p.minor<5||!p.secondary.empty()||p.primary.size()!=6)return {};
  auto start=p.primary[0],test=p.primary[1],kill=p.primary[2],end=p.primary[3],phase=p.primary[4],pack=p.primary[5];
  // These control forms delimit the per-pixel test and final color phase.
  if(start!=0xfa44010000000000ull||phase!=0xfa44070000000000ull||end!=0xf804014000000000ull)return {};
@@ -219,6 +222,14 @@ static std::optional<AlphaTest> alpha_test_flow(const Program& p){
 // Validate a complete, bounded arithmetic dataflow over the actual PA/SA
 // and internal banks. Only recognized operations are lowered; parameter names
 // do not select an operation. Two half-word pairs form one RGBA value.
+bool color_fragment(const Program& p){return bool(alpha_test_flow(p,true));}
+bool color_matrix_vertex(const Program& p){
+ std::array<uint8_t,32> iface{};iface[0]=0xf7;iface[17]=0x10;iface[19]=8;iface[20]=7;
+ if(p.flags!=0x00190000u||p.parameters.size()!=3||p.interface!=iface||p.texunits||!p.secondary.empty()||!p.literals.empty()||p.defaultUniformWords!=16||p.defaultUniformBase||p.defaultContainerWords!=16)return false;
+ for(unsigned i=0;i<2;++i){const auto& a=p.parameters[i];if(a.category||a.type||a.components!=4||a.resource!=4*i||a.arraySize!=1)return false;}
+ const auto& m=p.parameters[2];if(m.category!=1||m.type||m.components!=4||m.container!=14||m.arraySize!=4||m.resource)return false;
+ return repeated_matrix_flow(p,true);
+}
 static std::optional<ColorMath> color_math_flow(const Program& p){
  if(p.flags!=0x00180805u&&p.flags!=0x00180809u)return {};
  std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
@@ -335,6 +346,8 @@ static std::vector<uint32_t> translate_impl(const Program& p){
    throw UsseContextUnsupported(UsseContext::secondary_program);
  }
  bool frag=p.flags&1;bool uv=texture_vertex(p);
+ if(color_matrix_vertex(p))return texture_shader(false,true,{},{},{},true,true);
+ if(auto alpha=alpha_test_flow(p,true))return texture_shader(true,false,alpha,{},{},false,true);
  if(matrix_vertex(p))return texture_shader(false,true);
  if(position3_vertex(p))return texture_shader(false,false,{},{},{},true);
  if(auto lanes=uniform_color_flow(p))return uniform_color_shader(*lanes);
