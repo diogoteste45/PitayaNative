@@ -441,7 +441,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
    }
  }
  // __sce_libcparam refers to a genuine SceProcessParam v5/v6 field.
- uint32_t libcParam=0;bool paramSeen=false,paramAmbiguous=false;
+ uint32_t libcParam=0,processParam=0;bool paramSeen=false,paramAmbiguous=false;
  auto mainRegionCount=modules.front().image.regions.size();
  auto insideMain=[&](uint32_t p,uint32_t size){
    for(size_t i=0;i<mainRegionCount;++i){const auto& region=result.image.regions[i];if(p>=region.base&&uint64_t(p)-region.base+size<=region.data.size())return true;}
@@ -453,13 +453,16 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
      auto& image=result.image;if(!insideMain(n.address,48))continue;
      auto size=image.read32(n.address),magic=image.read32(add(n.address,4)),version=image.read32(add(n.address,8));
      if(magic!=0x32505350u||!((version==5&&size==0x30)||(version==6&&size==0x34))||!insideMain(n.address,size))continue;
+     if(n.address&3u)continue;
+     if(processParam&&processParam!=n.address)paramAmbiguous=true;else processParam=n.address;
      auto address=image.read32(add(n.address,44));
      if(!address||(address&3u)||!insideMain(address,4))continue;
      auto libsize=image.read32(address);if(libsize<0x34||libsize>4096||!insideMain(address,libsize))continue;
      if(libcParam&&libcParam!=address)paramAmbiguous=true;else libcParam=address;
    }catch(const std::exception&){}
  }
- if(paramAmbiguous)libcParam=0;
+ if(paramAmbiguous){libcParam=0;processParam=0;}
+ result.processParamAddress=processParam;
  if(audit)audit->libcParamStatus=paramAmbiguous?"ambiguous":libcParam?"validated_main_process_param":paramSeen?"unsupported_or_invalid_layout":"main_export_absent";
  std::string firstError;
  for(size_t i=0;i<result.symbols.size();++i){auto& n=result.symbols[i];if(n.imported){try{

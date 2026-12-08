@@ -50,6 +50,7 @@ void Kernel::fill_stat(std::span<uint8_t> out,const std::filesystem::path& path)
 }
 int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  if(whence>2)return io_error(EINVAL);
+ if(id>=stdioBase&&id<stdioBase+3){std::lock_guard lk(guard);return io_error(stdioOpen[id-stdioBase]?ESPIPE:EBADF);}
  try{auto f=get(files,id);std::lock_guard g(f->lock);
    auto value=::lseek64(f->fd,offset,int(whence));return value<0?io_error(errno):value;
  }catch(...){return io_error(EBADF);}
@@ -70,6 +71,10 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     });
   };
   bind_lwmutex();
+  auto stdio=[this](unsigned stream)->int32_t{std::lock_guard lk(guard);return stdioOpen[stream]?int32_t(stdioBase+stream):io_error(EBADF);};
+  bind(0xC1727F59,"sceKernelGetStdin",0,[stdio](auto){return stdio(0);});
+  bind(0xE5AA625C,"sceKernelGetStdout",0,[stdio](auto){return stdio(1);});
+  bind(0xFA5E3ADA,"sceKernelGetStderr",0,[stdio](auto){return stdio(2);});
   // Only default options/attributes are supported. Nondefault modes fail explicitly.
   bind(0x0D76458E,"_sceKernelCreateSema",5,[this](auto a){if(a[1]||a[4])return unsupported;return int32_t(insert(semas,std::make_shared<Semaphore>(a[2],a[3])));});
   bind(0xE6B761D1,"sceKernelSignalSema",2,[this](auto a){return get(semas,a[0])->signal(a[1])?0:unsupported;});
@@ -108,25 +113,55 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   bind(0x83C0E2AF,"sceKernelWaitEventFlag",5,[=](auto a){return waitEvent(a,false);});
   bind(0xDAB1B1C8,"_sceKernelPollEventFlag",4,[=](auto a){return waitEvent(a,true);});
   bind(0x1FBB0FE1,"sceKernelPollEventFlag",4,[=](auto a){return waitEvent(a,true);});
-  bind(0x92667AE5,"_sceKernelCreateMutex",4,[this](auto a){
-    if(a[1]||a[2]||a[3])return unsupported;return int32_t(insert(mutexes,std::make_shared<Mutex>()));
+  auto createMutex=[this](auto a)->int32_t{
+    constexpr uint32_t recursive=2u;
+    if(a[1]&~recursive||a[2]>INT32_MAX||(!(a[1]&recursive)&&a[2]>1))return invalid;
+    if(a[3]&&getword(memory,a[3])!=4)return invalid;
+    if(a[0])guest_string(a[0]);
+    auto m=std::make_shared<Mutex>();m->attr=a[1];m->count=a[2];m->owner=a[2]?guestThreadId:0;
+    return int32_t(insert(mutexes,std::move(m)));
+  };
+  bind(0x92667AE5,"_sceKernelCreateMutex",4,createMutex);
+  bind(0xED53334A,"sceKernelCreateMutex",4,createMutex);
+  auto lockMutex=[this](auto a,bool poll)->int32_t{
+    std::shared_ptr<Mutex> m;try{m=get(mutexes,a[0]);}catch(...){return int32_t(0x80028141u);}
+    std::unique_lock lk(m->guard);
+    if(m->deleted)return int32_t(0x80028141u);
+    uint32_t n=a[1],tid=guestThreadId;
+    if(!n||n>INT32_MAX||(!(m->attr&2u)&&n!=1))return invalid;
+    if(m->count&&m->owner==tid){
+      if(!(m->attr&2u))return int32_t(0x80028142u);
+      if(n>uint32_t(INT32_MAX)-m->count)return int32_t(0x80028143u);
+      m->count+=n;return 0;
+    }
+    if(m->count&&poll)return int32_t(0x80028145u);
+    if(!poll){
+      uint32_t us=a[2]?getword(memory,a[2]):5000000;if(us>5000000)return invalid;
+      auto now=std::chrono::steady_clock::now();
+      ++m->waiters;
+      bool ok=m->cv.wait_for(lk,std::chrono::microseconds(us),[&]{return !m->count||m->deleted;});
+      --m->waiters;
+      if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
+      if(m->deleted)return int32_t(0x800281a2u);
+      if(!ok)return waitTimeout;
+    }
+    m->owner=tid;m->count=n;return 0;
+  };
+  bind(0x7FA945AD,"_sceKernelLockMutex",3,[lockMutex](auto a){return lockMutex(a,false);});
+  bind(0x1D8D7945,"sceKernelLockMutex",3,[lockMutex](auto a){return lockMutex(a,false);});
+  bind(0x72FC1F54,"sceKernelTryLockMutex",2,[lockMutex](auto a){return lockMutex(a,true);});
+  bind(0x1A372EC8,"sceKernelUnlockMutex",2,[this](auto a)->int32_t{
+    std::shared_ptr<Mutex> m;try{m=get(mutexes,a[0]);}catch(...){return int32_t(0x80028141u);}
+    std::lock_guard lk(m->guard);if(m->deleted)return int32_t(0x80028141u);
+    if(!a[1]||a[1]>INT32_MAX)return invalid;
+    if(!m->count||m->owner!=guestThreadId)return int32_t(0x80028146u);
+    if(a[1]>m->count)return int32_t(0x80028144u);
+    m->count-=a[1];if(!m->count){m->owner=0;m->cv.notify_one();}return 0;
   });
-  bind(0x7FA945AD,"_sceKernelLockMutex",3,[this](auto a){
-    if(a[1]!=1)return invalid;auto m=get(mutexes,a[0]);std::unique_lock lk(m->guard);
-    if(m->locked&&m->owner==std::this_thread::get_id())return int32_t(0x80028142u);
-    uint32_t us=a[2]?getword(memory,a[2]):5000000;if(us>5000000)return invalid;
-    auto now=std::chrono::steady_clock::now();
-    bool ok=m->cv.wait_for(lk,std::chrono::microseconds(us),[&]{return !m->locked||m->deleted;});
-    if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
-    if(m->deleted)return int32_t(0x800281a2u);
-    if(!ok)return waitTimeout;m->locked=true;m->owner=std::this_thread::get_id();return 0;
-  });
-  bind(0x1A372EC8,"sceKernelUnlockMutex",2,[this](auto a){
-    if(a[1]!=1)return unsupported;auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);
-    if(!m->locked||m->owner!=std::this_thread::get_id())return int32_t(0x80028146u);m->locked=false;m->owner={};m->cv.notify_one();return 0;
-  });
-  bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a){
-    auto m=get(mutexes,a[0]);std::lock_guard lk(m->guard);if(m->locked)return unsupported;m->deleted=true;m->cv.notify_all();return remove(mutexes,a[0]);
+  bind(0xCB78710D,"sceKernelDeleteMutex",1,[this](auto a)->int32_t{
+    std::shared_ptr<Mutex> m;try{m=get(mutexes,a[0]);}catch(...){return int32_t(0x80028141u);}
+    {std::lock_guard lk(m->guard);if(m->deleted)return int32_t(0x80028141u);m->deleted=true;m->cv.notify_all();}
+    return remove(mutexes,a[0]);
   });
   bind(0xF51523CB,"_sceDisplaySetFrameBuf",3,[this](auto a)->int32_t{
     if(a[1]!=1)return int32_t(0x80290006u); // next-frame mode only
@@ -196,6 +231,11 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     uint32_t addr;try{addr=memory.allocate(a[2],align);}catch(const std::bad_alloc&){return int32_t(0x8002710Bu);}
     try{return int32_t(insert(blocks,std::make_shared<MemBlock>(MemBlock{addr,a[2],a[1]})));}catch(...){memory.release(addr);throw;}
   });
+  bind(0xA33B99D1,"sceKernelFindMemBlockByAddr",2,[this](auto a)->int32_t{
+    std::lock_guard g(guard);
+    for(auto& [id,b]:blocks)if(a[0]>=b->address&&uint64_t(a[0])-b->address<b->size&&uint64_t(a[0])-b->address+a[1]<=b->size)return int32_t(id);
+    return unknownUid;
+  });
   bind(0xB8EF5818,"sceKernelGetMemBlockBase",2,[this](auto a)->int32_t{
     std::lock_guard g(guard);auto it=blocks.find(a[0]);if(it==blocks.end())return unknownUid;
     if(!a[1])return invalid;putword(memory,a[1],it->second->address);return 0;
@@ -222,7 +262,9 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
   };
   bind(0xCC67B6FD,"_sceIoOpen",3,open);bind(0x6C60AC61,"sceIoOpen",3,open);
   auto read=[this](auto a)->int32_t{
-    if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+    if(a[2]>16*1024*1024)return io_error(EINVAL);
+    if(a[0]>=stdioBase&&a[0]<stdioBase+3){std::lock_guard lk(guard);if(a[0]!=stdioBase||!stdioOpen[0])return io_error(EBADF);if(a[2])memory.view(a[1],a[2]);return 0;} // detached guest stdin is EOF
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
     auto dest=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::read(f->fd,dest.data(),dest.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0xFDB32293,"sceIoRead",3,read);bind(0x713523E1,"sceIoRead2",3,read);
@@ -263,14 +305,32 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(!S_ISREG(st.st_mode))return io_error(EINVAL);
     fill_host_stat(out,st);return 0;
   });
-  auto write=[this](auto a)->int32_t{
-    if(a[2]>16*1024*1024)return io_error(EINVAL);std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
+  auto write=[this,logger](auto a)->int32_t{
+    if(a[2]>16*1024*1024)return io_error(EINVAL);
+    if(a[0]>=stdioBase&&a[0]<stdioBase+3){
+      unsigned stream=a[0]-stdioBase;if(!stream)return io_error(EBADF);
+      std::string preview;
+      {std::lock_guard lk(guard);if(!stdioOpen[stream])return io_error(EBADF);if(!a[2])return 0;
+       auto src=memory.view(a[1],a[2]);auto& out=stdioOutput[stream-1];
+       constexpr size_t maxHistory=65536;size_t n=std::min(src.size(),maxHistory);
+       if(out.size()+n>maxHistory)out.erase(0,out.size()+n-maxHistory);
+       out.append(reinterpret_cast<const char*>(src.data()+src.size()-n),n);
+       if(logger){size_t count=std::min<size_t>(src.size(),1024);preview.reserve(count);for(size_t i=0;i<count;++i){auto c=src[i];preview.push_back(c>=32&&c<127?char(c):' ');}}
+      }
+      if(logger&&!preview.empty())logger(std::string(stream==1?"[GUEST stdout] ":"[GUEST stderr] ")+preview);
+      return int32_t(a[2]);
+    }
+    std::shared_ptr<File> f;try{f=get(files,a[0]);}catch(...){return io_error(EBADF);}
     auto src=memory.view(a[1],a[2]);std::lock_guard lk(f->lock);auto n=::write(f->fd,src.data(),src.size());return n<0?io_error(errno):int32_t(n);
   };
   bind(0x34EFD876,"sceIoWrite",3,write);bind(0x11FED231,"sceIoWrite2",3,write);
   bind(0x49252B9B,"sceIoLseek32",3,[this](auto a)->int32_t{auto n=seek(a[0],int32_t(a[1]),a[2]);return n>INT32_MAX?io_error(EOVERFLOW):int32_t(n);});
-  bind(0xC70B8886,"sceIoClose",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
-  bind(0xF5C6F098,"sceIoClose2",1,[this](auto a){return remove(files,a[0])?io_error(EBADF):0;});
+  auto close=[this](auto a)->int32_t{
+    if(a[0]>=stdioBase&&a[0]<stdioBase+3){std::lock_guard lk(guard);auto& open=stdioOpen[a[0]-stdioBase];if(!open)return io_error(EBADF);open=false;return 0;}
+    return remove(files,a[0])?io_error(EBADF):0;
+  };
+  bind(0xC70B8886,"sceIoClose",1,close);
+  bind(0xF5C6F098,"sceIoClose2",1,close);
   auto dopen=[this](auto a)->int32_t{
     if(!filesystem)return io_error(EINVAL);auto dir=std::make_shared<Directory>();auto guest=guest_string(a[0]);
     if(filesystem->external_app()&&filesystem->is_app(guest)){
@@ -346,11 +406,99 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     write_le(memory.view(a[0],8),0,uint64_t(now+62135596800000000LL),8);return 0;
   });
+  // Public RTC aliases, Gregorian date conversion without host struct layout.
+  bind(0x23F79274,"sceRtcGetCurrentTick",1,[this](auto a)->int32_t{
+    auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    write_le(memory.view(a[0],8),0,uint64_t(now+62135596800000000LL),8);return 0;
+  });
+  bind(0x811313B3,"sceRtcGetTickResolution",0,[](auto){return 1000000;});
+  auto rtcDate=[this](uint32_t ptr,int64_t sec,uint32_t us)->int32_t{
+    if(sec< -62135596800LL||sec>253402300799LL||us>=1000000)return invalid;
+    std::time_t t=std::time_t(sec);if(int64_t(t)!=sec)return invalid;
+    std::tm tm{};if(!gmtime_r(&t,&tm))return invalid;
+    auto out=memory.view(ptr,16);date(out,0,t);write_le(out,12,us,4);return 0;
+  };
+  bind(0x70FDE8F1,"sceRtcGetCurrentClock",2,[rtcDate](auto a)->int32_t{
+    auto tz=int32_t(a[1]);if(tz< -1440||tz>1440)return invalid;
+    auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return rtcDate(a[0],us/1000000+int64_t(tz)*60,uint32_t(us%1000000));
+  });
+  bind(0xA6C36B6A,"sceRtcSetTime64_t",4,[rtcDate](auto a)->int32_t{
+    uint64_t sec=uint64_t(a[2])|(uint64_t(a[3])<<32);if(sec>253402300799ULL)return invalid;
+    return rtcDate(a[0],int64_t(sec),0);
+  });
+  bind(0xC995DE02,"sceRtcGetTime64_t",2,[this](auto a)->int32_t{
+    auto in=memory.view(a[0],16);auto u16=[&](unsigned i){return unsigned(in[i])|(unsigned(in[i+1])<<8);};
+    using namespace std::chrono;
+    auto y=u16(0),m=u16(2),d=u16(4),h=u16(6),min=u16(8),s=u16(10);
+    if(y<1||y>9999||h>23||min>59||s>59||getword(memory,a[0]+12)>=1000000)return invalid;
+    year_month_day ymd{year(int(y)),month(m),day(d)};if(!ymd.ok())return invalid;
+    auto sec=duration_cast<seconds>(sys_days(ymd).time_since_epoch()).count()+h*3600+min*60+s;
+    if(sec<0)return invalid;
+    write_le(memory.view(a[1],8),0,uint64_t(sec),8);return 0;
+  });
+  bind(0x0039BE45,"sceKernelLibcTime",1,[this](auto a)->int32_t{
+    auto t=std::time(nullptr);if(t<0||uint64_t(t)>UINT32_MAX)return -1;
+    if(a[0])putword(memory,a[0],uint32_t(t));return int32_t(uint32_t(t));
+  });
+  bind(0x4B879059,"sceKernelLibcGettimeofday",2,[this](auto a)->int32_t{
+    auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if(us<0||us/1000000>INT32_MAX)return invalid;
+    // UTC guest policy; validate both outputs before writing.
+    if(a[0])memory.view(a[0],8);if(a[1])memory.view(a[1],8);
+    if(a[0]){auto b=memory.view(a[0],8);write_le(b,0,uint32_t(us/1000000),4);write_le(b,4,uint32_t(us%1000000),4);}
+    if(a[1]){auto b=memory.view(a[1],8);std::fill(b.begin(),b.end(),0);}
+    return 0;
+  });
+  // The guest's tm layout is nine signed 32-bit words. Do not copy a
+  // platform struct tm (which may contain host pointers and extra fields).
+  auto putTm=[](std::span<uint8_t> out,const std::tm& t){
+    int values[]={t.tm_sec,t.tm_min,t.tm_hour,t.tm_mday,t.tm_mon,t.tm_year,t.tm_wday,t.tm_yday,t.tm_isdst};
+    for(unsigned i=0;i<9;++i)write_le(out,i*4,uint32_t(values[i]),4);
+  };
+  auto breakdown=[this,putTm](auto a)->int32_t{
+    if(!a[0]||!a[1])return 0;
+    uint32_t secs=getword(memory,a[0]);std::time_t stamp=std::time_t(secs);
+    if(uint64_t(stamp)!=secs)return 0;
+    std::tm t{};if(!gmtime_r(&stamp,&t))return 0;
+    putTm(memory.view(a[1],36),t);return int32_t(a[1]);
+  };
+  bind(0xBCA437CD,"sceKernelLibcGmtime_r",2,breakdown);
+  // Local guest timezone is UTC, consistent with gettimeofday.
+  bind(0x94F041ED,"sceKernelLibcLocaltime_r",2,breakdown);
+  bind(0x890BDC39,"sceKernelLibcMktime",3,[this,putTm](auto a)->int32_t{
+    if(!a[0])return invalid;
+    auto bytes=memory.view(a[0],36);
+    auto get=[&](unsigned i){uint32_t v=0;for(unsigned j=0;j<4;++j)v|=uint32_t(bytes[i*4+j])<<(8*j);return int64_t(int32_t(v));};
+    auto y=get(5),m=get(4);bool absoluteYear=y>=1900;
+    if(!absoluteYear)y+=1900;
+    if(y<1||y>9999||m< -120000||m>120000)return invalid;
+    int64_t monthIndex=y*12+m,year0=monthIndex/12,month0=monthIndex%12;
+    if(month0<0){month0+=12;--year0;}if(year0<1||year0>9999)return invalid;
+    using namespace std::chrono;
+    auto base=duration_cast<seconds>(sys_days(year(int(year0))/month(unsigned(month0+1))/day(1)).time_since_epoch()).count();
+    int64_t secs=base+(get(3)-1)*86400+get(2)*3600+get(1)*60+get(0);
+    if(secs<0||uint64_t(secs)>UINT32_MAX)return invalid;
+    std::time_t stamp=std::time_t(secs);if(int64_t(stamp)!=secs)return invalid;
+    std::tm out{};if(!gmtime_r(&stamp,&out))return invalid;
+    if(a[1])memory.view(a[1],4);if(a[2])memory.view(a[2],8);
+    if(absoluteYear)out.tm_year+=1900;putTm(bytes,out);
+    if(a[1])putword(memory,a[1],uint32_t(secs));
+    if(a[2])write_le(memory.view(a[2],8),0,uint64_t(secs),8);
+    return 0;
+  });
   auto copy=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]),src=memory.view(a[1],a[2]);std::memmove(dst.data(),src.data(),src.size());return int32_t(a[0]);};
   auto set=[this](auto a)->int32_t{if(a[2]>16*1024*1024)return invalid;auto dst=memory.view(a[0],a[2]);std::fill(dst.begin(),dst.end(),uint8_t(a[1]));return int32_t(a[0]);};
   auto absolute=[](auto a)->int32_t{return int32_t(a[0]&0x80000000u?0u-a[0]:a[0]);};
   bind(0x8E5A06C5,"abs",1,absolute);bind(0xBCEA304B,"labs",1,absolute);
   bind(0x7205BFDB,"memcpy",3,copy);bind(0x14E9DBD7,"sceClibMemcpy",3,copy);bind(0x736753C8,"sceClibMemmove",3,copy);
+  bind(0x2E3B02A1,"sceClibMemcpy_safe",3,copy);
+  bind(0xC458D60A,"sceClibStrncpy",3,[this](auto a)->int32_t{
+    if(a[2]>16*1024*1024)return invalid;if(!a[2])return int32_t(a[0]);
+    auto dst=memory.view(a[0],a[2]);std::vector<uint8_t> tmp(a[2],0);
+    for(uint32_t i=0;i<a[2];++i){if(uint64_t(a[1])+i>UINT32_MAX)return invalid;auto c=memory.view(a[1]+i,1)[0];if(!c)break;tmp[i]=c;}
+    std::copy(tmp.begin(),tmp.end(),dst.begin());return int32_t(a[0]);
+  });
   // Bounded guest implementation of memcpy_s; no host pointer exposure.
   bind(0x64B34449,"memcpy_s",4,[this](auto a)->int32_t{
     auto d=a[0],capacity=a[1],s=a[2],n=a[3];

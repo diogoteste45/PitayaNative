@@ -8,7 +8,7 @@
 namespace pitaya::hle {
 // Prototype subset of user-mode NIDs, not a complete Vita kernel ABI.
 class Kernel {
-  struct Mutex {std::mutex guard;std::condition_variable cv;std::thread::id owner;bool locked=false,deleted=false;};
+  struct Mutex {std::mutex guard;std::condition_variable cv;uint32_t attr=0,owner=0,count=0,waiters=0;bool deleted=false;};
   struct LwMutex {std::condition_variable cv;uint32_t uid,work,attr,owner,count,waiters=0;bool deleted=false;};
   struct LwWaiter {uint32_t thread;bool signaled=false;};
   struct LwCond {std::condition_variable cv;uint32_t uid,work,attr;std::shared_ptr<LwMutex> mutex;std::vector<std::shared_ptr<LwWaiter>> waiting;bool deleted=false;};
@@ -24,6 +24,9 @@ class Kernel {
   std::map<std::thread::id,uint32_t> errnoSlots;
   uint32_t errno_slot();
   std::mutex guard;uint32_t next=1;
+  static constexpr uint32_t stdioBase=0x7fff0000u;
+  std::array<bool,3> stdioOpen{true,true,true};
+  std::array<std::string,2> stdioOutput;
   std::unordered_map<uint32_t,std::shared_ptr<Semaphore>> semas;
   std::unordered_map<uint32_t,std::shared_ptr<Event>> events;
   std::unordered_map<uint32_t,std::shared_ptr<Mutex>> mutexes;
@@ -35,7 +38,7 @@ class Kernel {
   void fill_stat(std::span<uint8_t> out,const std::filesystem::path& path);
   std::string guest_string(uint32_t address);
   template<class T> uint32_t insert(std::unordered_map<uint32_t,std::shared_ptr<T>>& map,std::shared_ptr<T> value){
-    std::lock_guard lk(guard);if(next>=0x7fffffffu||map.size()>=4096)throw std::runtime_error("handle limit");auto id=next++;map.emplace(id,std::move(value));return id;
+    std::lock_guard lk(guard);if(next>=stdioBase||map.size()>=4096)throw std::runtime_error("handle limit");auto id=next++;map.emplace(id,std::move(value));return id;
   }
   template<class T> std::shared_ptr<T> get(std::unordered_map<uint32_t,std::shared_ptr<T>>& map,uint32_t id){
     std::lock_guard lk(guard);auto it=map.find(id);if(it==map.end())throw std::runtime_error("invalid handle");return it->second;
@@ -53,6 +56,7 @@ public:
   struct TouchPoint {uint8_t id,force;uint16_t x,y;};
   struct TouchPanel {std::mutex guard;bool sampling=false;std::vector<TouchPoint> points;};
   std::array<TouchPanel,2> touch;
+  std::string stdio_snapshot(unsigned stream){std::lock_guard lk(guard);return stream==1||stream==2?stdioOutput[stream-1]:std::string{};}
   void clear_thread_errno();
   void set_touch(unsigned port,std::span<const TouchPoint> points);
   Display display;

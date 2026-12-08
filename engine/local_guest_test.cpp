@@ -31,8 +31,38 @@ int main(){
  // SUB pc,lr,#0 versus privileged SUBS pc,lr,#0.
  m.image.regions.push_back({0xe200,5,{0x00,0xf0,0x4e,0xe2}});
  m.image.regions.push_back({0xe300,5,{0x00,0xf0,0x5e,0xe2}});
+ // Independent A32 and T32 exclusive sequences and T16 high ADD.
+ m.image.regions.push_back({0xe400,5,{0x9f,0x1f,0x90,0xe1,0x01,0x10,0x81,0xe2,0x91,0x2f,0x80,0xe1,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ m.image.regions.push_back({0xe500,5,{0x9f,0x1f,0x90,0xe1,0x1f,0xf0,0x7f,0xf5,0x91,0x2f,0x80,0xe1,0x02,0x00,0xa0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ m.image.regions.push_back({0xe600,5,{0x50,0xe8,0x00,0x1f,0x01,0x31,0x40,0xe8,0x00,0x12,0x10,0x46,0x70,0x47}});
+ m.image.regions.push_back({0xe702,5,{0x79,0x44,0x08,0x46,0x70,0x47}});
+ // T32 STRD r1,r3,[r0,#4]!; LDRD r2,r4,[r0],#8; BX LR.
+ m.image.regions.push_back({0xe800,5,{0xe0,0xe9,0x01,0x13,0xf0,0xe8,0x02,0x24,0x70,0x47}});
+ // A32 STRD r2,r3,[r0,#4]; LDRD r4,r5,[r0,#4]; BX LR.
+ m.image.regions.push_back({0xe900,5,{0xf4,0x20,0xc0,0xe1,0xd4,0x40,0xc0,0xe1,0x1e,0xff,0x2f,0xe1}});
+ // A32 STRD r2,r3,[r0,r1]; LDRD r4,r5,[r0,r1]; BX LR.
+ m.image.regions.push_back({0xea00,5,{0xf1,0x20,0x80,0xe1,0xd1,0x40,0x80,0xe1,0x1e,0xff,0x2f,0xe1}});
+ // T32 STRD r1,r3,[r0,#4]; LDRD r2,r4,[r0,#4]; BX LR.
+ m.image.regions.push_back({0xeb00,5,{0xc0,0xe9,0x01,0x13,0xd0,0xe9,0x01,0x24,0x70,0x47}});
+ // T16 extend and reverse instructions; independent entry for each.
+ m.image.regions.push_back({0xec00,5,{0xc0,0xb2,0x70,0x47,0x80,0xb2,0x70,0x47,0x40,0xb2,0x70,0x47,0x00,0xb2,0x70,0x47,0x00,0xba,0x70,0x47,0x40,0xba,0x70,0x47,0xc0,0xba,0x70,0x47}});
+ // A32 UXTB r0,r0,ROR #8; BX LR.
+ m.image.regions.push_back({0xed00,5,{0x70,0x04,0xef,0xe6,0x1e,0xff,0x2f,0xe1}});
+ // T16 LSLS #1, LSRS #32, ASRS #32, RORS r0,r1, ADCS r0,r1.
+ m.image.regions.push_back({0xee00,5,{0x40,0x00,0x70,0x47,0x00,0x08,0x70,0x47,0x00,0x10,0x70,0x47,0xc8,0x41,0x70,0x47,0x48,0x41,0x70,0x47}});
+ // Original synthetic main process parameter v5 with a distinct libc block.
+ {std::vector<uint8_t> data(128);auto put=[&](unsigned off,uint32_t v){for(unsigned i=0;i<4;++i)data[off+i]=uint8_t(v>>(8*i));};
+ put(0,0x30);put(4,0x32505350);put(8,5);put(44,0xf040);put(64,0x34);
+ m.image.regions.push_back({0xf000,6,std::move(data)});
+ m.symbols.push_back({0,0x70fba1e7,0xf000,false,true});}
+ // T32 STR r1,[r0,#-4]!; LDR r2,[r0],#4; BX LR.
+ m.image.regions.push_back({0x11000,5,{0x40,0xf8,0x04,0x1d,0x50,0xf8,0x04,0x2b,0x70,0x47}});
+ // A32 STMIA r0!,{r1,r2}; LDMDB r0!,{r3,r4}; BX LR.
+ m.image.regions.push_back({0x11100,5,{0x06,0x00,0xa0,0xe8,0x18,0x00,0x30,0xe9,0x1e,0xff,0x2f,0xe1}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
+ m.image.regions.push_back({0x11200,5,{0,0,0,0}});
+ m.symbols.push_back({0x5e8d0e22,0x0c8a38e1,0x11200,true,false});
  m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
  Nid guard{0xcae9ace6,0x93b8aa67,0xc000,true,true};guard.dataRefsValid=true;guard.dataRefs={{0xc000,2,0}};m.symbols.push_back(guard);
  m.image.regions.push_back({0xd000,6,std::vector<uint8_t>(4)});
@@ -60,6 +90,40 @@ int main(){
  if(!run(0x9001,0,9)||!run(0xa001,0,11)||!run(0xa001,0,22,0,1)||!run(0xb001,-9,0,0xb001))return 17;
  if(!run(0xe000,0,0,0,0)||!run(0xe000,0,4,0,5)||!run(0xe200,0,7,0,7)||!run(0xe300,-7,0,0xe300))return 22;
  {uint32_t regs[16]{},flags=0;regs[0]=1;regs[14]=0xffffffffu;if(b.execute(regs,&flags,64,0xe100)||regs[0]!=0xffffffffu||(flags&0xf0000000u)!=0x80000000u)return 23;}
+ auto exclusiveData=b.kernel.memory.allocate(4,4);
+ auto cell=b.kernel.memory.view(exclusiveData,4);cell[0]=10;
+ if(!run(0xe400,0,0,0,exclusiveData)||readWord(exclusiveData)!=11)return 28;
+ if(!run(0xe500,0,1,0,exclusiveData)||readWord(exclusiveData)!=11)return 29;
+ if(!run(0xe601,0,0,0,exclusiveData)||readWord(exclusiveData)!=12)return 30;
+ if(!run(0xe400,-2,exclusiveData+1,0xe400,exclusiveData+1))return 31;
+ if(!run(0xe703,0,0xe706))return 32;
+ if(!run(0xec01,0,0x80,0,0x1234ff80)||!run(0xec05,0,0xff80,0,0x1234ff80)||!run(0xec09,0,0xffffff80,0,0x1234ff80)||!run(0xec0d,0,0xffffff80,0,0x1234ff80))return 38;
+ if(!run(0xec11,0,0x78563412,0,0x12345678)||!run(0xec15,0,0x34127856,0,0x12345678)||!run(0xec19,0,0xffff8034,0,0x12343480)||!run(0xed00,0,0x56,0,0x12345678))return 39;
+ {auto checkShift=[&](uint32_t start,uint32_t x,uint32_t y,uint32_t initial,uint32_t expected,uint32_t flagsExpected){uint32_t regs[16]{},flags=initial;regs[0]=x;regs[1]=y;regs[14]=0xffffffffu;return !b.execute(regs,&flags,64,start)&&regs[0]==expected&&(flags&0xf0000000u)==flagsExpected;};
+ if(!checkShift(0xee01,0x80000000,0,0,0,0x60000000)||!checkShift(0xee05,0x80000000,0,0,0,0x60000000)||!checkShift(0xee09,0x80000000,0,0,0xffffffffu,0xa0000000))return 40;
+ if(!checkShift(0xee0d,0x80000001,32,0,0x80000001,0xa0000000)||!checkShift(0xee11,0xffffffffu,0,0x20000000,0,0x60000000))return 41;}
+ {auto ptr=b.kernel.memory.allocate(16,4);uint32_t regs[16]{},flags=0x20000000;regs[0]=ptr+4;regs[1]=0x12345678;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,64,0x11001)||regs[0]!=ptr+4||regs[2]!=regs[1]||readWord(ptr)!=regs[1]||flags!=0x20000000)return 54;
+ regs[0]=ptr;regs[1]=0x12345678;regs[2]=0xaabbccdd;
+ if(b.execute(regs,&flags,64,0x11100)||regs[0]!=ptr||regs[3]!=regs[1]||regs[4]!=regs[2]||readWord(ptr+4)!=regs[2])return 55;}
+ {uint32_t regs[16]{},flags=0;regs[14]=0xffffffffu;
+ auto status=b.execute(regs,&flags,64,0x11200);
+ if(status!=2||!Bridge::initializer_completed(status,regs[0]))return 56;
+ regs[0]=3;status=b.execute(regs,&flags,64,0x11200);
+ if(status!=2||Bridge::initializer_completed(status,regs[0])||Bridge::initializer_completed(1,0))return 57;
+ if(b.execute(regs,&flags,64,0x5000)!=-6||Bridge::initializer_completed(2,0))return 58;}
+ // Doubleword accesses preserve register ordering, flags and writeback.
+ {auto ptr=b.kernel.memory.allocate(24,8);uint32_t regs[16]{},flags=0x60000000;
+ regs[0]=ptr;regs[1]=0x12345678;regs[3]=0x89abcdef;regs[14]=0xffffffffu;
+ if(b.execute(regs,&flags,64,0xe801)||regs[0]!=ptr+12||regs[2]!=0x12345678||regs[4]!=0x89abcdef||readWord(ptr+4)!=regs[2]||readWord(ptr+8)!=regs[4]||flags!=0x60000000)return 33;
+ regs[0]=ptr;regs[2]=0x76543210;regs[3]=0xfedcba98;
+ if(b.execute(regs,&flags,64,0xe900)||regs[0]!=ptr||regs[4]!=regs[2]||regs[5]!=regs[3])return 34;
+ regs[0]=ptr;regs[1]=8;
+ if(b.execute(regs,&flags,64,0xea00)||regs[0]!=ptr||regs[4]!=regs[2]||regs[5]!=regs[3]||readWord(ptr+8)!=regs[2])return 36;
+ regs[0]=ptr;regs[1]=0x11223344;regs[3]=0xaabbccdd;
+ if(b.execute(regs,&flags,64,0xeb01)||regs[0]!=ptr||regs[2]!=regs[1]||regs[4]!=regs[3])return 37;
+ regs[0]=ptr+1;auto before=readWord(ptr+4);
+ if(b.execute(regs,&flags,64,0xe801)!=-2||regs[0]!=ptr+1||readWord(ptr+4)!=before)return 35;}
  // The fifth public LwMutex argument lives at guest SP, not in R0-R3.
  {auto work=b.kernel.memory.allocate(32,8),name=b.kernel.memory.allocate(8,4),opt=b.kernel.memory.allocate(4,4),stack=b.kernel.memory.allocate(8,8);
  auto nameBytes=b.kernel.memory.view(name,2);nameBytes[0]='m';nameBytes[1]=0;
@@ -71,6 +135,35 @@ int main(){
  {uint32_t regs[16]{};auto invoke=[&](uint32_t lib,uint32_t nid){return Bridge::call(&b,lib,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
  if(invoke(0x859a24b1,0x9dcb4b7a)||regs[0]!=Bridge::guestProcessId||!Bridge::direct_import_status(0x9dcb4b7a))return 26;
  Bridge::currentThread=9;bool ok=!invoke(0x859a24b1,0x9dcb4b7a)&&regs[0]==Bridge::guestProcessId&&!invoke(0,0xcd248267)&&regs[0]==Bridge::guestProcessId;Bridge::currentThread=1;if(!ok)return 27;}
+ // Process parameter must be the main block, not its nested libc pointer.
+ {uint32_t regs[16]{};if(guest.module.processParamAddress!=0xf000||b.processParamAddress!=0xf000)return 47;
+ if(Bridge::call(&b,0x2dd91812,0x2be3e066,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0]!=0xf000||readWord(regs[0]+4)!=0x32505350||readWord(regs[0]+44)!=0xf040)return 48;
+ auto saved=b.processParamAddress;b.processParamAddress=0;
+ if(Bridge::call(&b,0x2dd91812,0x2be3e066,regs,guest.memory.data(),guest.base,guest.memory.size())||regs[0])return 49;
+ b.processParamAddress=saved;}
+ {uint32_t regs[16]{};if(Bridge::call(&b,0x2dd91812,0x9e45da09,regs,guest.memory.data(),guest.base,guest.memory.size()))return 50;}
+ // Fios list query with six AAPCS words; identity resolve with seven.
+ {auto stack=b.kernel.memory.allocate(16,4),count=b.kernel.memory.allocate(4,4),ids=b.kernel.memory.allocate(8,4),in=b.kernel.memory.allocate(32,4),out=b.kernel.memory.allocate(32,4);
+ auto put=[&](uint32_t at,uint32_t v){auto bytes=b.kernel.memory.view(at,4);for(unsigned i=0;i<4;++i)bytes[i]=uint8_t(v>>(8*i));};
+ auto callFios=[&](uint32_t nid,uint32_t* regs){return Bridge::call(&b,0xc2ed82d7,nid,regs,guest.memory.data(),guest.base,guest.memory.size());};
+ uint32_t regs[16]{};regs[0]=Bridge::guestProcessId;regs[2]=127;regs[3]=ids;regs[13]=stack;put(stack,2);put(stack+4,count);put(count,77);put(ids,0x12345678);
+ if(callFios(0x1dd808d1,regs)||regs[0]||readWord(count)||readWord(ids)!=0x12345678)return 42;
+ regs[0]=Bridge::guestProcessId+1;put(count,77);
+ if(callFios(0x1dd808d1,regs)||!regs[0]||readWord(count)!=77)return 43;
+ regs[0]=Bridge::guestProcessId;regs[3]=0;put(stack,0);put(stack+4,count);
+ if(callFios(0x1dd808d1,regs)||regs[0]||readWord(count))return 44;
+ const char path[]="app0:/test.bin";auto input=b.kernel.memory.view(in,sizeof(path));std::copy_n(path,sizeof(path),input.begin());
+ regs[0]=Bridge::guestProcessId;regs[1]=0;regs[2]=in;regs[3]=out;put(stack,32);put(stack+4,0);put(stack+8,127);
+ if(callFios(0x61c4aac4,regs)||regs[0]||!std::equal(input.begin(),input.end(),b.kernel.memory.view(out,sizeof(path)).begin()))return 45;
+ regs[0]=Bridge::guestProcessId;put(stack,2);put(out,0xabcdef01);
+ if(callFios(0x61c4aac4,regs)||!regs[0]||readWord(out)!=0xabcdef01)return 46;
+ }
+ // A pending signal is consumed once, timeout is written back, and
+ // current priority is reported without pretending to schedule host threads.
+ {std::array<uint32_t,12> args{};args[0]=1;if(b.thread_call(0xD4C367B2,args)||!b.thread_call(0xD4C367B2,args))return 51;
+ auto us=b.kernel.memory.allocate(4,4);auto p=b.kernel.memory.view(us,4);std::fill(p.begin(),p.end(),0);
+ args={};args[2]=us;if(b.thread_call(0xADCA94E5,args)||b.thread_call(0xADCA94E5,args)!=int32_t(0x80028005u)||readWord(us))return 52;
+ if(b.thread_call(0xC53A9848,args)!=96)return 53;}
  // Two bridge-managed threads get independent initialized ABI TLS and kernel TLS slots.
  std::array<uint32_t,12> args{};args[1]=0x8000;args[2]=64;args[3]=4096;
  auto t1=b.thread_call(0xC5C11EE7,args),t2=b.thread_call(0xC5C11EE7,args);if(t1<2||t2<2||t1==t2)return 8;

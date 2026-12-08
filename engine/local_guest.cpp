@@ -1,4 +1,6 @@
 #include "local_guest.hpp"
+#include "pair_transfer.hpp"
+#include "thumb_indexed.hpp"
 #include <capstone/capstone.h>
 #include <capstone/arm.h>
 #include <algorithm>
@@ -38,7 +40,7 @@ uint64_t LocalGuest::covered_main_bytes(){
 namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){localTls=p;}}
 void LocalGuest::attach(Bridge& bridge){
  if(module.stackGuardAddress){std::random_device rng;uint32_t value=(uint32_t(rng())&0xffffff00u)|0x100u;auto offset=module.stackGuardAddress-base;for(unsigned i=0;i<4;++i)memory.at(offset+i)=uint8_t(value>>(8*i));}
- bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;
+ bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;bridge.processParamAddress=module.processParamAddress;
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
 namespace {
@@ -73,8 +75,14 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  auto sub=[&](uint32_t a,uint32_t b,bool update){uint32_t x=a-b;if(update){nz(x);c=a>=b;v=(((a^b)&(a^x))>>31)!=0;}return x;};
  auto cond=[&](arm_cc cc){switch(cc){case ARM_CC_AL:return true;case ARM_CC_EQ:return z;case ARM_CC_NE:return !z;case ARM_CC_HS:return c;case ARM_CC_LO:return !c;case ARM_CC_MI:return n;case ARM_CC_PL:return !n;case ARM_CC_VS:return v;case ARM_CC_VC:return !v;case ARM_CC_HI:return c&&!z;case ARM_CC_LS:return !c||z;case ARM_CC_GE:return n==v;case ARM_CC_LT:return n!=v;case ARM_CC_GT:return !z&&n==v;case ARM_CC_LE:return z||n!=v;default:throw Unsupported{};}};
  auto checked=[&](uint32_t addr,unsigned width){if(addr<base||uint64_t(addr)-base+width>size)throw MemoryFault{};return mem+(addr-base);};
- auto read=[&](uint32_t addr,unsigned width){auto p=checked(addr,width);uint32_t result=0;for(unsigned i=0;i<width;++i)result|=uint32_t(p[i])<<(i*8);return result;};
- auto write=[&](uint32_t addr,unsigned width,uint32_t value){auto p=checked(addr,width);for(unsigned i=0;i<width;++i)p[i]=uint8_t(value>>(i*8));};
+ auto bucket=[](uint32_t addr){return (addr>>2)&255u;};
+ bool reserved=false;uint32_t reservedAddress=0;uint64_t reservedEpoch=0;uint32_t reservedValue=0;
+ auto rawRead=[&](uint32_t addr,unsigned width){auto p=checked(addr,width);uint32_t result=0;for(unsigned i=0;i<width;++i)result|=uint32_t(p[i])<<(i*8);return result;};
+ auto rawWrite=[&](uint32_t addr,unsigned width,uint32_t value){auto p=checked(addr,width);for(unsigned i=0;i<width;++i)p[i]=uint8_t(value>>(i*8));for(unsigned i=0;i<width;++i)++guest->storeEpoch[bucket(addr+i)];};
+ auto read=[&](uint32_t addr,unsigned width){std::lock_guard lk(guest->memoryGuard);return rawRead(addr,width);};
+ auto write=[&](uint32_t addr,unsigned width,uint32_t value){std::lock_guard lk(guest->memoryGuard);rawWrite(addr,width,value);};
+ auto clearExclusive=[&](){reserved=false;};
+ auto invalidate=[&](){std::lock_guard lk(guest->memoryGuard);for(auto& e:guest->storeEpoch)++e;};
  try{
  for(uint32_t ticks=0;ticks<budget;++ticks){
   if(pc==0xffffffffu)return finish(0);
@@ -83,7 +91,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(!(ticks&1023)&&std::chrono::steady_clock::now()>=deadline)return finish(-5);
   if(auto it=imports.find(pc);it!=imports.end()){
    auto imp=it->second;if(imp.target){pc=imp.target;continue;}
-   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);if(status)return finish(status);pc=r[14];continue;
+   clearExclusive();invalidate();
+   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);invalidate();if(status)return finish(status);pc=r[14];continue;
   }
   bool thumb=pc&1;uint32_t addr=pc&~1u;
   if(!thumb&&(addr&3))return finish(-3);
@@ -140,6 +149,7 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   bool insideIt=itstate!=0;
   if(insideIt&&!thumb)throw Unsupported{};
   auto cc=insideIt?static_cast<arm_cc>(unsigned(ARM_CC_EQ)+(itstate>>4)):a.cc;
+  if(!insideIt&&id==ARM_INS_CLREX)cc=ARM_CC_AL;
   if(!insideIt&&thumb&&(id==ARM_INS_NOP||id==ARM_INS_DMB||id==ARM_INS_BKPT||id==ARM_INS_TBB||id==ARM_INS_TBH))cc=ARM_CC_AL;
   if(insideIt){if((itstate&7)==0)itstate=0;else itstate=(itstate&0xe0)|((itstate<<1)&0x1f);}
   if(!cond(cc)){pc=next;continue;}
@@ -172,6 +182,20 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
       if(it==module.tlsRanges.end()||!it->hasTemplate)throw Unsupported{};off=it->offset;
     }
     if(!localTls)throw MemoryFault{};r[(raw>>12)&15]=localTls+off;break;}
+   case ARM_INS_CLREX:clearExclusive();break;
+   case ARM_INS_LDREX:case ARM_INS_STREX:{
+    bool store=id==ARM_INS_STREX;unsigned mi=store?2:1;
+    if(a.op_count!=mi+1||a.operands[mi].type!=ARM_OP_MEM||a.writeback)throw Unsupported{};
+    const auto& o=a.operands[mi];auto rn=reg(o.mem.base),rd=dest(0),rt=store?dest(1):rd;
+    if(rn==15||rd==15||rt==15||o.mem.index!=ARM_REG_INVALID||o.shift.type!=ARM_SFT_INVALID||o.mem.disp<0||(!thumb&&o.mem.disp)||(thumb&&(o.mem.disp>1020||(o.mem.disp&3)))||(store&&(rd==rn||rd==rt)))throw Unsupported{};
+    uint32_t at=r[rn]+uint32_t(o.mem.disp);
+    if(at&3)throw MemoryFault{};checked(at,4);
+    std::lock_guard lk(guest->memoryGuard);
+    if(!store){r[rt]=reservedValue=rawRead(at,4);reservedAddress=at;reservedEpoch=guest->storeEpoch[bucket(at)];reserved=true;}
+    else{
+      bool success=reserved&&reservedAddress==at&&reservedEpoch==guest->storeEpoch[bucket(at)]&&rawRead(at,4)==reservedValue;
+      clearExclusive();if(success)rawWrite(at,4,r[rt]);r[rd]=success?0:1;
+    }break;}
    case ARM_INS_NOP:break;
    case ARM_INS_DMB:std::atomic_thread_fence(std::memory_order_seq_cst);break;
    case ARM_INS_BKPT:return finish(-9);
@@ -190,6 +214,88 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(a.operands[0].type==ARM_OP_IMM)x=(x&~1u)|uint32_t(id==ARM_INS_BLX?!thumb:thumb);
     target(x);break;}
    case ARM_INS_CBZ:case ARM_INS_CBNZ:if((value(0)==0)==(id==ARM_INS_CBZ))target(value(1)|1u);break;
+   case ARM_INS_LSL:case ARM_INS_LSR:case ARM_INS_ASR:case ARM_INS_ROR:case ARM_INS_RRX:{
+    auto d=dest(0);if(d==15)throw Unsupported{};
+    unsigned kind=id==ARM_INS_LSL?0:id==ARM_INS_LSR?1:id==ARM_INS_ASR?2:id==ARM_INS_ROR?3:4;
+    uint32_t x=0,count=0;bool byReg=false;
+    if(kind==4&&a.op_count==2){x=value(1);count=1;}
+    else if(a.op_count==3){if(dest(1)==15)throw Unsupported{};x=value(1);count=value(2);byReg=a.operands[2].type==ARM_OP_REG;}
+    else if(a.op_count==2&&a.operands[1].type==ARM_OP_REG&&a.operands[1].shift.type!=ARM_SFT_INVALID){
+      const auto& o=a.operands[1];if(dest(1)==15)throw Unsupported{};x=r[dest(1)];
+      byReg=o.shift.type==ARM_SFT_LSL_REG||o.shift.type==ARM_SFT_LSR_REG||o.shift.type==ARM_SFT_ASR_REG||o.shift.type==ARM_SFT_ROR_REG;
+      count=byReg?rr(reg(o.shift.value)):o.shift.value;
+    }else if(a.op_count==2&&kind!=4){x=r[d];count=value(1);byReg=a.operands[1].type==ARM_OP_REG;}
+    else throw Unsupported{};
+    if(byReg)count&=255u;
+    else if(!count&&(kind==1||kind==2))count=32;
+    bool carry=c;uint32_t out=x;
+    if(kind==4){out=(uint32_t(c)<<31)|(x>>1);carry=x&1;}
+    else if(count){
+     switch(kind){
+      case 0:carry=count<=32?bool((x>>(32-count))&1):false;out=count<32?x<<count:0;break;
+      case 1:carry=count<=32?bool((x>>(count-1))&1):false;out=count<32?x>>count:0;break;
+      case 2:carry=count>=32?bool(x>>31):bool((x>>(count-1))&1);out=uint32_t(int32_t(x)>>std::min(count,31u));break;
+      case 3:out=std::rotr(x,int(count&31));carry=out>>31;break;
+     }
+    }
+    r[d]=out;if(update){nz(out);c=carry;}break;}
+   case ARM_INS_BFI:case ARM_INS_BFC:case ARM_INS_UBFX:case ARM_INS_SBFX:{
+    bool clear=id==ARM_INS_BFC;unsigned i=clear?1:2;
+    if(a.op_count!=i+2||a.operands[i].type!=ARM_OP_IMM||a.operands[i+1].type!=ARM_OP_IMM||update)throw Unsupported{};
+    auto d=dest(0);if(d==15||(!clear&&dest(1)==15))throw Unsupported{};
+    unsigned l=a.operands[i].imm,w=a.operands[i+1].imm;if(l>=32||!w||w>32-l)throw Unsupported{};
+    uint32_t mask=w==32?UINT32_MAX:(1u<<w)-1,x=clear?0:value(1);
+    if(clear||id==ARM_INS_BFI)r[d]=(r[d]&~(mask<<l))|((x&mask)<<l);
+    else{x=(x>>l)&mask;if(id==ARM_INS_SBFX){uint32_t sign=1u<<(w-1);x=(x^sign)-sign;}r[d]=x;}
+    break;}
+   case ARM_INS_MLA:case ARM_INS_MLS:case ARM_INS_UMULL:case ARM_INS_SMULL:
+   case ARM_INS_UMLAL:case ARM_INS_SMLAL:case ARM_INS_UDIV:case ARM_INS_SDIV:{
+    bool div=id==ARM_INS_UDIV||id==ARM_INS_SDIV;
+    if(a.op_count!=(div?3:4))throw Unsupported{};
+    for(unsigned i=0;i<a.op_count;++i)if(dest(i)==15||a.operands[i].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    auto d=dest(0),x=value(1),y=value(2);
+    if(div){if(update)throw Unsupported{};r[d]=!y?0:id==ARM_INS_UDIV?x/y:uint32_t(int64_t(int32_t(x))/int64_t(int32_t(y)));}
+    else if(id==ARM_INS_MLA||id==ARM_INS_MLS){if(id==ARM_INS_MLS&&update)throw Unsupported{};uint32_t z0=value(3),out=id==ARM_INS_MLA?x*y+z0:z0-x*y;r[d]=out;if(update)nz(out);}
+    else{auto hi=dest(1);if(hi==d)throw Unsupported{};auto a0=value(2),b0=value(3);
+      uint64_t product=(id==ARM_INS_SMULL||id==ARM_INS_SMLAL)?uint64_t(int64_t(int32_t(a0))*int64_t(int32_t(b0))):uint64_t(a0)*b0;
+      if(id==ARM_INS_UMLAL||id==ARM_INS_SMLAL)product+=uint64_t(r[d])|(uint64_t(r[hi])<<32);
+      r[d]=uint32_t(product);r[hi]=uint32_t(product>>32);if(update){n=product>>63;z=product==0;}
+    }break;}
+   case ARM_INS_ADC:case ARM_INS_SBC:{
+    if(a.op_count!=2&&a.op_count!=3)throw Unsupported{};
+    auto d=dest(0);if(d==15)throw Unsupported{};
+    uint32_t x=value(a.op_count==2?0:1),y=value(a.op_count-1);
+    if(id==ARM_INS_SBC)y=~y;
+    auto wide=uint64_t(x)+y+uint32_t(c);auto signedWide=int64_t(int32_t(x))+int64_t(int32_t(y))+uint32_t(c);
+    bool sf=thumb?(ins.size==4?bool(ins.bytes[0]&0x10u):update):bool(ins.bytes[2]&0x10u);
+    r[d]=uint32_t(wide);if(sf){nz(r[d]);c=wide>UINT32_MAX;v=signedWide>INT32_MAX||signedWide<INT32_MIN;}break;}
+   case ARM_INS_UXTB:case ARM_INS_UXTH:case ARM_INS_SXTB:case ARM_INS_SXTH:
+   case ARM_INS_UXTB16:case ARM_INS_SXTB16:case ARM_INS_UXTAB:case ARM_INS_UXTAH:case ARM_INS_SXTAB:case ARM_INS_SXTAH:
+   case ARM_INS_UXTAB16:case ARM_INS_SXTAB16:{
+    bool acc=id==ARM_INS_UXTAB||id==ARM_INS_UXTAH||id==ARM_INS_SXTAB||id==ARM_INS_SXTAH||id==ARM_INS_UXTAB16||id==ARM_INS_SXTAB16;
+    bool dual=id==ARM_INS_UXTB16||id==ARM_INS_SXTB16||id==ARM_INS_UXTAB16||id==ARM_INS_SXTAB16;
+    bool sign=id==ARM_INS_SXTB||id==ARM_INS_SXTH||id==ARM_INS_SXTB16||id==ARM_INS_SXTAB||id==ARM_INS_SXTAH||id==ARM_INS_SXTAB16;
+    bool half=id==ARM_INS_UXTH||id==ARM_INS_SXTH||id==ARM_INS_UXTAH||id==ARM_INS_SXTAH;
+    if(a.op_count!=(acc?3:2)||update)throw Unsupported{};
+    auto d=dest(0),src=dest(a.op_count-1);
+    if(d==15||src==15||(acc&&dest(1)==15))throw Unsupported{};
+    const auto& o=a.operands[a.op_count-1];
+    if(o.shift.type!=ARM_SFT_INVALID&&(o.shift.type!=ARM_SFT_ROR||o.shift.value%8||o.shift.value>24))throw Unsupported{};
+    uint32_t x=value(a.op_count-1),baseValue=acc?r[dest(1)]:0;
+    auto extend=[&](uint32_t v,unsigned bits){uint32_t mask=(1u<<bits)-1,msb=1u<<(bits-1);v&=mask;return sign?((v^msb)-msb):v;};
+    if(dual){uint32_t lo=(extend(x,8)+(baseValue&65535u))&65535u,hi=(extend(x>>16,8)+(baseValue>>16))&65535u;r[d]=lo|(hi<<16);}
+    else r[d]=baseValue+extend(x,half?16:8);
+    break;}
+   case ARM_INS_CLZ:case ARM_INS_REV:case ARM_INS_REV16:case ARM_INS_REVSH:case ARM_INS_RBIT:{
+    if(a.op_count!=2||update||dest(0)==15||dest(1)==15||a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
+    uint32_t x=value(1),out=0;
+    auto swap=[](uint32_t v){return (v<<24)|((v&0xff00u)<<8)|((v>>8)&0xff00u)|(v>>24);};
+    if(id==ARM_INS_CLZ)out=std::countl_zero(x);
+    else if(id==ARM_INS_REV)out=swap(x);
+    else if(id==ARM_INS_REV16)out=((x&0x00ff00ffu)<<8)|((x>>8)&0x00ff00ffu);
+    else if(id==ARM_INS_REVSH){uint32_t h=((x&255u)<<8)|((x>>8)&255u);out=(h^0x8000u)-0x8000u;}
+    else{x=((x&0x55555555u)<<1)|((x>>1)&0x55555555u);x=((x&0x33333333u)<<2)|((x>>2)&0x33333333u);x=((x&0x0f0f0f0fu)<<4)|((x>>4)&0x0f0f0f0fu);out=swap(x);}
+    r[dest(0)]=out;break;}
    case ARM_INS_MOVW:case ARM_INS_MOVT:case ARM_INS_MOV:case ARM_INS_MVN:{
     auto d=dest(0),x=value(1);if(id==ARM_INS_MOVT)x=(r[d]&65535u)|(x<<16);if(id==ARM_INS_MVN)x=~x;
     if(update&&a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};
@@ -201,6 +307,25 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     if(update)nz(out);set(d,out);break;}
    case ARM_INS_CMP:case ARM_INS_CMN:case ARM_INS_TST:case ARM_INS_TEQ:{
     auto x=value(0),y=value(1);if(id==ARM_INS_CMP)sub(x,y,true);else if(id==ARM_INS_CMN)add(x,y,true);else{if(a.operands[1].shift.type!=ARM_SFT_INVALID)throw Unsupported{};nz(id==ARM_INS_TST?x&y:x^y);}break;}
+   case ARM_INS_LDM:case ARM_INS_STM:case ARM_INS_LDMIB:case ARM_INS_STMIB:
+   case ARM_INS_LDMDA:case ARM_INS_STMDA:case ARM_INS_LDMDB:case ARM_INS_STMDB:{
+    if(a.op_count<2)throw Unsupported{};
+    auto b=dest(0);if(b==15)throw Unsupported{};
+    bool load=id==ARM_INS_LDM||id==ARM_INS_LDMIB||id==ARM_INS_LDMDA||id==ARM_INS_LDMDB;
+    bool dec=id==ARM_INS_LDMDA||id==ARM_INS_LDMDB||id==ARM_INS_STMDA||id==ARM_INS_STMDB;
+    bool before=id==ARM_INS_LDMIB||id==ARM_INS_LDMDB||id==ARM_INS_STMIB||id==ARM_INS_STMDB;
+    unsigned count=a.op_count-1;uint32_t original=r[b],at=original+uint32_t(dec?-4*int(count)+(before?0:4):(before?4:0));
+    unsigned previous=0;
+    for(unsigned i=1;i<a.op_count;++i){auto d=dest(i);if((i>1&&d<=previous)||(a.writeback&&d==b)||(!load&&d==15)||(d==15&&i+1!=a.op_count))throw Unsupported{};previous=d;}
+    if(at&3u)throw MemoryFault{};checked(at,count*4);
+    std::lock_guard lk(guest->memoryGuard);
+    if(load){
+      std::array<uint32_t,16> values{};
+      for(unsigned i=1;i<a.op_count;++i)values[i-1]=rawRead(at+4*(i-1),4);
+      for(unsigned i=1;i<a.op_count;++i)if(dest(i)==15)set(15,values[i-1]);
+      for(unsigned i=1;i<a.op_count;++i)if(dest(i)!=15)r[dest(i)]=values[i-1];
+    }else for(unsigned i=1;i<a.op_count;++i)rawWrite(at+4*(i-1),4,r[dest(i)]);
+    if(a.writeback)r[b]=original+uint32_t(dec?-4*int(count):4*int(count));break;}
    case ARM_INS_PUSH:case ARM_INS_POP:{
     bool pop=id==ARM_INS_POP;uint32_t ptr=pop?r[13]:r[13]-4*a.op_count;
     if(!a.op_count)throw Unsupported{};
@@ -208,7 +333,28 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
     checked(ptr,4*a.op_count);
     for(unsigned i=0;i<a.op_count;++i){auto d=dest(i);if(pop)set(d,read(ptr+4*i,4));else write(ptr+4*i,4,r[d]);}
     r[13]=pop?ptr+4*a.op_count:ptr;break;}
+   case ARM_INS_LDRD:case ARM_INS_STRD:{
+    bool load=id==ARM_INS_LDRD;if(ins.size!=4)throw Unsupported{};
+    uint32_t raw=uint32_t(ins.bytes[0])|(uint32_t(ins.bytes[1])<<8)|(uint32_t(ins.bytes[2])<<16)|(uint32_t(ins.bytes[3])<<24);
+    if(thumb)raw=(raw<<16)|(raw>>16);
+    PairTransfer p;if(!decode_pair_transfer(raw,thumb,load,p))throw Unsupported{};
+    uint32_t orig=p.rn==15?(thumb?((addr+4)&~3u):addr+8):r[p.rn];
+    uint32_t offset=p.regOffset?r[p.rm]:p.offset;uint32_t updated=p.up?orig+offset:orig-offset,at=p.pre?updated:orig;
+    // Validate both words before changing any register or guest memory.
+    if(at&3u)throw MemoryFault{};checked(at,8);
+    std::lock_guard lk(guest->memoryGuard);
+    if(load){auto lo=rawRead(at,4),hi=rawRead(at+4,4);r[p.rt]=lo;r[p.rt2]=hi;}
+    else{rawWrite(at,4,r[p.rt]);rawWrite(at+4,4,r[p.rt2]);}
+    if(p.wb)r[p.rn]=updated;break;}
    case ARM_INS_LDR:case ARM_INS_LDRB:case ARM_INS_LDRH:case ARM_INS_LDRSB:case ARM_INS_LDRSH:case ARM_INS_STR:case ARM_INS_STRB:case ARM_INS_STRH:{
+    if(thumb&&ins.size==4&&a.writeback){
+      uint32_t raw=(uint32_t(ins.bytes[1])<<24)|(uint32_t(ins.bytes[0])<<16)|(uint32_t(ins.bytes[3])<<8)|ins.bytes[2];
+      ThumbIndexed x;if(!decode_thumb_indexed(raw,x))throw Unsupported{};
+      uint32_t old=r[x.rn],updated=x.up?old+x.offset:old-x.offset,at=x.pre?updated:old;
+      if(x.load){auto v=read(at,x.width);if(x.sign){uint32_t sign=1u<<(x.width*8-1);v=(v^sign)-sign;}r[x.rt]=v;}
+      else write(at,x.width,r[x.rt]);
+      r[x.rn]=updated;break;
+    }
     if(a.op_count<2||a.op_count>3||a.operands[1].type!=ARM_OP_MEM)throw Unsupported{};
     auto d=dest(0);const auto& o=a.operands[1];auto b=reg(o.mem.base);uint32_t orig=rr(b);
     if(b==15&&thumb)orig&=~3u;

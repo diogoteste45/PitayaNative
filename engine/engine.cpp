@@ -49,8 +49,9 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
    auto init=guest.module.initializers[i];append(initLine(i,"state=starting budget=1000000 guest_deadline_ms=10000"));
    auto begin=std::chrono::steady_clock::now();auto [status,result]=run(init,1000000u);
    auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-begin).count();
-   append(initLine(i,"state="+std::string(status||result?"failed":"completed")+" status="+std::to_string(status)+" return="+std::to_string(result)+" elapsed_ms="+std::to_string(elapsed)));
-   if(status||result){
+   bool ok=Bridge::initializer_completed(status,result);
+   append(initLine(i,"state="+std::string(ok?"completed":"failed")+" status="+std::to_string(status)+" return="+std::to_string(result)+" elapsed_ms="+std::to_string(elapsed)+(ok&&status==2?" completion=exit_thread":"")));
+   if(!ok){
      for(size_t j=i+1;j<guest.module.initializers.size();++j)append(initLine(j,"state=not_run reason=earlier_initializer_failed"));
      bridge.finish_threads();progress("initializer_failed");return "Inicializador módulo #"+std::to_string(guest.module.initializerModules[i])+": status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";
    }
@@ -146,7 +147,7 @@ static bool run_linked(const char* library,bool sdk,GuestFrame* frameOut=nullptr
     auto start=initAddress(i);if(!start){log("module initializer address missing");return false;}
     uint32_t regs[16]{},flags=0;regs[13]=base+uint32_t(size)-16;regs[14]=0xffffffffu;
     auto status=bridge.execute(regs,&flags,1000000u,start);
-    if(status||regs[0]){log("module initializer failed");bridge.finish_threads();return false;}
+    if(!Bridge::initializer_completed(status,regs[0])){log("module initializer failed");bridge.finish_threads();return false;}
   }
   auto input=sdk_input();
   if(mode==7){bridge.kernel.controller.buttons=(input&1)?0x4000:0;if(input&2){hle::Kernel::TouchPoint p{0,128,uint16_t((input>>2)&2047),uint16_t((input>>13)&2047)};bridge.kernel.set_touch(0,{&p,1});}}
@@ -216,6 +217,11 @@ std::string boot_guest(const std::filesystem::path& app,const std::filesystem::p
   if(!init(memory.data(),size))return "ERROR: falha ao mapear guest";
   Bridge bridge([](const std::string& s){log(s);});
   bridge.attach(memory.data(),base,size,heap);bridge.run=entry;bridge.strictImports=true;
+  if(auto paramFn=reinterpret_cast<uint32_t(*)()>(dlsym(handle,"pitaya_guest_process_param"))){
+    auto addr=paramFn();
+    if(addr&&(addr<base||uint64_t(addr)-base+48>heap||(addr&3u)))return "ERROR: parâmetros de processo inválidos";
+    bridge.processParamAddress=addr;
+  }
   bridge.kernel.mount(app,save,title,source);
   bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
   bridge.fault=[](const std::string& s){diagnostics.fault(s);};
@@ -231,7 +237,7 @@ std::string boot_guest(const std::filesystem::path& app,const std::filesystem::p
     uint32_t start=initAddress(i);if(!start)return "ERROR: inicializador sem endereço";
     log("[BOOT] module initializer "+std::to_string(i));
     auto [status,result]=run(start,1000000u);
-    if(status||result){bridge.finish_threads();return "Inicializador interrompido: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte o ZIP.";}
+    if(!Bridge::initializer_completed(status,result)){bridge.finish_threads();return "Inicializador interrompido: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte o ZIP.";}
   }
   log("[BOOT] entering actual guest entry point");
   auto [status,result]=run(0,20000000u);

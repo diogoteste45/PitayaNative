@@ -12,6 +12,9 @@ struct Bridge {
   std::function<void(const std::string&)> fault;
   int execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t start=0);
   static thread_local uint32_t threadLastNid,threadLastLibrary;
+  // Module start is invoked as a synchronous guest call. A real successful
+  // exit of its module-start thread completes it, not the guest process.
+  static bool initializer_completed(int status,uint32_t result){return !result&&(status==0||(status==2&&threadLastLibrary==0x5e8d0e22u&&threadLastNid==0x0c8a38e1u));}
   hle::Kernel kernel;
   std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
   std::atomic<uint32_t> lastNid=0,lastLibrary=0;
@@ -23,14 +26,18 @@ struct Bridge {
   struct Thread {
     std::mutex lock;std::condition_variable cv;std::thread host;
     uint32_t address=0,stack=0,stackSize=0,tls=0,moduleTls=0,priority=0;
-    bool started=false,done=false;
+    bool started=false,done=false,signalPending=false;
     int32_t result=0;
   };
+  std::mutex mainSignalLock;
+  std::condition_variable mainSignalCv;
+  bool mainSignalPending=false;
   std::mutex threadLock;
   std::unordered_map<uint32_t,std::shared_ptr<Thread>> threads;
   uint32_t nextThread=2,mainTls=0,mainModuleTls=0;
   // One isolated guest process namespace per Bridge, independent of Android PID.
   static constexpr uint32_t guestProcessId=0x10000u;
+  uint32_t processParamAddress=0;
   using TlsInit=bool(*)(uint8_t*,size_t);
   using TlsSet=void(*)(uint32_t);
   size_t moduleTlsSize=0;TlsInit moduleTlsInit=nullptr;TlsSet moduleTlsSet=nullptr;
