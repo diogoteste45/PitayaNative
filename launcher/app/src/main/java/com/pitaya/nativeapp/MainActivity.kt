@@ -96,6 +96,7 @@ class MainActivity : Activity() {
     private external fun nativeEngineInit(logPath:String):String
     private external fun nativeHasSdkGuest():Boolean
     external fun nativeDiagnostics(kind:Int):String
+    external fun nativeVulkanProbe():String
     external fun nativeWatchdogProbe():Boolean
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")
@@ -535,9 +536,10 @@ class MainActivity : Activity() {
             4->try{sources.add(uri);scanSources()}catch(e:Exception){message=e.message?:"Falha ao adicionar pasta";status.text=message;status.visibility=View.VISIBLE;if(setupView!=null)showSetup()}
             3->try{
                 val device="Pitaya Native\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nModelo: ${Build.MANUFACTURER} ${Build.MODEL}\nABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}"
-                val log=diagnosticLogs()
                 task("Exportando diagnóstico…"){
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this))}?:error("Não foi possível escrever")
+                    val log=diagnosticLogs()
+                    val probe=if(log.lineSequence().none{it.startsWith("[Vulkan] loader=")})nativeVulkanProbe() else ""
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe)}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}
