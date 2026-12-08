@@ -29,7 +29,7 @@ std::string safe_relocation_fields(std::string_view e){
 }
 std::string loader_error(std::string_view e){
  // Allowlisted categories only: no exception contents, paths, raw data or names.
- for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","duplicate library/NID export","ambiguous library/NID export","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported"})
+ for(auto label:{"unrecognized executable header","encrypted SELF","unsupported SELF header","unknown SELF compression","invalid compressed plaintext segment","SELF size mismatch","bad SCE program table","invalid SCE segment alignment","SCE overlapping load regions","SCE relocation record","invalid SCE TLS","TLS imports unsupported","TLS exports unsupported","TLS export outside template","TLS export metadata incomplete","cross-module TLS imports unsupported","duplicate TLS export","multi-module TLS allocation limit","local runtime TLS allocation failed","local guest memory layout","module regions overlap","cyclic module initialization dependencies","import stub outside module code","invalid function export","duplicate library/NID export","ambiguous library/NID export","SCE segment file exceeds memory","SCE address range","Vita segment size limit","no module start","module start outside executable memory","bad module info","unsupported module table record","guest file size limit","module count limit","module address range","expected little-endian ARM ELF32","additional module initializer unsupported","variable imports unsupported","variable import unresolved","invalid variable reference table header","unsupported variable reference record","invalid variable reference form 2","variable reference outside segment","unsupported variable relocation code","variable storage overflow"})
    if(e.find(label)!=std::string_view::npos)return label;
  return "invalid or unsupported ELF/SELF layout";
 }
@@ -41,6 +41,11 @@ std::string loader_rejection(std::string_view e){
    auto pos=e.find(marker);if(pos==std::string_view::npos)continue;pos+=std::string_view(marker).size();
    uint32_t n=0;auto parsed=std::from_chars(e.data()+pos,e.data()+e.size(),n);
    if(parsed.ec==std::errc{}&&parsed.ptr!=e.data()+pos)label=std::string(key)+" #"+std::to_string(n)+": "+label;
+ }
+ if(e.find("variable import unresolved")!=std::string_view::npos){
+   auto parse=[&](std::string_view marker,uint32_t& value){auto pos=e.find(marker);if(pos==std::string_view::npos)return false;pos+=marker.size();auto result=std::from_chars(e.data()+pos,e.data()+e.size(),value);return result.ec==std::errc{}&&result.ptr!=e.data()+pos;};
+   uint32_t lib=0,nid=0;
+   if(parse(" library=",lib)&&parse(" nid=",nid)){label+="; library="+hex(lib)+" nid="+hex(nid);if(auto name=public_nid(lib,nid))label+=" "+std::string(name->functionName);}
  }
  auto fields=safe_relocation_fields(e);
  for(char& c:fields)if(c=='\n')c=' ';
@@ -67,7 +72,7 @@ std::string compatibility_report(VitaModule& module){
  std::map<Key,uint64_t> imports;
  for(auto& n:module.symbols)if(n.imported){
    std::string name=bridge.kernel.imports.label(n.nid),status="missing";
-   if(n.variable)status="variable_unsupported";
+   if(n.variable)status=n.target?"variable_supported":"variable_unsupported";
    else if(n.target)status="linked";
    else if(auto direct=Bridge::direct_import_status(n.nid))status=direct;
    else if(bridge.kernel.imports.bound(n.nid))status="hle";
@@ -77,6 +82,10 @@ std::string compatibility_report(VitaModule& module){
  }
  out<<"import_count\tlibrary_nid\tfunction_nid\tstatus\tname\n";
  for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;out<<count<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<status<<'\t'<<name<<'\n';}
+ std::map<std::string,uint64_t> totals;
+ for(auto& [key,count]:imports){auto& [lib,nid,status,name]=key;std::string category=status=="hle"?"hle_real":status=="stub"?"stub_generico":status=="missing"?"ausente":status=="variable_supported"?"variavel_suportada":status=="variable_unsupported"?"variavel_ausente":"modulo_vinculado";totals[category]+=count;}
+ for(auto category:{"hle_real","stub_offline","stub_generico","ausente","variavel_suportada","variavel_ausente","modulo_vinculado"})out<<"imports_"<<category<<"="<<totals[category]<<"\n";
+ out<<"import_counts_scope=static registrations, not proof of runtime behavior; linked functions separate\n";
  out<<"public_nid_library\tlibrary_nid\tfunction_nid\tfunction_name\n";
  for(auto& [key,count]:ordered(imports)){auto& [lib,nid,status,name]=key;if(auto info=public_nid(lib,nid))out<<info->libraryName<<'\t'<<hex(lib)<<'\t'<<hex(nid)<<'\t'<<info->functionName<<'\n';}
  out<<"nid_name_source=VitaSDK vita-headers 3.60 c00157c2; names do not imply implementation\n";
@@ -110,19 +119,27 @@ std::string compatibility_report(VitaModule& module){
 }
 std::string module_inventory(const VitaModule& main,const std::vector<VitaModule>& libraries){
  Bridge bridge([](const std::string&){});
- using Key=std::pair<uint32_t,uint32_t>;std::map<Key,unsigned> exports;
- for(auto& m:libraries)for(auto& n:m.symbols)if(!n.imported&&!n.variable&&n.library){
-   bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){return (r.flags&1)&&(n.address&~1u)>=r.base&&uint64_t(n.address&~1u)-r.base<r.data.size();});
-   if(executable)++exports[{n.library,n.nid}];
+ using Key=std::tuple<uint32_t,uint32_t,bool>;std::map<Key,std::vector<uint16_t>> exports;
+ for(auto& m:libraries)for(auto& n:m.symbols)if(!n.imported&&n.library){
+   bool executable=std::any_of(m.image.regions.begin(),m.image.regions.end(),[&](auto& r){auto address=n.variable?n.address:n.address&~1u;return (n.variable||(r.flags&1))&&address>=r.base&&uint64_t(address)-r.base<r.data.size();});
+   if(executable)exports[{n.library,n.nid,n.variable}].push_back(n.version);
  }
  std::map<std::tuple<uint32_t,uint32_t,std::string>,uint64_t> counts;
  for(auto& n:main.symbols)if(n.imported){
    std::string status="missing";
-   if(n.variable)status="variable_unsupported";
+   auto& providers=exports[{n.library,n.nid,n.variable}];auto candidates=providers.size();
+   if(n.version){auto exact=std::count(providers.begin(),providers.end(),n.version);if(exact)candidates=exact;}
+   if(n.variable){
+     if(!n.dataRefsValid)status="variable_reference_unsupported";
+     else if(candidates==1)status="variable_export_candidate";
+     else if(candidates>1)status="ambiguous_variable_export";
+     else if(n.library==0xcae9ace6u&&n.nid==0x93b8aa67u)status="variable_guard_candidate";
+     else status="variable_provider_missing";
+   }
+   else if(candidates==1)status="external_export_candidate";
+   else if(candidates>1)status="ambiguous_export";
    else if(auto direct=Bridge::direct_import_status(n.nid);direct&&std::string_view(direct)=="hle")status="internal_hle";
    else if(bridge.kernel.imports.bound(n.nid))status="internal_hle";
-   else if(exports[{n.library,n.nid}]==1)status="external_export_candidate";
-   else if(exports[{n.library,n.nid}]>1)status="ambiguous_export";
    else if(Bridge::direct_import_status(n.nid)||!bridge.kernel.imports.label(n.nid).empty())status="internal_stub";
    ++counts[{n.library,n.nid,status}];
  }

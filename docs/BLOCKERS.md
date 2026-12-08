@@ -1,4 +1,8 @@
 # Engine blockers and actual attempts
+ 
+## PR #6 — data reference linking
+- Checked PRX2 data relocations and local randomized guard implemented; actual libc/C++ provider ABI remains unverified. Unknown data imports still reject, with exact public NID. No guessed object sizes or dummy pointers.
+- Remaining work: execute initializers/entry on device, prove C++ objects and runtime, kernel synchronization, libc/libm, audio, offline lifecycle, general shaders, and real coverage. No native crash guarantee; controlled guest faults only. The device's offscreen triangle passed; it is not a game frame.
 
 ## PR #5 — remaining blockers
 

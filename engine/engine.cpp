@@ -39,12 +39,17 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
   };
   log("[LOCAL] mapped and linked plaintext modules; ARM/Thumb interpreter");
   if(guest.module.opaqueTlsExports)log("[LOCAL] TLS export metadata unbound count="+std::to_string(guest.module.opaqueTlsExports)+"; cross-module TLS imports rejected");
+  unsigned completed=0;
+  auto progress=[&](const std::string& state){std::lock_guard guard(lock);if(!logFile.empty()){std::ofstream f(logFile.parent_path()/"compatibility.txt",std::ios::app);f<<"runtime_initializers_total="<<guest.module.initializers.size()<<"\nruntime_initializers_completed="<<completed<<"\nruntime_execution_state="<<state<<'\n';}};
+  progress("linked");
   for(auto init:guest.module.initializers){
    auto [status,result]=run(init,1000000u);
-   if(status||result){bridge.finish_threads();return "Inicializador local: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";}
+   if(status||result){progress("initializer_failed");bridge.finish_threads();return "Inicializador local: status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";}
+   ++completed;
   }
+  progress("entry_started");
   log("[LOCAL] entering actual guest entry");
-  auto [status,result]=run(0,20000000u);bridge.finish_threads();
+  auto [status,result]=run(0,20000000u);bridge.finish_threads();progress(status<0?"entry_fault":"entry_returned");
   std::string report="Execução local: status "+std::to_string(status)+", retorno "+std::to_string(result)+"; quadros SceDisplay="+std::to_string(bridge.kernel.display.frames.load())+".";
   log(report);return report;
  }catch(const std::exception& e){

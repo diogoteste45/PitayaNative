@@ -17,7 +17,7 @@ int main(){
  m.image.regions.push_back({0x3000,4,std::move(shader)});
  m.name="PRIVATE_SENTINEL";
  auto report=pitaya::engine::compatibility_report(m);std::cout<<report;
- for(auto s:{"loader=ok","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf","0x00001234\tlinked","lifted_share_basis_points=3333","udf\t0x00001000\tARM","udf\t0x00001008\tARM"})
+ for(auto s:{"loader=ok","imports_hle_real=1","imports_stub_generico=1","imports_stub_offline=0","imports_ausente=2","imports_modulo_vinculado=1","decoded_instructions=3","lifted_instructions=1","2\tudf","2\t0x00000001\t0xdeadbeef\tmissing","0x7205bfdb\thle\tmemcpy","0x9a004680\tstub\tprintf","0x00001234\tlinked","lifted_share_basis_points=3333","udf\t0x00001000\tARM","udf\t0x00001008\tARM"})
    if(report.find(s)==std::string::npos)return 1;
  if(report.find("PRIVATE_SENTINEL")!=std::string::npos||report.find("e7f000f0")!=std::string::npos||report.find("1234567890abcdef")!=std::string::npos)return 2;
  if(report.find("gxp_ordinal\tstage\tstatus\tcategory\n1\tfragment\topcode\t2:1")==std::string::npos)return 9;
@@ -29,8 +29,14 @@ int main(){
  if(inventory.find("2\t0x00000001\t0xdeadbeef\texternal_export_candidate")==std::string::npos||
     inventory.find("0x7205bfdb\tinternal_hle")==std::string::npos||
     inventory.find("0x9a004680\tinternal_stub")==std::string::npos)return 4;
+ pitaya::Nid var{1,0xabcd,0x2020,true,true};var.dataRefsValid=true;m.symbols.push_back(var);
+ provider.image.regions.push_back({0x5000,6,{1,2,3,4}});provider.symbols.push_back({1,0xabcd,0x5000,false,true});
+ auto variableInventory=pitaya::engine::module_inventory(m,{provider});
+ if(variableInventory.find("0x0000abcd\tvariable_export_candidate")==std::string::npos)return 10;
  auto ambiguous=pitaya::engine::module_inventory(m,{provider,provider});
  if(ambiguous.find("0xdeadbeef\tambiguous_export")==std::string::npos)return 5;
+ auto reason=pitaya::engine::loader_rejection("module #0: variable import unresolved library=1 nid=43981");
+ if(reason.find("library=0x00000001 nid=0x0000abcd")==std::string::npos)return 11;
  std::vector<uint8_t> unknown(128,0x5a);
  try{pitaya::load_vita(unknown);return 6;}catch(const std::exception& e){if(std::string(e.what())!="unrecognized executable header")return 7;}
  // Original data table with two independent Thumb leaf functions.

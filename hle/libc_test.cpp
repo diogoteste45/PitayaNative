@@ -26,6 +26,9 @@ int main(){
  if(call(0x64B34449,{out,32,p,4})||std::memcmp(k.memory.view(out,4).data(),"abca",4))return 20;
  if(call(0x64B34449,{out,4,p,5})!=34||word(out))return 21;
  if(call(0x64B34449,{out,8,out,4})!=22||word(out))return 22;
+ auto sem=call(0x0D76458E,{0,0,2,3,0});if(int32_t(sem)<=0)return 23;
+ if(call(0x866EF048,{sem,1})||call(0x866EF048,{sem,2})!=0x80028102u||call(0x866EF048,{sem,1})||call(0x866EF048,{sem,1})!=0x80028102u)return 24;
+ if(call(0xE6B761D1,{sem,3})||call(0x866EF048,{sem,3})||call(0xDB32948A,{sem})||call(0x866EF048,{sem,1})!=0x80028101u)return 25;
  auto resized=call(0x006B54BA,{p,256});if(!resized||k.memory.view(resized,7)[5]!='c')return 8;
  if(call(0x006B54BA,{resized,0})||call(0x5B9BB802,{resized})==0)return 9;
  bool threadOk=false;std::thread t([&]{auto te=call(0x9E248B76,{});threadOk=te!=e&&word(te)==0;k.clear_thread_errno();});t.join();if(!threadOk||word(e)!=34)return 10;

@@ -26,9 +26,13 @@ int main(){
  m.image.regions.push_back({0xb000,5,{0x00,0xbe}});
  m.image.regions.push_back({0x5000,5,{0,0,0,0}});
  m.symbols.push_back({0x1234,0xdeadbeef,0x5000,true,false});
+ m.image.regions.push_back({0xc000,6,std::vector<uint8_t>(4)});
+ Nid guard{0xcae9ace6,0x93b8aa67,0xc000,true,true};guard.dataRefsValid=true;guard.dataRefs={{0xc000,2,0}};m.symbols.push_back(guard);
  LocalGuest guest(link_modules({std::move(m),std::move(provider)}));
  if(guest.module.tlsExports.size()!=1||guest.module.tlsExports[0].offset!=16)return 15;
  Bridge b([](const std::string& s){std::cout<<s<<"\n";});guest.attach(b);
+ auto guardAddr=guest.module.stackGuardAddress;if(!guardAddr||guest.module.image.read32(0xc000)!=guardAddr)return 18;
+ auto value=b.kernel.memory.view(guardAddr,4);if(!(value[0]|value[1]|value[2]|value[3]))return 19;
  auto run=[&](uint32_t start,int expected,uint32_t value,uint32_t fault=0,uint32_t arg=0){
    uint32_t r[16]{},f=0;r[0]=arg;r[13]=guest.base+uint32_t(guest.memory.size())-16;r[14]=0xffffffffu;
    int status=b.execute(r,&f,64,start);

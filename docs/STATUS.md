@@ -1,4 +1,13 @@
 # Pitaya Native — engine status, 2026-12-07
+## PR #6 — data imports and physical evidence (2026-12-08)
+
+The user-provided diagnostic from 0.1.9-dev reports 561 primary-image import entries (91 HLE registrations, 7 generic stubs, 5 unsupported variables, 458 absent); 44,822/3,582,528 executable bytes reached (1.25%); 3/74 valid embedded GXP programs translated. Strict loader rejected variable imports before initialization. Seven candidate modules, five with initializers, **zero** TLS templates in this capture. Adreno 610 system Vulkan 1.1.128 offscreen triangle pixel check passed; measured frame_cpu_us=9715, not game FPS. PR #5 subsequently merged after all four workflow families passed.
+
+- PR #6 parses bounded PRX2 data-reference tables, both short/long records, and uses the existing checked relocation writer. Data/function export namespaces separate; module providers preferred over HLE, exact version preferred, ambiguous providers rejected. Synthetic tests cover actual serialized PRX2 data tables, malformed records, guest export relocation, and local process stack guard initialization. AOT with synthetic stack guard is explicitly rejected pending runtime integration.
+- Four remaining named variables (_Tolotab, _Stderr, cout, cerr) require validated matching guest data exports or a proven ABI implementation. No fabricated object layout. Real module export presence is unknown; new report lists data candidates and exact failed NID.
+- Separate aggregate counts for bound HLE, generic stubs, offline stubs, missing functions, supported/unsupported variables and linked functions. Counts are static registrations, not proof of execution. Added nonblocking semaphore poll and explicit stack-check failure; guest fault registers expanded; initializer progress recorded. No new offline subsystem, audio, or general GXP translation implemented.
+- Latest device after-metrics unavailable until local retest; public CI uses original fixtures only. See PR #6 exact SHA checks before merge.
+
 
 ## PR #5 — local diagnostics follow-up (2026-12-08)
 

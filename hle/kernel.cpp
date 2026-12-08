@@ -80,6 +80,11 @@ Kernel::Kernel(size_t bytes,std::function<void(const std::string&)> logger):memo
     if(a[2]){auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-now).count();putword(memory,a[2],elapsed>=us?0:us-uint32_t(elapsed));}
     return ok?0:waitTimeout;
   });
+  bind(0x866EF048,"sceKernelPollSema",2,[this](auto a)->int32_t{
+    if(!a[1]||a[1]>INT32_MAX)return invalid;
+    std::shared_ptr<Semaphore> s;try{s=get(semas,a[0]);}catch(...){return int32_t(0x80028101u);}
+    return s->wait(a[1],std::chrono::milliseconds(0))?0:int32_t(0x80028102u);
+  });
   bind(0xDB32948A,"sceKernelDeleteSema",1,[this](auto a){return remove(semas,a[0]);});
   bind(0x38AA5E8E,"_sceKernelCreateEventFlag",4,[this](auto a)->int32_t{if(a[1]&~0x1000u||a[3])return int32_t(0x8002000eu);auto e=std::make_shared<Event>(bool(a[1]&0x1000u));e->set(a[2]);return int32_t(insert(events,e));});
   imports.bind(0x8516D040,[this](auto a){return imports.invoke(0x38AA5E8E,a);});

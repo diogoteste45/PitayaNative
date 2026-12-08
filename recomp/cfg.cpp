@@ -146,7 +146,7 @@ static std::string lift(MappedElf& image,const std::vector<Nid>& symbols,std::st
   std::map<uint32_t,unsigned> decodedWidths;
   size_t decoded=0,linked=0,pointerSeeds=0;
   for(const auto& n:symbols){
-    if(n.variable){if(n.imported&&!analysis)throw std::runtime_error("variable imports unsupported");continue;}
+    if(n.variable){if(n.imported&&!n.target&&!analysis)throw std::runtime_error("variable imports unsupported");continue;}
     if(n.imported){auto [it,ok]=imports.emplace(n.address&~1u,n);if(!ok&&(it->second.nid!=n.nid||it->second.library!=n.library))throw std::runtime_error("ambiguous import address");}
     else if(n.nid!=0x935CD196u && n.nid!=0x79F8E492u && n.nid!=0x913482A9u) {
       // Export records can also contain metadata; only executable function addresses are seeds.
@@ -661,6 +661,7 @@ static void emit(const std::string& code,const std::filesystem::path& dir){
 }
 void generate_cfg(MappedElf& image,const std::filesystem::path& dir){emit(lift(image,{}),dir);}
 void generate_module(VitaModule& module,const std::filesystem::path& dir,bool firstBoot){
+  if(module.stackGuardAddress)throw std::runtime_error("AOT stack guard initialization not supported; use local runtime");
   if(module.tls.memorySize>1024*1024||module.tls.initial.size()>module.tls.memorySize)throw std::runtime_error("TLS template runtime size limit");
   std::string report,decodedReport;std::string code;
   std::filesystem::create_directories(dir);
