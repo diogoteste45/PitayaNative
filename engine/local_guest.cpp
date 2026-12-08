@@ -27,12 +27,12 @@ void LocalGuest::note_instruction(uint32_t address,unsigned width){
  for(const auto& range:mainRanges){
    if(address<range.base||uint64_t(address)-range.base+width>range.size)continue;
    size_t bit=range.bitOffset+address-range.base;
-   for(unsigned i=0;i<width;++i){size_t pos=bit+i;std::atomic_ref<uint64_t>(mainCoverage[pos/64]).fetch_or(uint64_t(1)<<(pos%64),std::memory_order_relaxed);}
+   for(unsigned i=0;i<width;++i){size_t pos=bit+i;__atomic_fetch_or(&mainCoverage[pos/64],uint64_t(1)<<(pos%64),__ATOMIC_RELAXED);}
    return;
  }
 }
 uint64_t LocalGuest::covered_main_bytes(){
- uint64_t count=0;for(auto& word:mainCoverage)count+=std::popcount(std::atomic_ref<uint64_t>(word).load(std::memory_order_relaxed));return count;
+ uint64_t count=0;for(auto& word:mainCoverage)count+=std::popcount(__atomic_load_n(&word,__ATOMIC_RELAXED));return count;
 }
 namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){localTls=p;}}
 void LocalGuest::attach(Bridge& bridge){
