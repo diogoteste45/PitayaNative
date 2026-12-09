@@ -15,6 +15,16 @@ std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordin
 struct ImportBinding {uint32_t owner,library,nid,address,target;bool variable;};
 struct LinkAudit {uint32_t functionBindings{},variableBindings{},rejectedImports{},unavailableExports{},plannedInitializers{},missingFunctionProviders{},providerChoices{},mainFunctionBindings{},mainVariableBindings{},mainRejectedImports{};std::string libcParamStatus="not_checked";std::vector<std::string> issues,choices;std::vector<ImportBinding> bindings;};
 VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit=nullptr);
+// Detached plan only. No live guest state or existing data relocations are
+// modified; activation must separately synchronize workers and TLS.
+struct PendingFunctionBinding {size_t symbolIndex;uint32_t target;};
+struct IncrementalLinkPlan {
+ VitaModule candidate;
+ uint32_t owner{},tlsOffset{},tlsSize{};
+ std::vector<PendingFunctionBinding> pending;
+};
+IncrementalLinkPlan plan_module_link(const VitaModule& live,VitaModule candidate,uint32_t arenaBase,uint32_t arenaSize);
+
 struct ModuleCandidate {std::filesystem::path path;std::string basename,source,digest;uint64_t size{};unsigned ordinal{},duplicateOf{};};
 std::string sha256(std::span<const uint8_t> data);
 std::vector<ModuleCandidate> discover_modules(const std::filesystem::path& directory);
