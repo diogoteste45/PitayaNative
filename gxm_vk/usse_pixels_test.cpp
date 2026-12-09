@@ -76,28 +76,28 @@ struct Context{
   bar.oldLayout=bar.newLayout;bar.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;bar.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;bar.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&bar);return im;
  }
- void bind_textures(){
-  const std::array<Pixel,1> first{{{64,128,0,255}}};const std::array<Pixel,2> second{{{255,0,0,255},{0,255,0,255}}};
-  auto a=texture(1,first),b=texture(2,second);
+ void bind_textures(bool dual=true){
+  const std::array<Pixel,1> first{{{64,128,192,255}}};const std::array<Pixel,2> second{{{255,0,0,255},{0,255,0,255}}};
+  auto a=texture(1,first);Image b{};if(dual)b=texture(2,second);
   VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};si.magFilter=si.minFilter=VK_FILTER_NEAREST;si.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
   check(vkCreateSampler(device,&si,nullptr,&sampler),"sampler");
   std::array<VkDescriptorSetLayoutBinding,2> bindings{};for(unsigned i=0;i<2;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-  VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};li.bindingCount=2;li.pBindings=bindings.data();check(vkCreateDescriptorSetLayout(device,&li,nullptr,&setLayout),"set layout");
-  VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,2};VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pi.maxSets=1;pi.poolSizeCount=1;pi.pPoolSizes=&size;check(vkCreateDescriptorPool(device,&pi,nullptr,&pool),"descriptor pool");
+  VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};li.bindingCount=dual?2:1;li.pBindings=bindings.data();check(vkCreateDescriptorSetLayout(device,&li,nullptr,&setLayout),"set layout");
+  VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,dual?2u:1u};VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pi.maxSets=1;pi.poolSizeCount=1;pi.pPoolSizes=&size;check(vkCreateDescriptorPool(device,&pi,nullptr,&pool),"descriptor pool");
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=pool;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout;check(vkAllocateDescriptorSets(device,&ai,&set),"descriptor set");
   VkDescriptorImageInfo info[]={{sampler,a.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{sampler,b.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
   VkWriteDescriptorSet writes[2]{};for(unsigned i=0;i<2;++i){writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[i].dstSet=set;writes[i].dstBinding=i;writes[i].descriptorCount=1;writes[i].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes[i].pImageInfo=info+i;}
-  vkUpdateDescriptorSets(device,2,writes,0,nullptr);
+  vkUpdateDescriptorSets(device,dual?2:1,writes,0,nullptr);
  }
  VkShaderModule shader(const std::filesystem::path& path){
   std::ifstream f(path,std::ios::binary|std::ios::ate);if(!f)throw std::runtime_error("missing shader fixture");auto n=f.tellg();if(n<20||n>1024*1024||n%4)throw std::runtime_error("invalid shader fixture");f.seekg(0);
   std::vector<uint32_t> code(size_t(n)/4);if(!f.read(reinterpret_cast<char*>(code.data()),n))throw std::runtime_error("shader read");
   VkShaderModuleCreateInfo i{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};i.codeSize=code.size()*4;i.pCode=code.data();VkShaderModule result{};check(vkCreateShaderModule(device,&i,nullptr,&result),"shader");return result;
  }
- std::vector<Pixel> render(const std::filesystem::path& dir,bool offset,float value){
+ std::vector<Pixel> render(const std::filesystem::path& dir,bool offset,float value,bool gamma=false){
   init();auto color=image(W,H,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);auto readback=buffer(W*H*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT);
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&begin),"begin");
-  if(!offset)bind_textures();
+  if(!offset)bind_textures(!gamma);
   const std::array<float,18> offsetVerts{-.9f,-.8f,.9f,0,0,0, -.1f,-.8f,.9f,0,0,0, -.5f,.8f,.9f,0,0,0};
   const std::array<float,18> textureVerts{-1,-1,0,1,.5f,.5f, 3,-1,0,1,.5f,.5f, -1,3,0,1,.5f,.5f};
   auto vertices=buffer(sizeof(offsetVerts),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,offset?offsetVerts.data():textureVerts.data());
@@ -106,7 +106,7 @@ struct Context{
   VkSubpassDependency deps[2]{};deps[0]={VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,0,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,0};deps[1]={0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,0};
   VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};rp.attachmentCount=1;rp.pAttachments=&attachment;rp.subpassCount=1;rp.pSubpasses=&sub;rp.dependencyCount=2;rp.pDependencies=deps;check(vkCreateRenderPass(device,&rp,nullptr,&pass),"render pass");
   VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fi.renderPass=pass;fi.attachmentCount=1;fi.pAttachments=&color.view;fi.width=W;fi.height=H;fi.layers=1;check(vkCreateFramebuffer(device,&fi,nullptr,&frame),"framebuffer");
-  vs=shader(dir/(offset?"offset.vert.spv":"texture.vert.spv"));fs=shader(dir/(offset?"guest.frag.spv":"external-sa-pixel.frag.spv"));
+  vs=shader(dir/(offset?"offset.vert.spv":"texture.vert.spv"));fs=shader(dir/(offset?"guest.frag.spv":gamma?"gamma.frag.spv":"external-sa-pixel.frag.spv"));
   VkPipelineShaderStageCreateInfo stages[2]{};for(auto& s:stages){s.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;s.pName="main";}stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fs;
   VkVertexInputBindingDescription binding{0,24,VK_VERTEX_INPUT_RATE_VERTEX};VkVertexInputAttributeDescription attrs[]={{0,0,offset?VK_FORMAT_R32G32_SFLOAT:VK_FORMAT_R32G32B32A32_SFLOAT,0},{1,0,offset?VK_FORMAT_R32G32B32A32_SFLOAT:VK_FORMAT_R32G32_SFLOAT,offset?8u:16u}};
   VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;vi.vertexAttributeDescriptionCount=2;vi.pVertexAttributeDescriptions=attrs;
@@ -115,13 +115,14 @@ struct Context{
   VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};raster.polygonMode=VK_POLYGON_MODE_FILL;raster.cullMode=VK_CULL_MODE_NONE;raster.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;raster.lineWidth=1;
   VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
   VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=15;VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
-  VkPushConstantRange push{offset?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT,offset?0u:64u,offset?16u:32u};
+  VkPushConstantRange push{offset?VK_SHADER_STAGE_VERTEX_BIT:VK_SHADER_STAGE_FRAGMENT_BIT,offset?0u:64u,offset||gamma?16u:32u};
   VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};li.pushConstantRangeCount=1;li.pPushConstantRanges=&push;if(!offset){li.setLayoutCount=1;li.pSetLayouts=&setLayout;}check(vkCreatePipelineLayout(device,&li,nullptr,&layout),"pipeline layout");
   VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&viewport;gp.pRasterizationState=&raster;gp.pMultisampleState=&ms;gp.pColorBlendState=&cb;gp.layout=layout;gp.renderPass=pass;
   check(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&pipeline),"pipeline");
   VkClearValue clear{};clear.color.float32[3]=1.f;VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=pass;ri.framebuffer=frame;ri.renderArea=rect;ri.clearValueCount=1;ri.pClearValues=&clear;
   vkCmdBeginRenderPass(cmd,&ri,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);VkDeviceSize zero=0;vkCmdBindVertexBuffers(cmd,0,1,&vertices.handle,&zero);
   if(offset){std::array<float,4> u{value,0,0,0};vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,16,u.data());}
+  else if(gamma){std::array<float,4> u{value,0,0,0};vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,64,16,u.data());}
   else{
    Program p{};p.defaultUniformBase=0;p.defaultUniformWords=p.defaultContainerWords=4;
    // Original VRCP SA10.x = SA0.x, same generated fixture ABI.
@@ -144,6 +145,9 @@ int main(int argc,char** argv){
   if(left[W*16+16]!=red||right[W*16+16]!=green)throw std::runtime_error("external SA did not change dependent sampled pixel");
   auto moved=Context{}.render(dir,true,.25f),clipped=Context{}.render(dir,true,2.f);
   if(moved[W*16+22]!=red||moved[W*16+8]!=black||!std::all_of(clipped.begin(),clipped.end(),[&](Pixel p){return p==black;}))throw std::runtime_error("offset position or uniform clip pixel mismatch");
-  std::cout<<"Vulkan pixels: external SA reciprocal selects red/green; vertex offset and depth clip verified\n";return 0;
+  auto linear=Context{}.render(dir,false,1.f,true),squared=Context{}.render(dir,false,2.f,true);
+  auto near=[](Pixel a,Pixel b){for(unsigned i=0;i<4;++i)if(std::abs(int(a[i])-int(b[i]))>1)return false;return true;};
+  if(!near(linear[W*16+16],Pixel{64,128,192,255})||!near(squared[W*16+16],Pixel{16,64,145,255}))throw std::runtime_error("scalar gamma pixel mismatch");
+  std::cout<<"Vulkan pixels: scalar gamma verified;  external SA reciprocal selects red/green; vertex offset and depth clip verified\n";return 0;
  }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }
