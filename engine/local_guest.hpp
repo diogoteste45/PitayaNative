@@ -33,18 +33,22 @@ struct LocalGuest {
  uint64_t covered_main_bytes();
  explicit LocalGuest(VitaModule input);
  void attach(Bridge& bridge);
- // Host-controlled quiescent activation of ordinary TLS-free modules.
- // Not yet wired to SceModulemgr guest ABI; never called during a guest run.
+ // Quiescent activation of ordinary TLS-free modules. The guest ABI
+ // permits only a single suspended main-thread interpreter invocation.
  struct ActiveModule {
    uint32_t uid{},arena{},size{},stop{};
    size_t firstRegion{},firstSymbol{};
    std::vector<PendingFunctionBinding> pending;
    bool started{},faulted{};
+   uint32_t moduleNid{};std::string logicalPath;
  };
  std::vector<ActiveModule> activeModules;
  uint32_t nextModuleUid=0x50000000;
- std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size);
- bool deactivate_module(Bridge&,uint32_t uid);
+ uint64_t moduleGeneration=0;
+ std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest=false,std::array<uint32_t,4> startArgs={});
+ bool deactivate_module(Bridge&,uint32_t uid,bool fromGuest=false,std::array<uint32_t,4> stopArgs={});
+ int stop_unload_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t caller,uint32_t& result);
+ int load_start_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t& result);
 
  static int run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 };

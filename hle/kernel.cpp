@@ -74,6 +74,29 @@ std::string Kernel::module_load_report(std::span<const uint32_t> a){
    " flags="+std::to_string(a[3])+" option_ptr="+std::to_string(a[4])+" status_ptr="+std::to_string(a[5])+
    " action=not_loaded";
 }
+std::optional<Kernel::ModuleInput> Kernel::read_ordinary_module(uint32_t ptr){
+ if(!filesystem)return {};
+ auto path=guest_string(ptr);if(path.find(':')==std::string::npos)path="app0:/"+path;
+ auto rel=filesystem->app_relative(path);auto key=rel;
+ for(auto& c:key)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+ if(!key.starts_with("sce_module/")||!key.ends_with(".suprx")||key.size()>240||
+    key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-/." )!=std::string::npos)return {};
+ struct Fd{int fd;~Fd(){if(fd>=0)::close(fd);}};
+ int handle=filesystem->external_app()?filesystem->open_app(path):
+   ::open(filesystem->resolve(path).c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+ if(handle<0)throw std::system_error(filesystem->external_app()?-handle:errno,std::generic_category());
+ Fd fd{handle};struct stat st{};
+ if(::fstat(fd.fd,&st))throw std::system_error(errno,std::generic_category());
+ if(!S_ISREG(st.st_mode)||st.st_size<=0||st.st_size>16*1024*1024)throw std::runtime_error("module input size/type");
+ ModuleInput result{"app0:/"+key,std::vector<uint8_t>(size_t(st.st_size))};
+ size_t done=0;
+ while(done<result.bytes.size()){
+   auto n=::pread(fd.fd,result.bytes.data()+done,result.bytes.size()-done,off_t(done));
+   if(n<0&&errno==EINTR)continue;
+   if(n<=0)throw std::runtime_error("module input read failure");done+=size_t(n);
+ }
+ return result;
+}
 void Kernel::set_touch(unsigned port,std::span<const TouchPoint> points){
  if(port>=touch.size()||points.size()>8)throw std::runtime_error("touch snapshot");
  auto& p=touch[port];std::lock_guard lock(p.guard);p.points.assign(points.begin(),points.end());

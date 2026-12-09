@@ -7,6 +7,7 @@
 #include <iomanip>
 namespace pitaya::engine {
 thread_local uint32_t Bridge::currentThread=1;
+thread_local Bridge* Bridge::executingBridge=nullptr;
 thread_local uint32_t Bridge::threadLastNid=0,Bridge::threadLastLibrary=0;
 namespace {
 constexpr int32_t invalid=int32_t(0x80020005u),unknown=int32_t(0x80028021u),notDormant=int32_t(0x80028028u),timeout=int32_t(0x80028005u),noMemory=int32_t(0x8002710bu);
@@ -14,9 +15,9 @@ uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x
 void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
 Bridge::~Bridge(){finish_threads();if(moduleTlsSet)moduleTlsSet(0);}
-bool Bridge::begin_module_transition(){
+bool Bridge::begin_module_transition(bool fromGuest){
  std::scoped_lock lock(executionGate,threadLock);
- if(moduleTransitionFault||activeExecutions||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
+ if(moduleTransitionFault||(fromGuest?(activeExecutions!=1||executingBridge!=this):activeExecutions!=0)||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
  transitionOwner=std::this_thread::get_id();return true;
 }
 void Bridge::fault_module_transition(){std::lock_guard lock(executionGate);moduleTransitionFault=true;}
@@ -31,7 +32,8 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
    if(moduleTransitionFault||(transitionOwner!=std::thread::id{}&&transitionOwner!=std::this_thread::get_id()))return -4;
    ++activeExecutions;
  }
- struct ExecutionScope{Bridge& b;~ExecutionScope(){std::lock_guard lock(b.executionGate);--b.activeExecutions;}} scope{*this};
+ struct ExecutionScope{Bridge& b;Bridge* previous;~ExecutionScope(){Bridge::executingBridge=previous;std::lock_guard lock(b.executionGate);--b.activeExecutions;}} scope{*this,executingBridge};
+ executingBridge=this;
  threadLastNid=threadLastLibrary=0;
  int status=-4;try{status=run(regs,flags,guestMemory,guestBase,guestSize,budget,start,call,this);}catch(...){status=-4;}
  if(status<0&&fault){
@@ -217,7 +219,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);
-  switch(nid){case 0x2DCC4AFA:case 0x52315AD7:case 0x8FFFF5A8:case 0x1DD808D1:extra=2;break;case 0x61C4AAC4:extra=3;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB8645A9A:case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:case 0xDA6EC8EF:case 0xB84EF718:case 0x48C7EAE6:extra=1;break;}
+  switch(nid){case 0x2415F8A4:case 0x2DCC4AFA:case 0x52315AD7:case 0x8FFFF5A8:case 0x1DD808D1:extra=2;break;case 0x61C4AAC4:extra=3;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB8645A9A:case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:case 0xDA6EC8EF:case 0xB84EF718:case 0x48C7EAE6:extra=1;break;}
   try{for(unsigned i=0;i<extra;++i){if(uint64_t(r[13])+4*i>UINT32_MAX)return -2;auto b=self.kernel.memory.view(r[13]+4*i,4);for(unsigned j=0;j<4;++j)args[4+i]|=uint32_t(b[j])<<(8*j);}}
   catch(const std::exception&){return -2;}
   if(nid==0xA604764A||nid==0x99BA173E){self.record("[HLE] call sceIoLseek");auto result=uint64_t(self.kernel.seek(args[0],int64_t(uint64_t(args[2])|(uint64_t(args[3])<<32)),args[4]));r[0]=uint32_t(result);r[1]=uint32_t(result>>32);return 0;}
@@ -291,7 +293,11 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
     case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
-  if(library==0xcae9ace6u&&nid==0x2dcc4afau){self.record("[MODULE] "+self.kernel.module_load_report(args));return -6;}
+  if(library==0xcae9ace6u&&nid==0x2415f8a4u&&self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
+  if(library==0xcae9ace6u&&nid==0x2dcc4afau){
+    if(self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
+    self.record("[MODULE] "+self.kernel.module_load_report(args));return -6;
+  }
   if(self.strictImports&&!self.kernel.imports.bound(nid)){std::ostringstream out;out<<"[HLE] unimplemented NID 0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<nid<<"; guest boot stopped";self.record(out.str());return -6;}
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));

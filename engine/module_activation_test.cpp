@@ -1,6 +1,8 @@
 #include "local_guest.hpp"
 #include <algorithm>
 #include <iostream>
+#include <fstream>
+#include <chrono>
 using namespace pitaya;
 using namespace pitaya::engine;
 static VitaModule root(){
@@ -19,7 +21,71 @@ static VitaModule library(uint32_t base,bool fail=false){
  m.symbols={{0x1357,0x2468,base+12,false,false},{0,0x79f8e492,base+20,false,false}};
  return m;
 }
+// Original SCE ELF fixture with ordinary function export and explicit
+// stop lifecycle export. module_start reads the real argument and returns
+// zero only when the supplied value is 7.
+static std::vector<uint8_t> library_file(){
+ std::vector<uint8_t> b(512);auto w=[&](size_t p,uint32_t v,unsigned n=4){for(unsigned i=0;i<n;++i)b.at(p+i)=uint8_t(v>>(8*i));};
+ w(0,0x464c457f);b[4]=b[5]=b[6]=1;w(16,0xfe04,2);w(18,40,2);w(20,1);w(28,52);w(40,52,2);w(42,32,2);w(44,2,2);
+ w(52,1);w(56,128);w(68,256);w(72,256);w(76,5);
+ w(84,0x60000000);w(88,384);w(100,72);w(104,72);
+ const size_t p=128;b[p+4]='L';w(p+52,0x1234);w(p+68,224);w(p+36,96);w(p+40,160);w(p+44,160);w(p+48,160);
+ b[p+96]=32;w(p+100,1u<<16);w(p+112,0x1357);
+ b[p+128]=32;w(p+132,(1u<<16)|0x8000u);
+ w(p+160,0x2468);w(p+168,0x79f8e492);
+ w(p+224,0xe5910000);w(p+228,0xe2400007);w(p+232,0xe12fff1e);
+ w(p+240,0xe3a0002a);w(p+244,0xe12fff1e);w(p+248,0xe3a00000);w(p+252,0xe12fff1e);
+ unsigned offsets[]={120,124,164,152,156,172},addends[]={160,164,240,168,172,248};
+ for(unsigned i=0;i<6;++i){w(384+12*i,2u<<8);w(388+12*i,addends[i]);w(392+12*i,offsets[i]);}
+ return b;
+}
+static int guest_load_start_test(){
+ namespace fs=std::filesystem;
+ auto temp=fs::temp_directory_path()/("pitaya-loadstart-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+ struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{temp};
+ fs::create_directories(temp/"app"/"sce_module");fs::create_directories(temp/"save");
+ auto write=[&](const char* name,const std::vector<uint8_t>& bytes){std::ofstream out(temp/"app"/"sce_module"/name,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());};
+ write("Ordinary.suprx",library_file());write("Broken.suprx",std::vector<uint8_t>(64));
+ VitaModule m;m.image.entry=0x1000;std::vector<uint8_t> code(116);
+ auto w=[&](size_t p,uint32_t value){for(unsigned j=0;j<4;++j)code[p+j]=uint8_t(value>>(8*j));};
+ const uint32_t words[]={0xe92d4070,0xe24dd008,0xe58d4000,0xe58d5004,0xeb00000a,0xe28dd008,0xe3500000,0x55860000,0x5b000007,0xe8bd8070};
+ for(unsigned i=0;i<sizeof(words)/4;++i)w(4*i,words[i]);
+ w(0x40,0xe7f000f0);w(0x44,0xe7f000f0);
+ const uint32_t stopWords[]={0xe92d4010,0xe24dd008,0xe58d4000,0xe58d5004,0xeb000002,0xe28dd008,0xe8bd8010};
+ for(unsigned i=0;i<sizeof(stopWords)/4;++i)w(0x50+4*i,stopWords[i]);w(0x70,0xe7f000f0);
+ m.image.regions={{0x1000,5,std::move(code)}};
+ m.symbols={{0xcae9ace6,0x2dcc4afa,0x1040,true,false},{0x1357,0x2468,0x1044,true,false},{0xcae9ace6,0x2415f8a4,0x1070,true,false}};
+ LocalGuest guest(link_modules({m}));Bridge bridge([](const std::string&){});guest.attach(bridge);bridge.kernel.mount(temp/"app",temp/"save","TEST00001");
+ auto stack=bridge.kernel.memory.allocate(4096,16),path=bridge.kernel.memory.allocate(128,4),opts=bridge.kernel.memory.allocate(16,4);
+ auto put=[&](uint32_t p,uint32_t v){auto b=bridge.kernel.memory.view(p,4);for(unsigned j=0;j<4;++j)b[j]=uint8_t(v>>(8*j));};
+ auto get=[&](uint32_t p){auto b=bridge.kernel.memory.view(p,4);uint32_t v=0;for(unsigned j=0;j<4;++j)v|=uint32_t(b[j])<<(8*j);return v;};
+ put(opts,4);put(opts+4,7);
+ auto run=[&](std::string_view name,uint32_t& result){
+   auto b=bridge.kernel.memory.view(path,128);std::fill(b.begin(),b.end(),0);std::copy(name.begin(),name.end(),b.begin());
+   put(opts+8,0xabcdef01);put(opts+12,0);
+   uint32_t r[16]{},f=0;r[0]=path;r[1]=4;r[2]=opts+4;r[4]=opts;r[5]=opts+8;r[6]=opts+12;r[13]=stack+4096-16;r[14]=0xffffffffu;
+   auto rc=bridge.execute(r,&f,10000,0x1000);result=r[0];return rc;
+ };
+ uint32_t result=0;
+ if(run("app0:/sce_module/missing.suprx",result)||result!=0x8002d01c||get(opts+8)!=0xabcdef01)return 10;
+ if(run("app0:/sce_module/broken.suprx",result)||result!=0x8002d01e||get(opts+8)!=0xabcdef01)return 11;
+ if(run("app0:/SCE_MODULE/ordinary.SUPRX",result)||result!=42||get(opts+8)||!get(opts+12)||guest.activeModules.size()!=1)return 12;
+ auto uid=get(opts+12);if(uid!=guest.activeModules.back().uid)return 13;
+ if(run("ux0:/app/TEST00001/sce_module/ORDINARY.suprx",result)||result!=0x8002d014||guest.activeModules.size()!=1)return 14;
+ auto stop=[&](uint32_t id){
+   put(opts+8,0xabcdef01);
+   uint32_t r[16]{},f=0;r[0]=id;r[4]=opts;r[5]=opts+8;r[13]=stack+4096-16;r[14]=0xffffffffu;
+   auto rc=bridge.execute(r,&f,10000,0x1050);result=r[0];return rc;
+ };
+ if(stop(uid)||result||get(opts+8)||!guest.activeModules.empty())return 15;
+ if(stop(uid)||result!=0x8002d011||get(opts+8)!=0xabcdef01)return 19;
+ if(run("sce_module/ordinary.suprx",result)||result!=42)return 16;
+ if(stop(guest.activeModules.back().uid)||result||!guest.activeModules.empty())return 17;
+ if(run("app0:/other/loader.suprx",result)!=-6||!guest.activeModules.empty())return 18;
+ return 0;
+}
 int main(){
+ if(auto rc=guest_load_start_test())return rc;
  LocalGuest guest(root());Bridge bridge([](const std::string&){});guest.attach(bridge);
  auto arena=bridge.kernel.memory.allocate(4096,4096),stack=bridge.kernel.memory.allocate(4096,16);
  auto run=[&](uint32_t pc,uint32_t& result){uint32_t r[16]{},f=0;r[13]=stack+4096-16;r[14]=0xffffffffu;int rc=bridge.execute(r,&f,1000,pc);result=r[0];return rc;};

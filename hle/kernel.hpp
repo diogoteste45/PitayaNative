@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include <fstream>
+#include <optional>
 namespace pitaya::hle {
 // Prototype subset of user-mode NIDs, not a complete Vita kernel ABI.
 class Kernel {
@@ -62,6 +63,11 @@ public:
   std::array<TouchPanel,2> touch;
   std::string stdio_snapshot(unsigned stream){std::lock_guard lk(guard);return stream==1||stream==2?stdioOutput[stream-1]:std::string{};}
   std::string module_load_report(std::span<const uint32_t> args);
+  struct ModuleInput {std::string logicalPath;std::vector<uint8_t> bytes;};
+  // Ordinary application libraries only. Other loader paths retain the
+  // existing diagnostic stop; no external loader-specific behavior.
+  std::optional<ModuleInput> read_ordinary_module(uint32_t path);
+
   void clear_thread_errno();
   void set_touch(unsigned port,std::span<const TouchPoint> points);
   Display display;
