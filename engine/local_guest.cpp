@@ -103,14 +103,14 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
    activeModules.back().started=true;return activeModules.back().uid;
  }catch(const std::exception&){return {};}
 }
-bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid){
- if(bridge.localGuest!=this||!bridge.begin_module_transition())return false;
+bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid,bool fromGuest,std::array<uint32_t,4> stopArgs){
+ if(bridge.localGuest!=this||!bridge.begin_module_transition(fromGuest))return false;
  struct Guard{Bridge& b;~Guard(){b.end_module_transition();}} guard{bridge};
  // Only a host-confirmed quiescent, last-added module can be stopped.
  // Never claim that arbitrary guest-held pointers are safe to reclaim.
  if(activeModules.empty()||activeModules.back().uid!=uid||!activeModules.back().started||activeModules.back().faulted)return false;
  auto& active=activeModules.back();
- auto result=bridge.invoke_guest_callback(active.stop,{0,0,0,0});
+ auto result=bridge.invoke_guest_callback(active.stop,stopArgs);
  if(!result||*result){active.faulted=true;bridge.fault_module_transition();return false;}
  for(auto binding:active.pending)module.symbols[binding.symbolIndex].target=0;
  for(size_t i=active.firstRegion;i<module.image.regions.size();++i){
@@ -118,6 +118,28 @@ bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid){
  }
  module.image.regions.resize(active.firstRegion);module.symbols.resize(active.firstSymbol);module.symbolOwners.resize(active.firstSymbol);
  activeModules.pop_back();++moduleGeneration;return true;
+}
+int LocalGuest::stop_unload_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t caller,uint32_t& result){
+ auto fail=[&](uint32_t code){result=code;return 0;};
+ if(a.size()<6||a[3]||a[1]>4096||(a[1]&&!a[2]))return fail(0x80020005u);
+ if(Bridge::executingBridge!=&bridge||Bridge::currentThread!=1)return fail(0x8002d01du);
+ auto it=std::find_if(activeModules.begin(),activeModules.end(),[&](const auto& m){return m.uid==a[0];});
+ if(it==activeModules.end())return fail(0x8002d011u);
+ if(it->logicalPath.empty()||it!=std::prev(activeModules.end())||!it->started||it->faulted)return fail(0x8002d002u);
+ // Only a return into the initial executable is admitted, not self-unload
+ // or a call from another dynamic module. Arenas are never recycled.
+ auto pc=caller&~1u;
+ if(!std::any_of(mainRanges.begin(),mainRanges.end(),[&](const auto& r){return pc>=r.base&&uint64_t(pc)-r.base<r.size;}))return fail(0x8002d002u);
+ try{
+   if(a[4]){auto b=bridge.kernel.memory.view(a[4],4);if(b[0]!=4||b[1]||b[2]||b[3])return fail(0x80020005u);}
+   if(a[1])bridge.kernel.memory.view(a[2],a[1]);
+   if(a[5])bridge.kernel.memory.view(a[5],4);
+   if(!deactivate_module(bridge,a[0],true,{a[1],a[2],0,0})){
+     if(bridge.moduleTransitionFault)return -6;return fail(0x8002d01du);
+   }
+   if(a[5]){auto b=bridge.kernel.memory.view(a[5],4);std::fill(b.begin(),b.end(),0);}
+   result=0;bridge.record("[MODULE] ordinary module stop returned zero and mapping removed");return 0;
+ }catch(const std::exception&){return fail(0x80020005u);}
 }
 int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t& result){
  // A bounded initial ABI tier. The existing module probe handles external
