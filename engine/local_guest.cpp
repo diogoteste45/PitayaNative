@@ -218,6 +218,72 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
    return fail(noexec);
  }
 }
+void LocalGuest::set_module_state(uint32_t uid,uint32_t state){
+ std::lock_guard lock(moduleRecordsGuard);
+ for(auto& rec:module.moduleRecords)if(rec.uid==uid){rec.state=state;return;}
+ throw std::runtime_error("module record missing");
+}
+bool LocalGuest::start_active_module(Bridge& bridge,ActiveModule& active,std::array<uint32_t,4> args){
+ if(active.started||active.faulted||!active.entry)return false;
+ auto result=bridge.invoke_guest_callback(active.entry,args);
+ if(!result||*result){
+   // The lifecycle may have modified guest state: never pretend rollback
+   // or permit execution to continue after a failed start.
+   active.faulted=true;bridge.fault_module_transition();return false;
+ }
+ active.started=true;set_module_state(active.uid,6);return true;
+}
+bool LocalGuest::stop_active_module(Bridge& bridge,ActiveModule& active,std::array<uint32_t,4> args){
+ if(!active.started||active.faulted||!active.stop)return false;
+ {std::lock_guard lock(moduleRecordsGuard);
+  for(const auto& rec:module.moduleRecords)if(rec.uid==active.uid&&(rec.attributes&1u))return false;}
+ auto result=bridge.invoke_guest_callback(active.stop,args);
+ if(!result||*result){active.faulted=true;bridge.fault_module_transition();return false;}
+ active.started=false;set_module_state(active.uid,9);return true;
+}
+int LocalGuest::ordinary_module_lifecycle(Bridge& bridge,uint32_t nid,std::span<const uint32_t> a,uint32_t caller,uint32_t& result){
+ constexpr uint32_t invalid=0x80020005u,busy=0x8002d01du,inUse=0x8002d002u,noModule=0x8002d011u,
+   alreadyStarted=0x8002d014u,notStarted=0x8002d015u,notStopped=0x8002d016u;
+ auto fail=[&](uint32_t code){result=code;return 0;};
+ bool unload=nid==0x1987920eu,start=nid==0x702425d5u;
+ if(a.size()<(unload?3u:6u)||(unload?a[1]:a[3])||(!unload&&(a[1]>4096||(a[1]&&!a[2]))))return fail(invalid);
+ if(Bridge::executingBridge!=&bridge||Bridge::currentThread!=1)return fail(busy);
+ auto it=std::find_if(activeModules.begin(),activeModules.end(),[&](const auto& m){return m.uid==a[0];});
+ if(it==activeModules.end()){
+   std::lock_guard lock(moduleRecordsGuard);
+   for(const auto& rec:module.moduleRecords)if(rec.uid==a[0])return fail(inUse);
+   return fail(noModule);
+ }
+ if(it->logicalPath.empty()||it!=std::prev(activeModules.end())||it->faulted)return fail(inUse);
+ auto pc=caller&~1u;
+ if(!std::any_of(mainRanges.begin(),mainRanges.end(),[&](const auto& r){return pc>=r.base&&uint64_t(pc)-r.base<r.size;}))return fail(inUse);
+ if(start&&it->started)return fail(alreadyStarted);
+ if(unload&&it->started)return fail(notStopped);
+ if(!start&&!unload&&!it->started)return fail(notStarted);
+ try{
+   auto option=unload?a[2]:a[4];unsigned bytes=unload?4:16;
+   if(option){
+     auto b=bridge.kernel.memory.view(option,bytes);
+     if(b[0]!=bytes||b[1]||b[2]||b[3])return fail(invalid);
+   }
+   if(!unload&&a[1])bridge.kernel.memory.view(a[2],a[1]);
+   if(!unload&&a[5])bridge.kernel.memory.view(a[5],4);
+ }catch(const std::exception&){return fail(invalid);}
+ if(!bridge.begin_module_transition(true))return fail(busy);
+ struct Guard{Bridge& b;~Guard(){b.end_module_transition();}} guard{bridge};
+ try{
+   if(unload){
+     remove_last_module(bridge);bridge.record("[MODULE] ordinary stopped/ready module removed");
+   }else{
+     auto args=std::array<uint32_t,4>{a[1],a[2],0,0};
+     bool ok=start?start_active_module(bridge,*it,args):stop_active_module(bridge,*it,args);
+     if(!ok){if(bridge.moduleTransitionFault)return -6;return fail(inUse);}
+     if(a[5]){auto b=bridge.kernel.memory.view(a[5],4);std::fill(b.begin(),b.end(),0);}
+     bridge.record(start?"[MODULE] ordinary separate start returned zero":"[MODULE] ordinary separate stop returned zero");
+   }
+   result=0;return 0;
+ }catch(const std::exception&){bridge.fault_module_transition();return -6;}
+}
 void LocalGuest::mark_module_started(size_t index){
  std::lock_guard lock(moduleRecordsGuard);
  if(index<module.moduleRecords.size())module.moduleRecords[index].state=6;
