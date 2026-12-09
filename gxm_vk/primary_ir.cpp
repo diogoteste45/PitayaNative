@@ -11,7 +11,7 @@ namespace pitaya::gxm {
 namespace {
 using Id=uint32_t;
 unsigned f(uint64_t w,unsigned s,unsigned n){return unsigned((w>>s)&((1ull<<n)-1));}
-struct Unsupported{unsigned line;};
+struct Unsupported{unsigned line;int bank=-1;unsigned word=0;};
 void need(bool ok,std::source_location loc=std::source_location::current()){if(!ok)throw Unsupported{loc.line()};}
 struct Writer{
  std::vector<uint32_t> w{0x07230203,0x00010000,0,0,0};Id next=1;
@@ -86,7 +86,8 @@ struct Lower {
    Id id=0;
    if(r.bank==ROM){need(!half&&lane<2);constexpr unsigned rom[4][2]={{0,0},{0,1},{1,0},{1,1}};id=constants[rom[r.base][lane]];}
    else{need(r.base+lane<256&&(!half||r.bank==GPI));id=state[r.bank][r.base+lane];}
-   need(id!=0);return half?unary(116,id):id;
+   if(!id)throw Unsupported{std::source_location::current().line(),int(r.bank),r.base+lane};
+   return half?unary(116,id):id;
  }
  Id mod(Id a,unsigned m){if(m&2)a=glsl(4,a);if(m&1)a=unary(127,a);return a;}
  void write(Ref r,unsigned mask,const std::array<Id,4>& v,bool half=false){
@@ -200,7 +201,7 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,Pri
      switch(w>>59){case 1:l.nmad(w,false);break;case 2:l.nmad(w,true);break;case 3:l.mad(w);break;case 0:l.mad2(w);break;case 8:l.pack(w);break;case 28:l.sample(p,w);break;case 9:need(alpha&&!phaseDone);l.test(w);break;default:need(false);}
    }
    need(phaseDone&&(!alpha||l.killed));return l.finish();
- }catch(const Unsupported& e){if(failure)*failure={active,e.line};return {};}
+ }catch(const Unsupported& e){if(failure)*failure={active,e.line,e.bank,e.word};return {};}
  catch(const UsseContextUnsupported&){if(failure)failure->instruction=active;return {};}
  catch(const std::runtime_error&){if(failure)failure->instruction=active;return {};}
 
