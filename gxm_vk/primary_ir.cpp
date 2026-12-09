@@ -103,7 +103,9 @@ struct Lower {
  }
  void nmad(uint64_t w,bool half){
    constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(3ull<<53)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(15ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<37)|(1ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(127ull<<15)|(7ull<<12)|(63ull<<6)|63ull;
-   need(!(w&~allowed));auto d=reg(f(w,32,2),f(w,22,6),f(w,51,1),true);
+   // SYNCSTART is a scheduling marker for the read-only fragment ALU.
+   // Forward paths are already evaluated in uniform order after WDF.
+   need(!(w&~(allowed|(branched?(1ull<<52):0ull))));auto d=reg(f(w,32,2),f(w,22,6),f(w,51,1),true);
    auto a=reg(f(w,30,2),f(w,6,6),f(w,49,1)),b=reg(f(w,28,2),f(w,0,6),f(w,48,1));
    unsigned mask=f(w,39,4),op=f(w,12,3),full=f(w,15,7)|(f(w,34,2)<<7)|(f(w,50,1)<<9)|(f(w,53,2)<<10);
    bool derivative=op==3||op==4;
@@ -293,7 +295,7 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,Pri
    bool alpha=p.flags==0x00180809u||p.flags==0x0018080bu;
    need((p.flags==0x00180805u||alpha||branched)&&p.minor>=5&&p.interface==iface&&(p.samplerQuery==q||p.samplerQuery==qHalf)&&p.texunits==33&&
      p.defaultUniformBase==0&&(p.defaultUniformWords==4||p.defaultUniformWords==8||p.defaultUniformWords==12)&&
-     !p.secondary.empty()&&p.primary.size()>=3&&p.primary.size()<=128&&p.primary.front()==(alpha?0xfa44010000000000ull:0xfa44070000000000ull));
+     !p.secondary.empty()&&p.primary.size()>=3&&p.primary.size()<=128&&p.primary.front()==(alpha?(branched?0xfa44210000000000ull:0xfa44010000000000ull):0xfa44070000000000ull));
    bool units[2]{};unsigned uniformMask=0;
    for(auto& a:p.parameters){if(a.category==2){need(a.resource<2&&a.arraySize==1&&!units[a.resource]);units[a.resource]=true;}
      else{need(a.category==1&&!a.type&&a.components==4&&a.container==14&&a.arraySize==1&&a.resource%4==0&&a.resource<p.defaultUniformWords);unsigned bit=1u<<(a.resource/4);need(!(uniformMask&bit));uniformMask|=bit;}}
