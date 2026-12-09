@@ -120,3 +120,16 @@ The rotating cube closes the earlier static-cube Android uncertainty. See STATUS
 - Conservative T32 TBB/TBH decoding for adjacent narrow CMP/BHI/PC-relative tables (bounded table entries and executable targets) and shifted ADD/ORR operand lifting. Unknown table forms remain explicit failures; no claim of arbitrary indirect branch coverage. Original switch fixture exercises both table widths and out-of-range default cases; CI validation pending at commit creation.
 
 - Prototype multi-module startup now orders ordinary function-provider dependencies, emits initializer entry addresses, runs zero-argument initializers before main in the linked runtime, and packs module-local TLS templates into a per-thread allocation with MRC resolved by executable module range. Cross-module TLS symbols, variable imports, ambiguous exports, cycle handling beyond rejection, module stop/unload, and actual Android retail launch remain unsupported. Original native fixture tests initializer -> TLS -> imported function; CI pending.
+
+## Current blockers: PR29 baseline (397c1725)
+Actual local default eboot.bin, CI artifact 16264914976: 60/74 full translations. Shader ordinals and structural diagnosis (no proprietary instruction words):
+
+| Ordinals (1-based) | Size in bytes (in order) | First verified blocker |
+|---|---|---|
+| 17, 25, 30, 31 | 571, 528, 594, 567 | Primary instruction 2, VNMAD (class 1), reads SA14/SA10/SA18/SA14 respectively, outside default 8/4/12/8-word window. Secondary program writes those registers. Compact live SA push ABI implemented; retest required. |
+| 3, 12, 20, 23 | 643, 596, 647, 662 | Flags 0x180803 not accepted by bounded straight-line profile; branch/gradient control-flow semantics remain unsupported. Existing descriptor bytes and query match two-texture layout. |
+| 13, 22, 29, 32 | 714, 691, 648, 687 | Flags 0x18080b not accepted; branch/gradient/alpha phase variant. Need CFG and register merge semantics. |
+| 36 | 368 | Fragment interface rejection; one sampler, 4 uniform words, 10 primary instructions including VCOMP. No equivalent general one-sampler VCOMP lowering yet. |
+| 74 | 319 | Vertex interface rejection; 4 default uniform words, 5 primary instructions, different PA mask and output layout. No verified stream ABI for this profile. |
+
+Default executable reaches entry after 7 starts, stops at sceKernelLoadStartModule (NID 0x2dcc4afa, library 0xcae9ace6, thread 1, PC 0x81305f20, R0 0x8136aa28, R1-R8 zero, R9 0x811ec055, R10-R11 zero, R12 0x81305f20, SP 0x91822fc0, LR 0x8136a9fb, flags 0x60000000). The pointed string requests the third-party Mai loader. LINK_POLICY forbids automatic alternate selection or third-party loader emulation. This is an explicit blocker, not an HLE success stub. Runtime reach 74/3,582,528 bytes, no frames. No Adreno test. New shader regressions are original CPU/structural fixtures; per-correction SDK pixel validation not yet implemented.

@@ -51,6 +51,14 @@ int main(int argc,char** argv){
  auto invalid=p;invalid.literals.clear();try{prepare_secondary_uniforms(invalid);return 12;}catch(const std::exception&){}
  invalid=p;invalid.literalBase=0;try{prepare_secondary_uniforms(invalid);return 13;}catch(const std::exception&){}
  invalid=p;invalid.secondary[0]|=1ull<<49;try{translate_spirv(invalid);return 14;}catch(const std::exception&){}
+ // Register 10 is outside the default uniform window; register 5 is
+ // a literal. The push ABI must carry both, not substitute zero or expose holes.
+ auto external=p;external.secondary={nmad(5,0,2,1,1,1,1),vcomp(1,5,1,0,0,true)};
+ auto extended=prepare_secondary_uniforms(external);
+ auto mapping=secondary_push_registers(extended);
+ if(mapping!=std::vector<unsigned>{0,1,2,3,5,10})return 15;
+ auto packed=secondary_push_values(extended,std::array<float,4>{.75f,.5f,.25f,1.f});
+ if(packed[2]!=4.f||packed[4]!=1.f||packed[5]!=.25f||packed[6]!=0.f)return 16;
  if(argc==2){auto spirv=secondary_compute_spirv(ir);std::ofstream f(std::string(argv[1])+"/secondary.comp.spv",std::ios::binary);f.write(reinterpret_cast<const char*>(spirv.data()),spirv.size()*4);if(!f)return 8;}
  std::cout<<"Secondary IR arithmetic, lane aliasing and strict rejection passed\n";
 }

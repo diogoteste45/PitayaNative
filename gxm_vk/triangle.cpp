@@ -477,7 +477,7 @@ Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,uint32_t 
 }
 Triangle::Triangle(ANativeWindow* w,const std::filesystem::path& cache,gxm::Draw draw,const std::filesystem::path& driver,bool fsr){
  if(!draw.queued||draw.vertices.empty()||(draw.stride!=16&&draw.stride!=24&&draw.stride!=20&&!(draw.matrixEnabled&&draw.stride==28))||draw.vertices.size()%(draw.stride/4)||draw.indices.empty()||draw.vs.size()<5||draw.fs.size()<5)throw std::runtime_error("invalid GXM draw");
- if(draw.fragmentUniformBytes!=0&&draw.fragmentUniformBytes!=16&&draw.fragmentUniformBytes!=32&&draw.fragmentUniformBytes!=48)throw std::runtime_error("invalid fragment uniform size");
+ if(draw.fragmentUniformBytes!=0&&draw.fragmentUniformBytes!=16&&draw.fragmentUniformBytes!=32&&draw.fragmentUniformBytes!=48&&draw.fragmentUniformBytes!=64)throw std::runtime_error("invalid fragment uniform size");
  if(!draw.texRgba.empty()&&((draw.stride!=24&&draw.stride!=20)||!draw.texWidth||!draw.texHeight||draw.texRgba.size()!=size_t(draw.texWidth)*draw.texHeight*4))throw std::runtime_error("invalid GXM texture");
  const auto& t=draw.texture1;if(!t.rgba.empty()&&(draw.texRgba.empty()||!t.width||!t.height||t.width>4096||t.height>4096||t.rgba.size()!=size_t(t.width)*t.height*4))throw std::runtime_error("invalid second GXM texture");
  p=Impl::create(w,driver,[&](Impl& s,bool preserve){s.cachePath=cache;s.fsr=fsr;if(preserve)s.guestDraw=draw;else s.guestDraw=std::move(draw);if(!s.guestDraw.texRgba.empty()){s.texWidth=s.guestDraw.texWidth;s.texHeight=s.guestDraw.texHeight;s.guestPixels=s.guestDraw.texRgba;}});

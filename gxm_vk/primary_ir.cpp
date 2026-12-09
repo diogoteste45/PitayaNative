@@ -11,7 +11,7 @@ namespace pitaya::gxm {
 namespace {
 using Id=uint32_t;
 unsigned f(uint64_t w,unsigned s,unsigned n){return unsigned((w>>s)&((1ull<<n)-1));}
-struct Unsupported{unsigned line;};
+struct Unsupported{unsigned line;int bank=-1;unsigned word=0;};
 void need(bool ok,std::source_location loc=std::source_location::current()){if(!ok)throw Unsupported{loc.line()};}
 struct Writer{
  std::vector<uint32_t> w{0x07230203,0x00010000,0,0,0};Id next=1;
@@ -53,7 +53,8 @@ struct Lower {
  std::array<Id,4> color{},predicate{};
  bool sampledDependent=false,waiting=false,finished=false,killed=false;
  unsigned words;
- explicit Lower(unsigned n):words(n){
+ explicit Lower(std::span<const unsigned> regs):words(unsigned((regs.size()+3)/4*4)){
+   unsigned n=words;
    main=s.id();ext=s.id();vt=s.id();ft=s.id();ut=s.id();bt=s.id();v2=s.id();v4=s.id();fn=s.id();uv=s.id();out=s.id();
    image=s.id();sampled=s.id();tex0=s.id();tex1=s.id();sptr=s.id();block=s.id();bptr=s.id();ptr=s.id();uniform=s.id();
    auto inPtr=s.id(),outPtr=s.id(),vecPtr=s.id();
@@ -65,13 +66,13 @@ struct Lower {
    s.op(19,{vt});s.op(22,{ft,32});s.op(21,{ut,32,0});s.op(20,{bt});s.op(23,{v2,ft,2});s.op(23,{v4,ft,4});s.op(33,{fn,vt});
    const float values[]{0,1,2,.5f};for(unsigned i=0;i<4;++i){s.op(43,{ft,constants[i],std::bit_cast<uint32_t>(values[i])});s.op(43,{ut,indices[i],i});}
    // Each member is a vec4 at an explicit Vulkan push-constant offset.
-   if(n==4)s.op(30,{block,v4});else if(n==8)s.op(30,{block,v4,v4});else if(n==12)s.op(30,{block,v4,v4,v4});else need(false);
+   if(n==4)s.op(30,{block,v4});else if(n==8)s.op(30,{block,v4,v4});else if(n==12)s.op(30,{block,v4,v4,v4});else if(n==16)s.op(30,{block,v4,v4,v4,v4});else need(false);
    s.op(32,{bptr,9,block});s.op(32,{ptr,9,v4});s.op(59,{bptr,uniform,9});
    s.op(25,{image,ft,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{sptr,0,sampled});
    s.op(32,{inPtr,1,v2});s.op(32,{outPtr,3,v4});s.op(59,{inPtr,uv,1});s.op(59,{outPtr,out,3});s.op(59,{sptr,tex0,0});s.op(59,{sptr,tex1,0});
    s.op(54,{vt,main,0,fn});s.op(248,{s.id()});
    for(unsigned i=0;i<n/4;++i){auto p=s.id(),v=s.id();s.op(65,{ptr,p,uniform,indices[i]});s.op(61,{v4,v,p});
-     for(unsigned j=0;j<4;++j)state[SA][4*i+j]=extract(v,j);}
+     for(unsigned j=0;j<4;++j)if(4*i+j<regs.size())state[SA][regs[4*i+j]]=extract(v,j);}
    auto tc=s.id(),t=s.id(),sample=s.id();s.op(61,{v2,tc,uv});s.op(61,{sampled,t,tex0});s.op(87,{v4,sample,t,tc});
    for(unsigned i=0;i<4;++i)state[PA][i]=extract(sample,i);
  }
@@ -85,7 +86,8 @@ struct Lower {
    Id id=0;
    if(r.bank==ROM){need(!half&&lane<2);constexpr unsigned rom[4][2]={{0,0},{0,1},{1,0},{1,1}};id=constants[rom[r.base][lane]];}
    else{need(r.base+lane<256&&(!half||r.bank==GPI));id=state[r.bank][r.base+lane];}
-   need(id!=0);return half?unary(116,id):id;
+   if(!id)throw Unsupported{std::source_location::current().line(),int(r.bank),r.base+lane};
+   return half?unary(116,id):id;
  }
  Id mod(Id a,unsigned m){if(m&2)a=glsl(4,a);if(m&1)a=unary(127,a);return a;}
  void write(Ref r,unsigned mask,const std::array<Id,4>& v,bool half=false){
@@ -187,8 +189,9 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,Pri
    for(auto& a:p.parameters){if(a.category==2){need(a.resource<2&&a.arraySize==1&&!units[a.resource]);units[a.resource]=true;}
      else{need(a.category==1&&!a.type&&a.components==4&&a.container==14&&a.arraySize==1&&a.resource%4==0&&a.resource<p.defaultUniformWords);unsigned bit=1u<<(a.resource/4);need(!(uniformMask&bit));uniformMask|=bit;}}
    need(units[0]&&units[1]&&uniformMask==(1u<<(p.defaultUniformWords/4))-1);
-   (void)prepare_secondary_uniforms(p);
-   Lower l(p.defaultUniformWords);
+   auto plan=prepare_secondary_uniforms(p);
+   auto regs=secondary_push_registers(plan);
+   Lower l(regs);
    bool phaseDone=!alpha;
    for(size_t pc=1;pc<p.primary.size();++pc){
      active=pc;auto w=p.primary[pc];if(w==0xf920000000000000ull||w==0xf920080000000000ull){need(l.waiting);l.waiting=false;continue;}
@@ -198,7 +201,7 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,Pri
      switch(w>>59){case 1:l.nmad(w,false);break;case 2:l.nmad(w,true);break;case 3:l.mad(w);break;case 0:l.mad2(w);break;case 8:l.pack(w);break;case 28:l.sample(p,w);break;case 9:need(alpha&&!phaseDone);l.test(w);break;default:need(false);}
    }
    need(phaseDone&&(!alpha||l.killed));return l.finish();
- }catch(const Unsupported& e){if(failure)*failure={active,e.line};return {};}
+ }catch(const Unsupported& e){if(failure)*failure={active,e.line,e.bank,e.word};return {};}
  catch(const UsseContextUnsupported&){if(failure)failure->instruction=active;return {};}
  catch(const std::runtime_error&){if(failure)failure->instruction=active;return {};}
 

@@ -129,6 +129,20 @@ std::array<float,SecondaryIR::registers> run_secondary_uniforms(
  for(auto [reg,raw]:plan.literalBits)sa.at(reg)=std::bit_cast<float>(raw);
  return evaluate_secondary(plan.ir,sa);
 }
+std::vector<unsigned> secondary_push_registers(const SecondaryUniformPlan& plan){
+ if(plan.uniformBase||!plan.uniformWords||plan.uniformWords>16)throw UsseContextUnsupported(UsseContext::secondary_program);
+ std::vector<unsigned> regs;
+ for(unsigned i=0;i<plan.uniformWords;++i)regs.push_back(i);
+ for(unsigned i=plan.uniformWords;i<SecondaryIR::registers;++i)
+   if(plan.literalBits.contains(i)||plan.ir.outputs[i]!=SecondaryIR::invalid)regs.push_back(i);
+ if(regs.size()>16)throw UsseContextUnsupported(UsseContext::secondary_program);
+ return regs;
+}
+std::array<float,16> secondary_push_values(const SecondaryUniformPlan& plan,std::span<const float> uniforms){
+ auto regs=secondary_push_registers(plan);auto sa=run_secondary_uniforms(plan,uniforms);
+ std::array<float,16> result{};for(unsigned i=0;i<regs.size();++i)result[i]=sa[regs[i]];
+ return result;
+}
 std::vector<uint32_t> secondary_compute_spirv(const SecondaryIR& ir){
  Writer s;auto main=s.id(),ext=s.id(),vt=s.id(),ft=s.id(),ut=s.id(),fn=s.id(),len=s.id(),arr=s.id(),block=s.id(),bp=s.id(),fp=s.id(),buf=s.id(),one=s.id();
  std::array<uint32_t,SecondaryIR::registers> indices{};for(auto& i:indices)i=s.id();

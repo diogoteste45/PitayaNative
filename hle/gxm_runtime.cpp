@@ -350,8 +350,15 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
      draw.fragmentUniformBytes=bytes;
      for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=std::bit_cast<float>(word(fragmentUniform+4*i));
       if(auto it=fragmentSecondary.find(fs);it!=fragmentSecondary.end()){
-        auto sa=gxm::run_secondary_uniforms(it->second,std::span<const float>(draw.fragmentUniform).first(bytes/4));
-        for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=sa[i];
+        auto input=std::span<const float>(draw.fragmentUniform).first(bytes/4);
+        if(dualTextureFragments.contains(fs)){
+          auto regs=gxm::secondary_push_registers(it->second);
+          auto packed=gxm::secondary_push_values(it->second,input);
+          draw.fragmentUniform=packed;draw.fragmentUniformBytes=uint32_t((regs.size()+3)/4*16);
+        }else{
+          auto sa=gxm::run_secondary_uniforms(it->second,input);
+          for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=sa[i];
+        }
       }
    }
    if(sceneDepth){draw.depthEnabled=true;draw.depthCompare=depthCompare;draw.depthWrite=depthWrite;draw.clearDepth=depthSurfaces.at(sceneDepth).clear;}

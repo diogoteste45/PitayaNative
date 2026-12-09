@@ -46,3 +46,6 @@ No commercial executable, firmware, keys, saves or generated commercial code bel
 Created by [diogoteste45](https://github.com/diogoteste45). Independent of Sony Interactive Entertainment.
 
 Folder and module analysis does not unlock or decrypt files. A `sce_pfs` directory only indicates metadata is present; all game files must already be accessible as plaintext. Optional `.suprx` release assets are bounded and private-only. No full commercial runtime or dynamic module initialization.
+
+### Current measured baseline (PR29)
+Independent local Shovel Knight default executable audit using CI artifact 16264914976: 60/74 embedded GXP translated, 16/16 secondary prepared and 24/24 dependent samples decoded. All seven module starts complete, but the default executable stops at a third-party loader request; zero game frames. Static CFG reach is 1.25%, not runtime coverage. See [STATUS](docs/STATUS.md) and [BLOCKERS](docs/BLOCKERS.md) for exact scope and limitations. The live secondary SA push ABI changes are pending new CI and local corpus validation.
