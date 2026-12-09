@@ -180,6 +180,13 @@ int main(int argc,char** argv){
  auto genAlphaSpv=translate_spirv(genAlpha);bool conjunction=false,gkill=false;
  for(size_t i=5;i<genAlphaSpv.size();i+=genAlphaSpv[i]>>16){conjunction|=(genAlphaSpv[i]&65535)==167;gkill|=(genAlphaSpv[i]&65535)==252;}
  if(!conjunction||!gkill)return 68;
+ // Bit 54 is unspecified by the VTST encoding; it must not change
+ // either comparison, the chained predicate, or final discard.
+ genAlpha.primary[1]|=1ull<<54;
+ if(translate_spirv(genAlpha)!=genAlphaSpv)return 70;
+ genAlpha.primary[5]|=1ull<<54;
+ if(translate_spirv(genAlpha)!=genAlphaSpv)return 71;
+ genAlpha.primary[1]^=1ull<<54;genAlpha.primary[5]^=1ull<<54;
  genAlpha.primary[1]|=1ull<<56;if(dual_texture_fragment(genAlpha))return 69;
  // Independent blend descriptor with separate RGB and alpha equations.
  auto blend=decode_blend(0x29453207u);
