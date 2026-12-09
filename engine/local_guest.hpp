@@ -40,12 +40,14 @@ struct LocalGuest {
    size_t firstRegion{},firstSymbol{};
    std::vector<PendingFunctionBinding> pending;
    bool started{},faulted{};
+   uint32_t moduleNid{};std::string logicalPath;
  };
  std::vector<ActiveModule> activeModules;
  uint32_t nextModuleUid=0x50000000;
  uint64_t moduleGeneration=0;
  std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest=false,std::array<uint32_t,4> startArgs={});
  bool deactivate_module(Bridge&,uint32_t uid);
+ int load_start_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t& result);
 
  static int run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 };
