@@ -77,6 +77,7 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
       !bridge.kernel.imports.bound(n.nid)&&!Bridge::direct_import_status(n.nid))return {};
    auto entry=plan.candidate.image.entry;
    ActiveModule active{nextModuleUid++,arena,size,stop,module.image.regions.size(),module.symbols.size(),std::move(plan.pending),false,false};
+   active.moduleNid=plan.candidate.moduleNid;
    // Complete allocations before publishing. The guest memory belongs to
    // the arena for the whole session, and is not recycled on unload here.
    module.image.regions.reserve(module.image.regions.size()+plan.candidate.image.regions.size());
