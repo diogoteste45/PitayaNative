@@ -2,6 +2,7 @@
 #include "usse.hpp"
 #include "secondary_ir.hpp"
 #include "sample_ir.hpp"
+#include "primary_ir.hpp"
 #include "shader_cache.hpp"
 #include <fstream>
 #include <iostream>
@@ -19,6 +20,7 @@ int main(int argc,char** argv){
  if(!f.read(reinterpret_cast<char*>(bytes.data()),n)){std::cerr<<"read failed\n";return 2;}
  unsigned total=0,translated=0,secondary=0,decoded=0,prepared=0,samples=0,samplesDecoded=0;
  std::map<std::string,unsigned> blocked;
+ std::map<std::pair<size_t,unsigned>,unsigned> primaryFailures;
  for(size_t i=0;i+156<=bytes.size();++i){
    if(std::memcmp(bytes.data()+i,"GXP\0",4))continue;
    Program p{};try{p=parse_gxp(std::span(bytes).subspan(i));}catch(const std::exception&){continue;}
@@ -30,7 +32,7 @@ int main(int argc,char** argv){
    }
    for(auto w:p.primary)if((w>>59)==28){++samples;if(decode_dependent_sample(p,w))++samplesDecoded;}
    try{(void)translate_spirv(p);++translated;}
-   catch(const UsseContextUnsupported& e){++blocked[context_name(e.category)];}
+   catch(const UsseContextUnsupported& e){++blocked[context_name(e.category)];if(e.category==UsseContext::secondary_program){PrimaryFailure why;if(!lower_primary_fragment(p,&why))++primaryFailures[{why.instruction,why.sourceLine}];}}
    catch(const UsseUnsupported& e){++blocked["opcode_class_"+std::to_string(e.opcode)];}
    catch(const std::exception&){++blocked["other"];}
  }
@@ -38,6 +40,7 @@ int main(int argc,char** argv){
           <<"\nsecondary_decoded="<<decoded<<"\nsecondary_prepared="<<prepared<<"\n";
  std::cout<<"dependent_samples="<<samples<<"\ndependent_samples_decoded="<<samplesDecoded<<"\n";
  for(auto [k,v]:blocked)std::cout<<"blocked_"<<k<<"="<<v<<"\n";
+ for(auto [k,v]:primaryFailures)std::cout<<"primary_failure_pc_"<<k.first<<"_check_"<<k.second<<"="<<v<<"\n";
  if(argc==3){auto warm=warm_shader_cache(bytes,argv[2]);std::cout<<"cache_warm_translated="<<warm.translated<<"\ncache_warm_hits="<<warm.hits<<"\ncache_warm_limited="<<warm.limited<<"\n";}
  return total?0:1;
 }
