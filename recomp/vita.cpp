@@ -429,7 +429,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
        if(std::none_of(choices.begin(),choices.end(),[&](const auto& e){return e.address==n.address&&e.owner==i&&e.version==n.version;}))choices.push_back({n.address,i,n.version,std::move(issue)});
      }
      if(n.imported&&!n.variable&&!executable(n.address))throw std::runtime_error("import stub outside module code");
-     result.symbols.push_back(n);owners.push_back(i);
+     result.symbols.push_back(n);owners.push_back(i);result.symbolOwners.push_back(uint32_t(i));
    }
    if(result.symbols.size()>65536)throw std::runtime_error("linked NID limit");
    for(auto& region:m.image.regions){
