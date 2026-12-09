@@ -1,5 +1,5 @@
 find_package(Threads REQUIRED)
-add_library(pitaya_hle STATIC runtime.cpp kernel.cpp lwmutex.cpp gxm_runtime.cpp audio.cpp)
+add_library(pitaya_hle STATIC runtime.cpp module_probe.cpp kernel.cpp lwmutex.cpp gxm_runtime.cpp audio.cpp)
 target_include_directories(pitaya_hle PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(pitaya_hle PUBLIC Threads::Threads pitaya_gxp)
 if(ANDROID)
