@@ -28,6 +28,13 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
  prepare(input,modules);
  try{
   LocalGuest guest(load_local_modules(input,modules));
+  if(!guest.module.moduleRecords.empty()){
+   std::error_code ec;auto relative=std::filesystem::relative(input,app,ec);
+   if(!ec&&!relative.empty()&&!relative.is_absolute()){
+     bool valid=true;for(const auto& part:relative)if(part==".."||part==".")valid=false;
+     if(valid)guest.module.moduleRecords.front().logicalPath="app0:/"+relative.generic_string();
+   }
+  }
   Bridge bridge([](const std::string& s){log(s);});guest.attach(bridge);
   bridge.kernel.mount(app,save,title,source);
   auto cp=cache_path();if(!cp.empty()){
@@ -61,9 +68,9 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
      for(size_t j=i+1;j<guest.module.initializers.size();++j)append(initLine(j,"state=not_run reason=earlier_initializer_failed"));
      bridge.finish_threads();progress("initializer_failed");return "Inicializador módulo #"+std::to_string(guest.module.initializerModules[i])+": status "+std::to_string(status)+", retorno "+std::to_string(result)+". Exporte os logs.";
    }
-   ++completed;
+   guest.mark_module_started(guest.module.initializerModules[i]);++completed;
   }
-  progress("entry_started");
+  guest.mark_module_started(0);progress("entry_started");
   log("[LOCAL] entering actual guest entry");
   auto [status,result]=run(0,20000000u);bridge.finish_threads();progress(status<0?"entry_fault":"entry_returned");
   std::string report="Execução local: status "+std::to_string(status)+", retorno "+std::to_string(result)+"; quadros SceDisplay="+std::to_string(bridge.kernel.display.frames.load())+".";
