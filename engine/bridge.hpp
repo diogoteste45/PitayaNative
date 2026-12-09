@@ -7,6 +7,14 @@
 namespace pitaya::engine {
 struct Bridge {
   std::mutex logLock;
+  // Gate metadata changes against running guest code. A transition may
+  // call guest lifecycle code on its owning host thread only.
+  std::mutex executionGate;
+  unsigned activeExecutions=0;
+  std::thread::id transitionOwner;
+  bool begin_module_transition();
+  void end_module_transition();
+
   std::function<void(const std::string&)> logger;
   std::function<void(uint32_t,uint32_t,uint32_t)> audit;
   std::function<void(const std::string&)> fault;
