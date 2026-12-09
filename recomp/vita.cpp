@@ -583,4 +583,107 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
  if(audit)audit->plannedInitializers=uint32_t(result.initializers.size());
  return result;
 }
+IncrementalLinkPlan plan_module_link(const VitaModule& live,VitaModule candidate,uint32_t arenaBase,uint32_t arenaSize){
+ if(live.inspectionOnly||candidate.inspectionOnly||!arenaSize||uint64_t(arenaBase)+arenaSize>0x100000000ull||
+    live.symbolOwners.size()!=live.symbols.size()||candidate.image.regions.empty()||!candidate.symbolOwners.empty())
+   throw std::runtime_error("invalid incremental module input");
+ if(candidate.tlsImportCount||candidate.tlsExports.size()!=candidate.tlsExportCount||candidate.opaqueTlsExports||
+    candidate.tls.initial.size()>candidate.tls.memorySize)
+   throw std::runtime_error("incremental TLS metadata unsupported");
+ if(live.symbols.size()+candidate.symbols.size()>65536)throw std::runtime_error("incremental symbol limit");
+ IncrementalLinkPlan plan;
+ for(auto owner:live.symbolOwners){if(owner>=65535)throw std::runtime_error("module owner limit");plan.owner=std::max(plan.owner,owner+1);}
+ if(!plan.owner)plan.owner=1;
+ auto overlap=[](const Region& a,const Region& b){return uint64_t(a.base)<uint64_t(b.base)+b.data.size()&&uint64_t(b.base)<uint64_t(a.base)+a.data.size();};
+ for(size_t i=0;i<candidate.image.regions.size();++i){
+   const auto& r=candidate.image.regions[i];
+   if(r.data.empty()||r.base<arenaBase||uint64_t(r.base)+r.data.size()>uint64_t(arenaBase)+arenaSize)
+     throw std::runtime_error("module outside reserved arena");
+   for(const auto& old:live.image.regions)if(overlap(r,old))throw std::runtime_error("module overlaps live image");
+   for(size_t j=0;j<i;++j)if(overlap(r,candidate.image.regions[j]))throw std::runtime_error("candidate segments overlap");
+ }
+ auto executable=[&](uint32_t address){
+   auto p=address&~1u;auto width=address&1u?2u:4u;if(!(address&1u)&&(p&3u))return false;
+   return std::any_of(candidate.image.regions.begin(),candidate.image.regions.end(),[&](const Region& r){return (r.flags&1)&&p>=r.base&&uint64_t(p)-r.base+width<=r.data.size();});
+ };
+ if(candidate.image.entry&&!executable(candidate.image.entry))throw std::runtime_error("invalid module start");
+ uint64_t tls=(uint64_t(live.tls.memorySize)+15)&~15ull;
+ if(tls+candidate.tls.memorySize>1024*1024)throw std::runtime_error("incremental TLS size limit");
+ plan.tlsOffset=uint32_t(tls);plan.tlsSize=candidate.tls.memorySize?uint32_t(tls+candidate.tls.memorySize):live.tls.memorySize;
+ for(size_t i=0;i<candidate.tlsExports.size();++i){
+   auto x=candidate.tlsExports[i];if(x.offset>=candidate.tls.memorySize)throw std::runtime_error("incremental TLS export range");
+   auto matches=[&](auto y){return x.library==y.library&&x.nid==y.nid;};
+   if(std::any_of(live.tlsExports.begin(),live.tlsExports.end(),matches)||
+      std::any_of(candidate.tlsExports.begin(),candidate.tlsExports.begin()+i,matches))
+     throw std::runtime_error("duplicate incremental TLS export");
+ }
+ using Key=std::tuple<uint32_t,uint32_t,bool>;
+ struct Provider{uint32_t address,owner;uint16_t version;bool valid;};
+ std::map<Key,std::vector<Provider>> providers;
+ auto collect=[&](const VitaModule& m,bool fresh){
+   for(size_t i=0;i<m.symbols.size();++i){
+     const auto& n=m.symbols[i];if(n.imported||n.main_export())continue;
+     Provider p{n.address,fresh?plan.owner:m.symbolOwners[i],n.version,!n.exportUnavailable&&export_issue(m,n,fresh?plan.owner:m.symbolOwners[i],i).empty()};
+     auto& v=providers[{n.library,n.nid,n.variable}];
+     if(std::none_of(v.begin(),v.end(),[&](auto q){return q.address==p.address&&q.owner==p.owner&&q.version==p.version;}))v.push_back(p);
+   }
+ };
+ collect(live,false);collect(candidate,true);
+ auto resolve=[&](const Nid& n)->uint32_t{
+   auto it=providers.find({n.library,n.nid,n.variable});if(it==providers.end())return 0;
+   auto choices=it->second;
+   if(n.version){std::vector<Provider> exact;for(auto p:choices)if(p.version==n.version)exact.push_back(p);if(!exact.empty())choices=std::move(exact);}
+   if(choices.size()>1){
+     auto version=choices.front().version;
+     if(!std::all_of(choices.begin(),choices.end(),[&](auto p){return p.version==version;}))throw std::runtime_error("ambiguous incremental provider version");
+     std::vector<Provider> valid;for(auto p:choices)if(p.valid)valid.push_back(p);
+     if(valid.empty())throw std::runtime_error("no valid incremental provider");
+     for(size_t i=0;i<valid.size();++i)for(size_t j=i+1;j<valid.size();++j)
+       if(valid[i].owner==valid[j].owner)throw std::runtime_error("ambiguous incremental provider owner");
+     return std::min_element(valid.begin(),valid.end(),[](auto a,auto b){return a.owner<b.owner;})->address;
+   }
+   if(!choices.front().valid)throw std::runtime_error("invalid incremental provider");
+   return choices.front().address;
+ };
+ for(size_t i=0;i<candidate.symbols.size();++i){
+   auto& n=candidate.symbols[i];
+   if(!n.imported){if(!n.main_export()&&!export_issue(candidate,n,plan.owner,i).empty())n.exportUnavailable=true;continue;}
+   if(!n.variable&&!executable(n.address))throw std::runtime_error("incremental import stub outside code");
+   n.target=resolve(n);
+   if(n.variable){
+     if(!n.target||!n.dataRefsValid)throw std::runtime_error("incremental data import unresolved");
+     for(auto ref:n.dataRefs){
+       auto r=std::find_if(candidate.image.regions.begin(),candidate.image.regions.end(),[&](const Region& r){return ref.address>=r.base&&uint64_t(ref.address)-r.base+4<=r.data.size();});
+       if(r==candidate.image.regions.end())throw std::runtime_error("incremental data reference outside candidate");
+       Segment seg{};seg.base=r->base;seg.memSize=uint32_t(r->data.size());patch(candidate.image,seg,ref.address-r->base,ref.code,n.target,ref.addend);
+     }
+   }
+ }
+ std::map<uint32_t,uint32_t> stubs;
+ auto insert=[&](uint32_t address,uint32_t target){auto [it,ok]=stubs.emplace(address&~1u,target);if(!ok)throw std::runtime_error("duplicate incremental stub");};
+ for(size_t i=0;i<live.symbols.size();++i){
+   const auto& n=live.symbols[i];if(!n.imported||n.variable)continue;
+   // Already-resolved providers are immutable. New candidates may satisfy
+   // unresolved calls, but never redirect a live binding or data pointer.
+   uint32_t target=n.target;
+   if(!target){
+     auto it=providers.find({n.library,n.nid,false});
+     if(it!=providers.end()&&std::any_of(it->second.begin(),it->second.end(),[&](auto p){return p.owner==plan.owner&&p.valid;})){
+       target=resolve(n);if(target)plan.pending.push_back({i,target});
+     }
+   }
+   insert(n.address,target);
+ }
+ for(const auto& n:candidate.symbols)if(n.imported&&!n.variable)insert(n.address,n.target);
+ for(const auto& [address,target]:stubs){
+   std::vector<uint32_t> seen{address};auto cur=target;
+   while(cur){
+     auto at=cur&~1u;auto it=stubs.find(at);if(it==stubs.end())break;
+     if(seen.size()>=128||std::find(seen.begin(),seen.end(),at)!=seen.end())throw std::runtime_error("incremental cyclic re-export");
+     seen.push_back(at);cur=it->second;
+   }
+ }
+ plan.candidate=std::move(candidate);return plan;
+}
+
 }
