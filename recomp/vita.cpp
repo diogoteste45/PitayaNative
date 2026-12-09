@@ -393,7 +393,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
  if(audit)*audit={};
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
- if(modules.size()==1&&modules[0].symbols.empty()){for(const auto& region:modules[0].image.regions)if(region.flags&1)modules[0].mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});return std::move(modules.front());}
+ if(modules.size()==1&&modules[0].symbols.empty()){modules[0].linkedModuleNids.push_back(modules[0].moduleNid);for(const auto& region:modules[0].image.regions)if(region.flags&1)modules[0].mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});return std::move(modules.front());}
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::tuple<uint32_t,uint32_t,bool>;
  struct Export {uint32_t address;size_t owner;uint16_t version;std::string issue;};
@@ -401,7 +401,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
  std::vector<std::vector<size_t>> dependencies(modules.size());
  std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
-   auto& m=modules[i];
+   auto& m=modules[i];result.linkedModuleNids.push_back(m.moduleNid);
    if(m.tlsImportCount)throw std::runtime_error("module #"+std::to_string(i)+": cross-module TLS imports unsupported");
    if(m.tlsExports.size()+m.opaqueTlsExports!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
    result.exportHashRecords+=m.exportHashRecords;result.exportAlternateSetRecords+=m.exportAlternateSetRecords;
@@ -593,6 +593,7 @@ IncrementalLinkPlan plan_module_link(const VitaModule& live,VitaModule candidate
  if(live.symbols.size()+candidate.symbols.size()>65536)throw std::runtime_error("incremental symbol limit");
  IncrementalLinkPlan plan;
  for(auto owner:live.symbolOwners){if(owner>=65535)throw std::runtime_error("module owner limit");plan.owner=std::max(plan.owner,owner+1);}
+ plan.owner=std::max(plan.owner,uint32_t(live.linkedModuleNids.size()));
  if(!plan.owner)plan.owner=1;
  auto overlap=[](const Region& a,const Region& b){return uint64_t(a.base)<uint64_t(b.base)+b.data.size()&&uint64_t(b.base)<uint64_t(a.base)+a.data.size();};
  for(size_t i=0;i<candidate.image.regions.size();++i){
