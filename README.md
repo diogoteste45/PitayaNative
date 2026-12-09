@@ -49,3 +49,5 @@ Folder and module analysis does not unlock or decrypt files. A `sce_pfs` directo
 
 ### Current measured baseline (PR29)
 Independent local Shovel Knight default executable audit using CI artifact 16264914976: 60/74 embedded GXP translated, 16/16 secondary prepared and 24/24 dependent samples decoded. All seven module starts complete, but the default executable stops at a third-party loader request; zero game frames. Static CFG reach is 1.25%, not runtime coverage. See [STATUS](docs/STATUS.md) and [BLOCKERS](docs/BLOCKERS.md) for exact scope and limitations. The live secondary SA push ABI changes are pending new CI and local corpus validation.
+
+Measured after the live secondary register ABI change: **64/74 embedded shaders translated (86.5%)** using the exact CI host artifact 16268291207 and local default executable. The runtime still stops at the same loader request. New offset-vertex profile and host Vulkan pixel tests are under CI validation; no game playability or device performance claim.
