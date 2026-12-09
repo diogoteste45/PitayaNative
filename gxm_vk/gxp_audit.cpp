@@ -19,6 +19,12 @@ int main(int argc,char** argv){
  std::vector<uint8_t> bytes(static_cast<size_t>(n));f.seekg(0);
  if(!f.read(reinterpret_cast<char*>(bytes.data()),n)){std::cerr<<"read failed\n";return 2;}
  unsigned total=0,translated=0,secondary=0,decoded=0,prepared=0,samples=0,samplesDecoded=0;
+ auto describe=[&](const Program& p,unsigned ordinal,uint32_t size,const char* reason,PrimaryFailure why){
+   std::cout<<"shader_rejected ordinal="<<ordinal<<" stage="<<((p.flags&1)?"fragment":"vertex")<<" bytes="<<size<<" flags="<<p.flags<<" primary_count="<<p.primary.size()<<" secondary_count="<<p.secondary.size()<<" default_uniform_words="<<p.defaultUniformWords<<" reason="<<reason<<" instruction="<<why.instruction<<" check="<<why.sourceLine;
+   if(why.instruction<p.primary.size())std::cout<<" opcode_class="<<(p.primary[why.instruction]>>59);
+   if(why.registerBank>=0)std::cout<<" register_bank="<<why.registerBank<<" register_word="<<why.registerWord;
+   std::cout<<"\\n";
+ };
  std::map<std::string,unsigned> blocked;
  std::map<std::pair<size_t,unsigned>,unsigned> primaryFailures;
  for(size_t i=0;i+156<=bytes.size();++i){
@@ -32,8 +38,8 @@ int main(int argc,char** argv){
    }
    for(auto w:p.primary)if((w>>59)==28){++samples;if(decode_dependent_sample(p,w))++samplesDecoded;}
    try{(void)translate_spirv(p);++translated;}
-   catch(const UsseContextUnsupported& e){++blocked[context_name(e.category)];if(e.category==UsseContext::secondary_program){PrimaryFailure why;if(!lower_primary_fragment(p,&why))++primaryFailures[{why.instruction,why.sourceLine}];}}
-   catch(const UsseUnsupported& e){++blocked["opcode_class_"+std::to_string(e.opcode)];}
+   catch(const UsseContextUnsupported& e){++blocked[context_name(e.category)];PrimaryFailure why;if(e.category==UsseContext::secondary_program&&!lower_primary_fragment(p,&why))++primaryFailures[{why.instruction,why.sourceLine}];describe(p,total,uint32_t(bytes[i+8])|(uint32_t(bytes[i+9])<<8)|(uint32_t(bytes[i+10])<<16)|(uint32_t(bytes[i+11])<<24),context_name(e.category),why);}
+   catch(const UsseUnsupported& e){++blocked["opcode_class_"+std::to_string(e.opcode)];describe(p,total,uint32_t(bytes[i+8])|(uint32_t(bytes[i+9])<<8)|(uint32_t(bytes[i+10])<<16)|(uint32_t(bytes[i+11])<<24),"opcode",{e.index,0});}
    catch(const std::exception&){++blocked["other"];}
  }
  std::cout<<"gxp_candidates="<<total<<"\ntranslated="<<translated<<"\nsecondary_total="<<secondary
