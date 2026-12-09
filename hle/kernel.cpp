@@ -69,7 +69,8 @@ std::string Kernel::module_load_report(std::span<const uint32_t> a){
  std::string report;
  try{report=filesystem?inspect_module_request(*filesystem,guest_string(a[0])):"module_load state=no_mount";}
  catch(const std::exception&){report="module_load state=invalid_guest_path";}
- return report+" arg_bytes="+std::to_string(a[1])+" arg_ptr="+std::to_string(a[2])+
+ std::string optionSize="none";if(a[4]){try{optionSize=std::to_string(getword(memory,a[4]));}catch(const std::exception&){optionSize="unreadable";}}
+ return report+" option_size="+optionSize+" arg_bytes="+std::to_string(a[1])+" arg_ptr="+std::to_string(a[2])+
    " flags="+std::to_string(a[3])+" option_ptr="+std::to_string(a[4])+" status_ptr="+std::to_string(a[5])+
    " action=not_loaded";
 }
