@@ -24,6 +24,7 @@ bool matrix_vertex(const Program& program);
 bool color_matrix_vertex(const Program& program);
 bool color_fragment(const Program& program);
 bool position3_vertex(const Program& program);
+bool offset_vertex(const Program& program);
 bool texture_vertex(const Program& program);
 bool texture_fragment(const Program& program);
 bool dual_texture_fragment(const Program& program);
