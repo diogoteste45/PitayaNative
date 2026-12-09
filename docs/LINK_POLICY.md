@@ -22,3 +22,6 @@ The exact MAINEXPORT module_start NID 0x935CD196, when present as a uniquely val
 
 ## Explicit alternate plaintext executable selection
 The launcher may stage an explicitly user-selected relative BIN/ELF/SELF path from the same imported folder or SAF tree. Default remains eboot.bin. The source files are never replaced or edited, no automatic alternate selection is performed, native ELF/SELF validation and encrypted-segment rejection are unchanged, and AOT fingerprint checking still applies to the selected file. Selection is stored separately, invalidates stale analysis, and can be reset. Dynamic module loading remains unsupported; this feature does not implement any third-party loader or protection workaround.
+
+### Module request diagnostics
+An unresolved user-mode sceKernelLoadStartModule call may report its six arguments and confined app-relative file metadata. The probe reads only bounded header and segment table metadata, classifies unknown fields conservatively, never maps or executes payload, and does not classify the NID as implemented. It does not modify guest return/status output or auto-select another executable. Public CI uses synthetic headers only. No full host path or file contents in the diagnostic.
