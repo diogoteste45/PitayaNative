@@ -46,13 +46,15 @@ static int guest_load_start_test(){
  fs::create_directories(temp/"app"/"sce_module");fs::create_directories(temp/"save");
  auto write=[&](const char* name,const std::vector<uint8_t>& bytes){std::ofstream out(temp/"app"/"sce_module"/name,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());};
  write("Ordinary.suprx",library_file());write("Broken.suprx",std::vector<uint8_t>(64));
- VitaModule m;m.image.entry=0x1000;std::vector<uint8_t> code(72);
+ VitaModule m;m.image.entry=0x1000;std::vector<uint8_t> code(116);
  auto w=[&](size_t p,uint32_t value){for(unsigned j=0;j<4;++j)code[p+j]=uint8_t(value>>(8*j));};
  const uint32_t words[]={0xe92d4070,0xe24dd008,0xe58d4000,0xe58d5004,0xeb00000a,0xe28dd008,0xe3500000,0x55860000,0x5b000007,0xe8bd8070};
  for(unsigned i=0;i<sizeof(words)/4;++i)w(4*i,words[i]);
  w(0x40,0xe7f000f0);w(0x44,0xe7f000f0);
+ const uint32_t stopWords[]={0xe92d4010,0xe24dd008,0xe58d4000,0xe58d5004,0xeb000002,0xe28dd008,0xe8bd8010};
+ for(unsigned i=0;i<sizeof(stopWords)/4;++i)w(0x50+4*i,stopWords[i]);w(0x70,0xe7f000f0);
  m.image.regions={{0x1000,5,std::move(code)}};
- m.symbols={{0xcae9ace6,0x2dcc4afa,0x1040,true,false},{0x1357,0x2468,0x1044,true,false}};
+ m.symbols={{0xcae9ace6,0x2dcc4afa,0x1040,true,false},{0x1357,0x2468,0x1044,true,false},{0xcae9ace6,0x2415f8a4,0x1070,true,false}};
  LocalGuest guest(link_modules({m}));Bridge bridge([](const std::string&){});guest.attach(bridge);bridge.kernel.mount(temp/"app",temp/"save","TEST00001");
  auto stack=bridge.kernel.memory.allocate(4096,16),path=bridge.kernel.memory.allocate(128,4),opts=bridge.kernel.memory.allocate(16,4);
  auto put=[&](uint32_t p,uint32_t v){auto b=bridge.kernel.memory.view(p,4);for(unsigned j=0;j<4;++j)b[j]=uint8_t(v>>(8*j));};
@@ -70,9 +72,15 @@ static int guest_load_start_test(){
  if(run("app0:/SCE_MODULE/ordinary.SUPRX",result)||result!=42||get(opts+8)||!get(opts+12)||guest.activeModules.size()!=1)return 12;
  auto uid=get(opts+12);if(uid!=guest.activeModules.back().uid)return 13;
  if(run("ux0:/app/TEST00001/sce_module/ORDINARY.suprx",result)||result!=0x8002d014||guest.activeModules.size()!=1)return 14;
- if(!guest.deactivate_module(bridge,uid))return 15;
+ auto stop=[&](uint32_t id){
+   put(opts+8,0xabcdef01);
+   uint32_t r[16]{},f=0;r[0]=id;r[4]=opts;r[5]=opts+8;r[13]=stack+4096-16;r[14]=0xffffffffu;
+   auto rc=bridge.execute(r,&f,10000,0x1050);result=r[0];return rc;
+ };
+ if(stop(uid)||result||get(opts+8)||!guest.activeModules.empty())return 15;
+ if(stop(uid)||result!=0x8002d011||get(opts+8)!=0xabcdef01)return 19;
  if(run("sce_module/ordinary.suprx",result)||result!=42)return 16;
- if(!guest.deactivate_module(bridge,guest.activeModules.back().uid))return 17;
+ if(stop(guest.activeModules.back().uid)||result||!guest.activeModules.empty())return 17;
  if(run("app0:/other/loader.suprx",result)!=-6||!guest.activeModules.empty())return 18;
  return 0;
 }
