@@ -136,3 +136,5 @@ Default executable reaches entry after 7 starts, stops at sceKernelLoadStartModu
 
 ## PR30 corpus retest (adba256)
 Four external-SA failures (17,25,30,31) now translate; 64/74 total. Remaining 10: eight branch/gradient (3,12,13,20,22,23,29,32), one VCOMP fragment (36), and one offset vertex (74). New offset vertex candidate requires exact CI retest. The branching programs have two gradient samples, temporary banks and predicate-dependent paths; do not simply execute both branches or ignore branch instructions. The default eboot still requests the unsupported third-party loader; zero gameplay frames. SDK-generated pixel fixtures for these exact operations are not available; the new original GXP Vulkan readback tests target their semantics.
+
+PR #31 corpus rerun: vertex ordinal 74 now translates; ordinal 36 remains the single-sampler scalar color program before the next PR. Ordinals 3,12,13,20,22,23,29,32 require branch/predicate merges and explicit gradients with valid derivative semantics. SDK homebrew CI is separate from original synthetic Vulkan pixel fixtures; no device gameplay claim.

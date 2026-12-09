@@ -372,6 +372,7 @@ static std::vector<uint32_t> dual_sample_shader(const DualSampleFlow& flow){
  auto value=apply_swizzle(s,v4,second,flow.lanes);s.op(116,{v4,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
 }
 bool texture_fragment(const Program& p){
+ if(lower_single_fragment(p))return true;
  if(dual_texture_fragment(p))return true;
  if(!p.secondary.empty()){
    Program primary=p;primary.secondary.clear();primary.literals.clear();
@@ -408,6 +409,7 @@ static std::vector<uint32_t> uniform_color_shader(const Swizzle& lanes){
  s.op(65,{vp,ptr,uniform,zero});s.op(61,{vec,value,ptr});value=apply_swizzle(s,vec,value,lanes);s.op(116,{vec,rounded,value});s.op(62,{out,rounded});s.op(253,{});s.op(56,{});return s.finish();
 }
 static std::vector<uint32_t> translate_impl(const Program& p){
+ if(auto spirv=lower_single_fragment(p))return std::move(*spirv);
  if(auto spirv=lower_primary_fragment(p))return std::move(*spirv);
  if(!p.secondary.empty()){
    if(!(p.flags&1)||p.defaultUniformBase!=0||(p.defaultUniformWords!=4&&p.defaultUniformWords!=8))

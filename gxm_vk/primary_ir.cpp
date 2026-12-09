@@ -52,8 +52,8 @@ struct Lower {
  std::array<std::array<Id,256>,5> state{};
  std::array<Id,4> color{},predicate{};
  bool sampledDependent=false,waiting=false,finished=false,killed=false;
- unsigned words;
- explicit Lower(std::span<const unsigned> regs):words(unsigned((regs.size()+3)/4*4)){
+ unsigned words;bool dual;
+ explicit Lower(std::span<const unsigned> regs,bool twoTextures=true):words(unsigned((regs.size()+3)/4*4)),dual(twoTextures){
    unsigned n=words;
    main=s.id();ext=s.id();vt=s.id();ft=s.id();ut=s.id();bt=s.id();v2=s.id();v4=s.id();fn=s.id();uv=s.id();out=s.id();
    image=s.id();sampled=s.id();tex0=s.id();tex1=s.id();sptr=s.id();block=s.id();bptr=s.id();ptr=s.id();uniform=s.id();
@@ -61,7 +61,7 @@ struct Lower {
    for(auto& c:constants)c=s.id();for(auto& i:indices)i=s.id();for(auto& i:uniformIndex)i=s.id();
    s.op(17,{1});s.op(11,{ext,0x4c534c47,0x6474732e,0x3035342e,0});s.op(14,{0,1});
    s.op(15,{4,main,0x6e69616d,0,uv,out});s.op(16,{main,7});
-   s.op(71,{uv,30,0});s.op(71,{out,30,0});s.op(71,{tex0,34,0});s.op(71,{tex0,33,0});s.op(71,{tex1,34,0});s.op(71,{tex1,33,1});
+   s.op(71,{uv,30,0});s.op(71,{out,30,0});s.op(71,{tex0,34,0});s.op(71,{tex0,33,0});if(dual){s.op(71,{tex1,34,0});s.op(71,{tex1,33,1});}
    s.op(71,{block,2});for(unsigned i=0;i<n/4;++i)s.op(72,{block,i,35,64+16*i});
    s.op(19,{vt});s.op(22,{ft,32});s.op(21,{ut,32,0});s.op(20,{bt});s.op(23,{v2,ft,2});s.op(23,{v4,ft,4});s.op(33,{fn,vt});
    const float values[]{0,1,2,.5f};for(unsigned i=0;i<4;++i){s.op(43,{ft,constants[i],std::bit_cast<uint32_t>(values[i])});s.op(43,{ut,indices[i],i});}
@@ -69,7 +69,7 @@ struct Lower {
    if(n==4)s.op(30,{block,v4});else if(n==8)s.op(30,{block,v4,v4});else if(n==12)s.op(30,{block,v4,v4,v4});else if(n==16)s.op(30,{block,v4,v4,v4,v4});else need(false);
    s.op(32,{bptr,9,block});s.op(32,{ptr,9,v4});s.op(59,{bptr,uniform,9});
    s.op(25,{image,ft,1,0,0,0,1,0});s.op(27,{sampled,image});s.op(32,{sptr,0,sampled});
-   s.op(32,{inPtr,1,v2});s.op(32,{outPtr,3,v4});s.op(59,{inPtr,uv,1});s.op(59,{outPtr,out,3});s.op(59,{sptr,tex0,0});s.op(59,{sptr,tex1,0});
+   s.op(32,{inPtr,1,v2});s.op(32,{outPtr,3,v4});s.op(59,{inPtr,uv,1});s.op(59,{outPtr,out,3});s.op(59,{sptr,tex0,0});if(dual)s.op(59,{sptr,tex1,0});
    s.op(54,{vt,main,0,fn});s.op(248,{s.id()});
    for(unsigned i=0;i<n/4;++i){auto p=s.id(),v=s.id();s.op(65,{ptr,p,uniform,indices[i]});s.op(61,{v4,v,p});
      for(unsigned j=0;j<4;++j)if(4*i+j<regs.size())state[SA][regs[4*i+j]]=extract(v,j);}
@@ -97,7 +97,7 @@ struct Lower {
      if(half&&r.bank==PA){need(!r.base);color[i]=unary(116,v[i]);}
      else {need(!half||r.bank==GPI);state[r.bank][r.base+i]=half?unary(116,v[i]):v[i];}
    }
-   if(half&&r.bank==PA){for(auto i:color)need(i);finished=true;}
+   if(half&&r.bank==PA){if(dual)for(auto i:color)need(i);finished=true;}
  }
  void nmad(uint64_t w,bool half){
    constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(3ull<<53)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(15ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<37)|(1ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(127ull<<15)|(7ull<<12)|(63ull<<6)|63ull;
@@ -135,15 +135,44 @@ struct Lower {
      auto x=mod(read(a,t0[sw0][i],half),2*f(w,50,1));auto y=mod(read(b,t1[sw1][i],half),f(w,37,2));auto z=mod(read(c,t2[sw2][i],half),f(w,35,2));v[i]=fma(x,y,z);
    }write(d,mask,v,half);
  }
+ // Unpredicated F32 scalar functions. The SGX instruction names FLOG2
+ // and FEXP2 document base two; no NaN replacement or approximate pow.
+ void component(uint64_t w){
+   constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<43)|(3ull<<41)|(3ull<<37)|(3ull<<35)|(3ull<<32)|(3ull<<30)|(127ull<<21)|(127ull<<7)|15ull;
+   need(!(w&~allowed));
+   auto d=reg(f(w,32,2),f(w,21,7),false,true,7),a=reg(f(w,30,2),f(w,7,7),false,false,7);
+   auto x=mod(read(a,f(w,35,2)),f(w,37,2));unsigned op=f(w,41,2),mask=f(w,0,4);
+   need(mask&&(d.bank==GPI||!(mask&12)));
+   Id value=op==0?binary(136,constants[1],x):op==1?glsl(32,x):op==2?glsl(30,x):glsl(29,x);
+   write(d,mask,{value,value,value,value});
+ }
+ // Scalar dual-issue subset: FEXP2(I0) and FMUL(US,I1), with
+ // internal destination for op1 and unified destination for op2.
+ // Both source snapshots are read before committing either write.
+ void scalar_dual(uint64_t w){
+   need((w>>59)==4&&!f(w,56,2)&&!f(w,53,1)&&f(w,54,1)&&f(w,44,3)==4&&
+      f(w,43,1)&&f(w,18,3)==2&&!f(w,42,1)&&f(w,16,2)==1&&!f(w,15,1)&&!f(w,14,1)&&
+      !f(w,52,1)&&f(w,7,3)==1);
+   auto scalar=[&](unsigned code){need(code<8);return code;};
+   Ref a{GPI,4*f(w,10,2)},b{GPI,4*f(w,12,2)};
+   auto u=reg(f(w,30,2),f(w,0,7),false,false,7,false);
+   auto x=read(a,scalar(f(w,38,4))),y=read(b,scalar(f(w,34,4))),z=read(u,scalar(f(w,48,4)));
+   if(f(w,58,1))y=unary(127,y);if(f(w,47,1))z=unary(127,z);
+   auto exp=glsl(29,x),mul=binary(133,y,z);
+   Ref internal{GPI,4*f(w,28,2)};auto dest=reg(f(w,32,2),f(w,21,7),false,true,7,false);
+   need(dest.bank!=GPI);write(internal,1,{exp,0,0,0});write(dest,1,{mul,0,0,0});
+ }
  void pack(uint64_t w){
    constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
-   need(!(w&~allowed)&&f(w,41,3)==6&&f(w,34,4)==15&&(f(w,38,3)==6||f(w,38,3)==5));
+   unsigned mask=f(w,34,4);bool singleSource=!dual&&f(w,48,1)&&f(w,28,2)==2&&!f(w,1,6);
+   need(!(w&~(allowed|(singleSource?(1ull<<48):0ull)))&&f(w,41,3)==6&&(dual?mask==15:mask!=0)&&(f(w,38,3)==6||f(w,38,3)==5));
    auto d=reg(f(w,32,2),f(w,21,7),false,true,7,false);
    auto a=reg(f(w,30,2),f(w,8,6)),b=reg(f(w,28,2),f(w,1,6));
    need(a.bank!=ROM&&b.bank!=ROM);
+   need(!finished||(singleSource&&a.bank==PA&&a.base>=2));
    unsigned sel[4]={2*f(w,7,1)+f(w,0,1),f(w,16,2),f(w,14,2),f(w,19,2)};
-   std::array<Id,4> v{};for(unsigned i=0;i<4;++i)v[i]=sel[i]<2?read(a,sel[i]):read(b,sel[i]-2);
-   bool half=f(w,38,3)==5;need(half?d.bank==PA&&d.base==0:d.bank==GPI);write(d,15,v,half);
+   std::array<Id,4> v{};for(unsigned i=0;i<4;++i)if(mask&(1u<<i))v[i]=singleSource?read(a,sel[i]):sel[i]<2?read(a,sel[i]):read(b,sel[i]-2);
+   bool half=f(w,38,3)==5;need(half?d.bank==PA&&d.base==0:d.bank==GPI);write(d,mask,v,half);
  }
  void test(uint64_t w){
    // VTST bit 54 is unspecified in the instruction encoding (not an
@@ -173,7 +202,7 @@ struct Lower {
    for(unsigned i=0;i<4;++i){auto id=extract(v,i);if(q->halfResult)color[i]=unary(116,id);else state[PA][i]=id;}
    sampledDependent=true;waiting=true;if(q->halfResult)finished=true;
  }
- std::vector<uint32_t> finish(){need(sampledDependent&&!waiting&&finished);for(auto i:color)need(i);auto v=s.id();s.op(80,{v4,v,color[0],color[1],color[2],color[3]});s.op(62,{out,v});s.op(253,{});s.op(56,{});return s.finish();}
+ std::vector<uint32_t> finish(){need((!dual||sampledDependent)&&!waiting&&finished);for(auto i:color)need(i);auto v=s.id();s.op(80,{v4,v,color[0],color[1],color[2],color[3]});s.op(62,{out,v});s.op(253,{});s.op(56,{});return s.finish();}
 };
 }
 std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,PrimaryFailure* failure){
@@ -206,4 +235,23 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,Pri
  catch(const std::runtime_error&){if(failure)failure->instruction=active;return {};}
 
 }
+std::optional<std::vector<uint32_t>> lower_single_fragment(const Program& p){
+ try{
+   std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
+   std::array<uint8_t,32> q{};q[0]=1;q[1]=3;
+   need(p.flags==0x00180801u&&p.minor>=5&&p.interface==iface&&p.samplerQuery==q&&p.texunits==1&&p.defaultUniformBase==0&&p.defaultUniformWords==4&&p.defaultContainerWords==4&&p.parameters.size()==2&&p.secondary.empty()&&p.literals.empty()&&p.dependentSamplers.empty()&&p.primary.size()>=2&&p.primary.size()<=128&&p.primary.front()==0xfa44070000000000ull);
+   bool tex=false,uni=false;
+   for(const auto& a:p.parameters){
+     if(a.category==2){need(!tex&&!a.resource&&a.arraySize==1);tex=true;}
+     else{need(!uni&&a.category==1&&!a.type&&a.components==4&&a.container==14&&a.arraySize==1&&!a.resource);uni=true;}
+   }
+   need(tex&&uni);std::array<unsigned,4> regs{0,1,2,3};Lower l(regs,false);
+   for(size_t pc=1;pc<p.primary.size();++pc){auto w=p.primary[pc];unsigned op=w>>59;
+     need(!l.finished||op==8);
+     switch(op){case 1:l.nmad(w,false);break;case 4:l.scalar_dual(w);break;case 6:l.component(w);break;case 8:l.pack(w);break;default:need(false);}
+   }
+   return l.finish();
+ }catch(const Unsupported&){return {};}catch(const std::runtime_error&){return {};}
+}
+
 }
