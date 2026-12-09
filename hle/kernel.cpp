@@ -1,4 +1,5 @@
 #include "kernel.hpp"
+#include "module_probe.hpp"
 #include "../gxm_vk/texture.hpp"
 #include <stdexcept>
 #include <algorithm>
@@ -63,6 +64,15 @@ int64_t Kernel::seek(uint32_t id,int64_t offset,uint32_t whence){
  }catch(...){return io_error(EBADF);}
 }
 std::string Kernel::guest_string(uint32_t p){std::string s;for(unsigned i=0;i<1024;++i){if(uint64_t(p)+i>UINT32_MAX)throw std::runtime_error("string overflow");auto c=memory.view(p+i,1)[0];if(!c)return s;s+=char(c);}throw std::runtime_error("unterminated guest path");}
+std::string Kernel::module_load_report(std::span<const uint32_t> a){
+ if(a.size()<6)return "module_load state=invalid_arguments";
+ std::string report;
+ try{report=filesystem?inspect_module_request(*filesystem,guest_string(a[0])):"module_load state=no_mount";}
+ catch(const std::exception&){report="module_load state=invalid_guest_path";}
+ return report+" arg_bytes="+std::to_string(a[1])+" arg_ptr="+std::to_string(a[2])+
+   " flags="+std::to_string(a[3])+" option_ptr="+std::to_string(a[4])+" status_ptr="+std::to_string(a[5])+
+   " action=not_loaded";
+}
 void Kernel::set_touch(unsigned port,std::span<const TouchPoint> points){
  if(port>=touch.size()||points.size()>8)throw std::runtime_error("touch snapshot");
  auto& p=touch[port];std::lock_guard lock(p.guard);p.points.assign(points.begin(),points.end());
