@@ -95,7 +95,7 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
    module.symbols.reserve(module.symbols.size()+plan.candidate.symbols.size());
    module.symbolOwners.reserve(module.symbolOwners.size()+plan.candidate.symbols.size());
    activeModules.reserve(activeModules.size()+1);
-   module.moduleRecords.reserve(module.moduleRecords.size()+1);
+   {std::lock_guard lock(moduleRecordsGuard);module.moduleRecords.reserve(module.moduleRecords.size()+1);}
    published=true;
    for(auto& region:plan.candidate.image.regions){
      auto dest=bridge.kernel.memory.view(region.base,region.data.size());
@@ -104,14 +104,16 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
    }
    for(auto& n:plan.candidate.symbols){module.symbols.push_back(std::move(n));module.symbolOwners.push_back(plan.owner);}
    for(auto binding:active.pending)module.symbols[binding.symbolIndex].target=binding.target;
-   activeModules.push_back(std::move(active));module.moduleRecords.push_back(std::move(record));++moduleGeneration;
+   activeModules.push_back(std::move(active));
+   {std::lock_guard lock(moduleRecordsGuard);module.moduleRecords.push_back(std::move(record));}
+   ++moduleGeneration;
    auto result=bridge.invoke_guest_callback(entry,startArgs);
    if(!result||*result){
      // Arbitrary module_start side effects are not transactional. Keep the
      // mapping for diagnosis, but prohibit continuation and never return UID.
      activeModules.back().faulted=true;bridge.fault_module_transition();return {};
    }
-   activeModules.back().started=true;module.moduleRecords.back().state=6;return activeModules.back().uid;
+   activeModules.back().started=true;mark_module_started(module.moduleRecords.size()-1);return activeModules.back().uid;
  }catch(const std::exception&){if(published)bridge.fault_module_transition();return {};}
 }
 bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid,bool fromGuest,std::array<uint32_t,4> stopArgs){
@@ -128,7 +130,7 @@ bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid,bool fromGuest,st
    const auto& r=module.image.regions[i];auto dest=bridge.kernel.memory.view(r.base,r.data.size());std::fill(dest.begin(),dest.end(),0);
  }
  module.image.regions.resize(active.firstRegion);module.symbols.resize(active.firstSymbol);module.symbolOwners.resize(active.firstSymbol);
- activeModules.pop_back();module.moduleRecords.pop_back();++moduleGeneration;return true;
+ activeModules.pop_back();{std::lock_guard lock(moduleRecordsGuard);module.moduleRecords.pop_back();}++moduleGeneration;return true;
 }
 int LocalGuest::stop_unload_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t caller,uint32_t& result){
  auto fail=[&](uint32_t code){result=code;return 0;};
@@ -205,7 +207,6 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
      return -6;
    }
    retain=true;
-   module.moduleRecords.back().logicalPath=input->logicalPath;
    activeModules.back().logicalPath=std::move(input->logicalPath);
    if(a[5]){auto status=bridge.kernel.memory.view(a[5],4);std::fill(status.begin(),status.end(),0);}
    result=*uid;bridge.record("[MODULE] ordinary module start returned zero");return 0;
