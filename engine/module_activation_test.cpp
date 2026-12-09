@@ -46,6 +46,16 @@ static int guest_load_start_test(){
  fs::create_directories(temp/"app"/"sce_module");fs::create_directories(temp/"save");
  auto write=[&](const char* name,const std::vector<uint8_t>& bytes){std::ofstream out(temp/"app"/"sce_module"/name,std::ios::binary);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());};
  write("Ordinary.suprx",library_file());write("Broken.suprx",std::vector<uint8_t>(64));
+ // Header-only synthetic protected SELF. The loader must reject the
+ // protection indicator before examining any segment payload.
+ std::vector<uint8_t> protectedSelf(256);
+ auto selfPut=[&](size_t off,uint64_t v,unsigned n){for(unsigned i=0;i<n;++i)protectedSelf.at(off+i)=uint8_t(v>>(8*i));};
+ selfPut(0,0x00454353,4);selfPut(4,3,4);selfPut(10,1,2);
+ selfPut(64,128,8);selfPut(72,180,8);selfPut(88,212,8);
+ selfPut(128,0x464c457f,4);selfPut(132,0x010101,3);selfPut(144,0xfe04,2);selfPut(146,40,2);selfPut(148,1,4);selfPut(170,32,2);selfPut(172,1,2);
+ selfPut(180,1,4);selfPut(196,4,4);selfPut(200,4,4);selfPut(204,5,4);
+ selfPut(212,244,8);selfPut(220,4,8);selfPut(228,1,8);selfPut(236,1,8);
+ write("Protected.suprx",protectedSelf);
  VitaModule m;m.image.entry=0x1000;std::vector<uint8_t> code(116);
  auto w=[&](size_t p,uint32_t value){for(unsigned j=0;j<4;++j)code[p+j]=uint8_t(value>>(8*j));};
  const uint32_t words[]={0xe92d4070,0xe24dd008,0xe58d4000,0xe58d5004,0xeb00000a,0xe28dd008,0xe3500000,0x55860000,0x5b000007,0xe8bd8070};
@@ -103,6 +113,9 @@ static int guest_load_start_test(){
  if(run("sce_module/ordinary.suprx",result)||result!=42)return 16;
  if(stop(guest.activeModules.back().uid)||result||!guest.activeModules.empty())return 17;
  if(run("app0:/other/loader.suprx",result)!=-6||!guest.activeModules.empty())return 18;
+ if(run("app0:/sce_module/protected.suprx",result)!=-6||!guest.activeModules.empty()||get(opts+8)!=0xabcdef01)return 30;
+ put(opts+4,8);
+ if(run("app0:/sce_module/ordinary.suprx",result)!=-6||!bridge.moduleTransitionFault||get(opts+8)!=0xabcdef01||get(opts+12))return 31;
  return 0;
 }
 int main(){
