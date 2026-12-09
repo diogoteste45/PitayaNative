@@ -15,9 +15,17 @@ jobs:
       - run: python3 tools/check_public_inputs.py
       - run: bash tools/prepare_nid_names.sh
       - run: git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
-      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Install Vulkan software-rendering test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPITAYA_VULKAN_PIXELS=ON
       - run: cmake --build build --parallel 2
-      - run: ctest --test-dir build --output-on-failure
+      - name: Run host tests including Vulkan pixel readback
+        run: |
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          ctest --test-dir build --output-on-failure
       - run: python3 tools/fsr_reference.py
       - name: Validate translated SPIR-V
         run: |
@@ -42,6 +50,8 @@ jobs:
           spirv-val --target-env vulkan1.0 build/gxm_vk/dual-gradient.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/generic-primary.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/external-sa.frag.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/external-sa-pixel.frag.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/offset.vert.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/generic-alpha.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/alpha-test.frag.spv
           for shader in tint add tint-alpha uniform-color uniform-swizzle sample-pack alpha-swizzle; do spirv-val --target-env vulkan1.0 "build/gxm_vk/$shader.frag.spv"; done

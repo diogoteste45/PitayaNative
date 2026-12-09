@@ -32,5 +32,6 @@ struct Draw {
  std::array<float,16> fragmentUniform{};
  struct AdditionalTexture {uint32_t width=0,height=0,minFilter=0,magFilter=0,uAddr=2,vAddr=2;std::vector<uint8_t> rgba;};
  AdditionalTexture texture1;
+ bool offsetVertex=false;std::array<float,4> vertexOffsetUniform{};
 };
 }
