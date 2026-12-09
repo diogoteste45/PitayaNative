@@ -32,7 +32,7 @@ MappedElf map_plain_elf(std::span<const uint8_t> b,uint32_t bias){
     if(fs>ms||uint64_t(off)+fs>b.size()||uint64_t(va)+ms>0x100000000ULL||(allocated+=ms)>128*1024*1024)throw std::runtime_error("invalid PT_LOAD");
     if(!ms)continue;
     for(const auto& r:m.regions)if(uint64_t(va)<uint64_t(r.base)+r.data.size()&&uint64_t(r.base)<uint64_t(va)+ms)throw std::runtime_error("overlapping PT_LOAD");
-    Region r{va,flags,std::vector<uint8_t>(ms)};std::copy_n(b.begin()+off,fs,r.data.begin());m.regions.push_back(std::move(r));
+    Region r{va,flags,std::vector<uint8_t>(ms),i,fs};std::copy_n(b.begin()+off,fs,r.data.begin());m.regions.push_back(std::move(r));
   }
   if(m.regions.empty())throw std::runtime_error("no segments");
   bool exec=false;for(auto& r:m.regions)if((r.flags&1)&& (m.entry&~1u)>=r.base && uint64_t(m.entry&~1u)-r.base<r.data.size())exec=true;
