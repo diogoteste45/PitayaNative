@@ -52,6 +52,7 @@ jobs:
           spirv-val --target-env vulkan1.0 build/gxm_vk/external-sa.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/external-sa-pixel.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/offset.vert.spv
+          spirv-val --target-env vulkan1.0 build/gxm_vk/gamma.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/generic-alpha.frag.spv
           spirv-val --target-env vulkan1.0 build/gxm_vk/alpha-test.frag.spv
           for shader in tint add tint-alpha uniform-color uniform-swizzle sample-pack alpha-swizzle; do spirv-val --target-env vulkan1.0 "build/gxm_vk/$shader.frag.spv"; done
