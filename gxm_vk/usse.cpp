@@ -140,6 +140,42 @@ bool position3_vertex(const Program& p){
  }
  return true;
 }
+// PA.xy and SA0.x supply the position's XYZ; a separate float4
+// attribute adds an offset. Every arithmetic lane is validated.
+bool offset_vertex(const Program& p){
+ std::array<uint8_t,32> iface{};iface[0]=0xf3;iface[17]=0x10;iface[19]=4;
+ if(p.flags!=0x00190004u||p.interface!=iface||p.texunits||p.parameters.size()!=3||
+    p.defaultUniformWords!=4||p.defaultContainerWords!=4||p.defaultUniformBase||
+    !p.secondary.empty()||!p.literals.empty()||p.primary.size()!=5||
+    p.primary.front()!=0xfa44070000000000ull||p.primary.back()!=0xfb275000a0200000ull)return false;
+ for(unsigned i=0;i<2;++i){const auto& a=p.parameters[i];if(a.category||a.type||a.components!=4||a.resource!=4*i||a.arraySize!=1)return false;}
+ const auto& u=p.parameters[2];if(u.category!=1||u.type||u.components!=4||u.container!=14||u.arraySize!=1||u.resource)return false;
+ auto m=p.primary[1];
+ constexpr uint64_t mvAllowed=(31ull<<59)|(1ull<<55)|(1ull<<43)|(7ull<<40)|(15ull<<35)|(3ull<<32)|(3ull<<30)|(15ull<<24)|(63ull<<18)|(63ull<<6);
+ if((m&~mvAllowed)||field(m,59,5)!=7||field(m,40,3)!=5||field(m,35,4)||field(m,32,2)!=2||
+    field(m,30,2)!=3||field(m,24,4)!=1||field(m,18,6)!=1||field(m,6,6))return false;
+ constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(3ull<<53)|(1ull<<50)|(15ull<<44)|(1ull<<43)|(15ull<<39)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(63ull<<22)|(127ull<<15)|(7ull<<12)|(63ull<<6)|63ull;
+ for(unsigned i=0;i<2;++i){auto w=p.primary[2+i];
+   unsigned sw=field(w,15,7)|(field(w,34,2)<<7)|(field(w,50,1)<<9)|(field(w,53,2)<<10);
+   if((w&~allowed)||field(w,59,5)!=1||field(w,44,4)!=4||field(w,39,4)!=3||
+      field(w,32,2)!=1||field(w,30,2)!=2||field(w,28,2)!=2||field(w,22,6)!=i||
+      field(w,12,3)!=1||field(w,6,6)!=i||field(w,0,6)!=i+2||(sw&63)!=(i?40u:8u))return false;
+ }
+ return true;
+}
+static std::vector<uint32_t> offset_vertex_shader(){
+ Writer s;auto main=s.id(),vt=s.id(),fn=s.id(),f=s.id(),v2=s.id(),v4=s.id(),ut=s.id(),zero=s.id(),one=s.id();
+ auto p2=s.id(),p4=s.id(),outp=s.id(),position=s.id(),offset=s.id(),out=s.id(),block=s.id(),bp=s.id(),vp=s.id(),uniform=s.id();
+ s.op(17,{1});s.op(14,{0,1});s.op(15,{0,main,0x6e69616d,0,position,offset,out});
+ s.op(71,{position,30,0});s.op(71,{offset,30,1});s.op(71,{out,11,0});s.op(71,{block,2});s.op(72,{block,0,35,0});
+ s.op(19,{vt});s.op(33,{fn,vt});s.op(22,{f,32});s.op(21,{ut,32,0});s.op(43,{ut,zero,0});s.op(43,{f,one,0x3f800000});
+ s.op(23,{v2,f,2});s.op(23,{v4,f,4});s.op(30,{block,v4});s.op(32,{bp,9,block});s.op(32,{vp,9,v4});
+ s.op(32,{p2,1,v2});s.op(32,{p4,1,v4});s.op(32,{outp,3,v4});
+ s.op(59,{bp,uniform,9});s.op(59,{p2,position,1});s.op(59,{p4,offset,1});s.op(59,{outp,out,3});
+ s.op(54,{vt,main,0,fn});s.op(248,{s.id()});auto a=s.id(),b=s.id(),p=s.id(),u=s.id(),x=s.id(),y=s.id(),z=s.id(),base=s.id(),result=s.id();
+ s.op(61,{v2,a,position});s.op(61,{v4,b,offset});s.op(65,{vp,p,uniform,zero});s.op(61,{v4,u,p});
+ s.op(81,{f,x,a,0});s.op(81,{f,y,a,1});s.op(81,{f,z,u,0});s.op(80,{v4,base,x,y,z,one});s.op(129,{v4,result,base,b});s.op(62,{out,result});s.op(253,{});s.op(56,{});return s.finish();
+}
 bool texture_vertex(const Program& p){
  if(position3_vertex(p))return true;
  std::array<uint8_t,32> expected{};expected[0]=0x3f;expected[17]=0x10;expected[19]=6;expected[20]=1;
@@ -385,6 +421,7 @@ static std::vector<uint32_t> translate_impl(const Program& p){
    throw UsseContextUnsupported(UsseContext::secondary_program);
  }
  if(auto lanes=dual_sample_flow(p))return dual_sample_shader(*lanes);
+ if(offset_vertex(p))return offset_vertex_shader();
  bool frag=p.flags&1;bool uv=texture_vertex(p);
  if(color_matrix_vertex(p))return texture_shader(false,true,{},{},{},true,true);
  if(auto alpha=alpha_test_flow(p,true))return texture_shader(true,false,alpha,{},{},false,true);
