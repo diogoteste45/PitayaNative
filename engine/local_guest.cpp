@@ -54,8 +54,8 @@ void LocalGuest::attach(Bridge& bridge){
  bridge.kernel.gxm.guestCallback=[&bridge](uint32_t address,std::array<uint32_t,4> args){return bridge.invoke_guest_callback(address,args);};
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
-std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule candidate,uint32_t arena,uint32_t size){
- if(bridge.localGuest!=this||!bridge.begin_module_transition())return {};
+std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest,std::array<uint32_t,4> startArgs){
+ if(bridge.localGuest!=this||!bridge.begin_module_transition(fromGuest))return {};
  struct Guard{Bridge& b;~Guard(){b.end_module_transition();}} guard{bridge};
  // This first activation tier requires explicit lifecycle exports and a
  // host-owned, dedicated allocation. TLS growth and guest ABI are not
@@ -90,8 +90,8 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
    }
    for(auto& n:plan.candidate.symbols){module.symbols.push_back(std::move(n));module.symbolOwners.push_back(plan.owner);}
    for(auto binding:active.pending)module.symbols[binding.symbolIndex].target=binding.target;
-   activeModules.push_back(std::move(active));
-   auto result=bridge.invoke_guest_callback(entry,{0,0,0,0});
+   activeModules.push_back(std::move(active));++moduleGeneration;
+   auto result=bridge.invoke_guest_callback(entry,startArgs);
    if(!result||*result){
      // Arbitrary module_start side effects are not transactional. Keep the
      // mapping for diagnosis, but prohibit continuation and never return UID.
@@ -114,7 +114,7 @@ bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid){
    const auto& r=module.image.regions[i];auto dest=bridge.kernel.memory.view(r.base,r.data.size());std::fill(dest.begin(),dest.end(),0);
  }
  module.image.regions.resize(active.firstRegion);module.symbols.resize(active.firstSymbol);module.symbolOwners.resize(active.firstSymbol);
- activeModules.pop_back();return true;
+ activeModules.pop_back();++moduleGeneration;return true;
 }
 namespace {
 struct Decoder {
@@ -168,7 +168,8 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
  auto& module=guest->module;
  Decoder arm(false),thumbDecoder(true);
  std::map<uint32_t,Nid> imports;
- for(auto& n:module.symbols)if(n.imported&&!n.variable){imports[n.address]=n;imports[n.address^1u]=n;}
+ auto refreshImports=[&](){imports.clear();for(auto& n:module.symbols)if(n.imported&&!n.variable){imports[n.address]=n;imports[n.address^1u]=n;}};
+ refreshImports();auto generation=guest->moduleGeneration;
  uint32_t pc=start?start:module.image.entry;
  auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  unsigned itstate=0;
@@ -202,7 +203,9 @@ int LocalGuest::run(uint32_t* r,uint32_t* flags,uint8_t* mem,uint32_t base,size_
   if(auto it=imports.find(pc);it!=imports.end()){
    auto imp=it->second;if(imp.target){pc=imp.target;continue;}
    clearExclusive();invalidate();
-   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);invalidate();if(status)return finish(status);pc=r[14];continue;
+   auto status=call(ctx,imp.library,imp.nid,r,mem,base,size);invalidate();if(status)return finish(status);
+   if(generation!=guest->moduleGeneration){refreshImports();generation=guest->moduleGeneration;}
+   pc=r[14];continue;
   }
   bool thumb=pc&1;uint32_t addr=pc&~1u;
   if(!thumb&&(addr&3))return finish(-3);
