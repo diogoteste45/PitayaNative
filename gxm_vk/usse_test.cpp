@@ -237,11 +237,11 @@ int main(int argc,char** argv){
  // calculate derivatives in uniform flow but only the chosen result survives.
  Program gradient=gen;gradient.flags=0x00180803;
  auto br=[](unsigned pred,unsigned delta){return (31ull<<59)|(uint64_t(pred)<<56)|(1ull<<38)|delta;};
- uint64_t compare=(9ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<47)|(1ull<<42)|(2ull<<40)|(1ull<<39)|(1ull<<32)|(2ull<<30)|(3ull<<28)|(14ull<<14);
+ uint64_t branch_compare=(9ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<47)|(1ull<<42)|(2ull<<40)|(1ull<<39)|(1ull<<32)|(2ull<<30)|(3ull<<28)|(14ull<<14);
  auto dx=vop(false,0,0,2,0,2,0,3,3),dy=vop(false,0,1,2,0,2,0,3,4);
  auto gradSample=(smp&~(1ull<<39))|(3ull<<40);
  auto tempPack=makeAlpha(0,0,2).back()&~((3ull<<30)|(3ull<<28));
- gradient.primary={0xfa44070000000000ull,compare,br(1,6),dx,dy,gradSample,0xf920000000000000ull,br(0,6),
+ gradient.primary={0xfa44070000000000ull,branch_compare,br(1,6),dx,dy,gradSample,0xf920000000000000ull,br(0,6),
    vop(false,2,0,2,0,3,0,1,1),dx,dy,gradSample,0xf920000000000000ull,tempPack};
  if(!dual_texture_fragment(gradient)||!texture_fragment(gradient))return 83;
  auto branchSpv=translate_spirv(gradient);unsigned selects=0,ddx=0,ddy=0,explicitSamples=0;
@@ -255,7 +255,7 @@ int main(int argc,char** argv){
  // a temporary that was only initialized on a different path.
  uint64_t ctest=(9ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<49)|(1ull<<48)|(1ull<<39)|(1ull<<32)|(2ull<<30)|(2ull<<28)|(3ull<<18);
  auto correlated=gradient;correlated.primary={
-   0xfa44070000000000ull,compare,br(1,7),dx,dy,gradSample,ctest|(2ull<<40),0xf920000000000000ull,br(0,2),
+   0xfa44070000000000ull,branch_compare,br(1,7),dx,dy,gradSample,ctest|(2ull<<40),0xf920000000000000ull,br(0,2),
    ctest|(1ull<<40),br(5,6),vop(false,2,0,2,0,3,0,1,1),dx,dy,gradSample,0xf920000000000000ull,tempPack};
  auto correlatedSpv=translate_spirv(correlated);
  if(!dual_texture_fragment(correlated)||correlatedSpv.empty())return 87;
