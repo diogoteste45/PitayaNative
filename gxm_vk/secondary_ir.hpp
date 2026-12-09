@@ -32,6 +32,10 @@ struct SecondaryUniformPlan {
 SecondaryUniformPlan prepare_secondary_uniforms(const Program& program);
 std::array<float,SecondaryIR::registers> run_secondary_uniforms(
  const SecondaryUniformPlan& plan,std::span<const float> uniforms);
+// Compact Vulkan push ABI: default window, then known live SA values outside
+// that window. Padding is not mapped to any guest register.
+std::vector<unsigned> secondary_push_registers(const SecondaryUniformPlan&);
+std::array<float,16> secondary_push_values(const SecondaryUniformPlan&,std::span<const float> uniforms);
 // Standalone compute backend for differential validation of the same IR.
 // Binding 0 is a read/write 256-float SA buffer. Dispatch exactly 1x1x1.
 std::vector<uint32_t> secondary_compute_spirv(const SecondaryIR& ir);
