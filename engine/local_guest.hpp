@@ -45,6 +45,7 @@ struct LocalGuest {
  std::vector<ActiveModule> activeModules;
  uint32_t nextModuleUid=0x50000000;
  uint64_t moduleGeneration=0;
+ std::mutex moduleRecordsGuard;
  std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest=false,std::array<uint32_t,4> startArgs={});
  bool deactivate_module(Bridge&,uint32_t uid,bool fromGuest=false,std::array<uint32_t,4> stopArgs={});
  int stop_unload_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t caller,uint32_t& result);
