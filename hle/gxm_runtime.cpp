@@ -346,7 +346,7 @@ int32_t Gxm::invoke(uint32_t n,std::span<const uint32_t> a){
     for(unsigned i=0;i<16;++i){auto f=std::bit_cast<float>(word(defaultUniform+i*4));require(std::isfinite(f),"nonfinite matrix");draw.matrix[i]=f;}
    }
    if(auto bytes=uniformSizes.at(fs);bytes){
-     require((bytes==16||bytes==32)&&fragmentUniform,"missing or unsupported fragment uniform");mem.view(fragmentUniform,bytes);
+     require((bytes==16||bytes==32||bytes==48)&&fragmentUniform,"missing or unsupported fragment uniform");mem.view(fragmentUniform,bytes);
      draw.fragmentUniformBytes=bytes;
      for(unsigned i=0;i<bytes/4;++i)draw.fragmentUniform[i]=std::bit_cast<float>(word(fragmentUniform+4*i));
       if(auto it=fragmentSecondary.find(fs);it!=fragmentSecondary.end()){

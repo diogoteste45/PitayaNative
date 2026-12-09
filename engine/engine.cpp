@@ -7,6 +7,7 @@
 #include "diagnostic_state.hpp"
 #include "compatibility.hpp"
 #include "local_guest.hpp"
+#include "../gxm_vk/shader_cache.hpp"
 #include <vector>
 #include <atomic>
 #include <fstream>
@@ -29,6 +30,11 @@ std::string boot_local_guest(const std::filesystem::path& input,const std::files
   LocalGuest guest(load_local_modules(input,modules));
   Bridge bridge([](const std::string& s){log(s);});guest.attach(bridge);
   bridge.kernel.mount(app,save,title,source);
+  auto cp=cache_path();if(!cp.empty()){
+    bridge.kernel.gxm.shaderCache=cp.parent_path()/"pitaya-shader-cache-v1";
+    auto warm=gxm::warm_shader_cache_file(input,bridge.kernel.gxm.shaderCache);
+    log("[GXM-AOT] candidates="+std::to_string(warm.candidates)+" translated="+std::to_string(warm.translated)+" cached="+std::to_string(warm.hits)+" rejected="+std::to_string(warm.rejected)+" limited="+std::to_string(warm.limited));
+  }
   bridge.audit=[](uint32_t library,uint32_t nid,uint32_t thread){diagnostics.hle(library,nid,thread);};
   bridge.fault=[](const std::string& s){diagnostics.fault(s);};
   auto run=[&](uint32_t start,uint32_t budget){
