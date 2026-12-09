@@ -61,6 +61,7 @@ public:
   struct TouchPanel {std::mutex guard;bool sampling=false;std::vector<TouchPoint> points;};
   std::array<TouchPanel,2> touch;
   std::string stdio_snapshot(unsigned stream){std::lock_guard lk(guard);return stream==1||stream==2?stdioOutput[stream-1]:std::string{};}
+  std::string module_load_report(std::span<const uint32_t> args);
   void clear_thread_errno();
   void set_touch(unsigned port,std::span<const TouchPoint> points);
   Display display;
