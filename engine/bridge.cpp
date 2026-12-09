@@ -294,7 +294,10 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
     case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
-  if(library==0xcae9ace6u&&nid==0x2dcc4afau){self.record("[MODULE] "+self.kernel.module_load_report(args));return -6;}
+  if(library==0xcae9ace6u&&nid==0x2dcc4afau){
+    if(self.localGuest)return static_cast<LocalGuest*>(self.localGuest)->load_start_ordinary_module(self,args,r[0]);
+    self.record("[MODULE] "+self.kernel.module_load_report(args));return -6;
+  }
   if(self.strictImports&&!self.kernel.imports.bound(nid)){std::ostringstream out;out<<"[HLE] unimplemented NID 0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<nid<<"; guest boot stopped";self.record(out.str());return -6;}
   (void)library; // NID-only prototype; namespace collisions not yet resolved.
   r[0]=uint32_t(self.kernel.imports.invoke(nid,args));
