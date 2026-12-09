@@ -4,5 +4,6 @@
 namespace pitaya::gxm {
 // Returns no match for unsupported metadata, control flow or uninitialized
 // register reads. Never substitutes a color or omits an unknown operation.
-std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program&);
+struct PrimaryFailure {size_t instruction=0;unsigned sourceLine=0;};
+std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program&,PrimaryFailure* failure=nullptr);
 }

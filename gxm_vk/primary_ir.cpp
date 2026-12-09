@@ -6,12 +6,13 @@
 #include <bit>
 #include <stdexcept>
 #include <initializer_list>
+#include <source_location>
 namespace pitaya::gxm {
 namespace {
 using Id=uint32_t;
 unsigned f(uint64_t w,unsigned s,unsigned n){return unsigned((w>>s)&((1ull<<n)-1));}
-struct Unsupported{};
-void need(bool ok){if(!ok)throw Unsupported{};}
+struct Unsupported{unsigned line;};
+void need(bool ok,std::source_location loc=std::source_location::current()){if(!ok)throw Unsupported{loc.line()};}
 struct Writer{
  std::vector<uint32_t> w{0x07230203,0x00010000,0,0,0};Id next=1;
  Id id(){return next++;}
@@ -143,7 +144,9 @@ struct Lower {
    bool half=f(w,38,3)==5;need(half?d.bank==PA&&d.base==0:d.bank==GPI);write(d,15,v,half);
  }
  void test(uint64_t w){
-   constexpr uint64_t allowed=(31ull<<59)|(7ull<<56)|(1ull<<55)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(3ull<<42)|(3ull<<40)|(1ull<<39)|(7ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(15ull<<14)|(127ull<<7)|127ull;
+   // VTST bit 54 is unspecified in the instruction encoding (not an
+   // operand, predicate, or write mode). Accept either encoding.
+   constexpr uint64_t allowed=(31ull<<59)|(7ull<<56)|(1ull<<55)|(1ull<<54)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(3ull<<42)|(3ull<<40)|(1ull<<39)|(7ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(15ull<<14)|(127ull<<7)|127ull;
    unsigned cond=f(w,56,3),chan=f(w,36,3),dest=f(w,34,2),sign=f(w,42,2),zero=f(w,40,2);
    need(!(w&~allowed)&&f(w,47,1)&&f(w,51,1)&&f(w,32,2)==1&&f(w,39,1)&&f(w,14,4)==14&&chan<4&&sign>=1&&sign<=2&&zero>=1&&zero<=2);
    need(!cond||(cond==dest+1&&dest<3&&predicate[dest]));
@@ -171,7 +174,8 @@ struct Lower {
  std::vector<uint32_t> finish(){need(sampledDependent&&!waiting&&finished);for(auto i:color)need(i);auto v=s.id();s.op(80,{v4,v,color[0],color[1],color[2],color[3]});s.op(62,{out,v});s.op(253,{});s.op(56,{});return s.finish();}
 };
 }
-std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p){
+std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,PrimaryFailure* failure){
+ size_t active=0;if(failure)*failure={};
  try{
    std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
    std::array<uint8_t,32> q{};q[0]=1;q[1]=3;q[2]=1;q[3]=3;auto qHalf=q;qHalf[2]=2;
@@ -187,13 +191,16 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p){
    Lower l(p.defaultUniformWords);
    bool phaseDone=!alpha;
    for(size_t pc=1;pc<p.primary.size();++pc){
-     auto w=p.primary[pc];if(w==0xf920000000000000ull||w==0xf920080000000000ull){need(l.waiting);l.waiting=false;continue;}
+     active=pc;auto w=p.primary[pc];if(w==0xf920000000000000ull||w==0xf920080000000000ull){need(l.waiting);l.waiting=false;continue;}
      need(!l.waiting&&!l.finished);
      if(alpha&&w==0xf804014000000000ull){need(l.killed&&!phaseDone&&pc+1<p.primary.size()&&p.primary[pc+1]==0xfa44070000000000ull);++pc;phaseDone=true;continue;}
      if(alpha&&(w&~((3ull<<41)|0x0fffffffull))==0xf9300006f0000000ull){need(!phaseDone);l.kill(w);continue;}
      switch(w>>59){case 1:l.nmad(w,false);break;case 2:l.nmad(w,true);break;case 3:l.mad(w);break;case 0:l.mad2(w);break;case 8:l.pack(w);break;case 28:l.sample(p,w);break;case 9:need(alpha&&!phaseDone);l.test(w);break;default:need(false);}
    }
    need(phaseDone&&(!alpha||l.killed));return l.finish();
- }catch(const Unsupported&){return {};}catch(const UsseContextUnsupported&){return {};}catch(const std::runtime_error&){return {};}
+ }catch(const Unsupported& e){if(failure)*failure={active,e.line};return {};}
+ catch(const UsseContextUnsupported&){if(failure)failure->instruction=active;return {};}
+ catch(const std::runtime_error&){if(failure)failure->instruction=active;return {};}
+
 }
 }
