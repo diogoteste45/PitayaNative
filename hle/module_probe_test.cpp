@@ -32,8 +32,9 @@ int main(){
  auto addr=kernel.memory.allocate(64,4);auto dst=kernel.memory.view(addr,64);std::string path="app0:/Modules/Plain.suprx";
  for(size_t i=0;i<path.size();++i)dst[i]=uint8_t(path[i]);dst[path.size()]=0;
  std::array<uint32_t,6> args{addr,0,0,7,0,0};
+ auto opt=kernel.memory.allocate(4,4);auto optBytes=kernel.memory.view(opt,4);optBytes[0]=4;optBytes[1]=optBytes[2]=optBytes[3]=0;args[4]=opt;
  auto report=kernel.module_load_report(args);
- if(report.find("flags=7")==std::string::npos||report.find("action=not_loaded")==std::string::npos||kernel.imports.bound(0x2dcc4afa))return 7;
+ if(report.find("option_size=4")==std::string::npos||report.find("flags=7")==std::string::npos||report.find("action=not_loaded")==std::string::npos||kernel.imports.bound(0x2dcc4afa))return 7;
  if(report.find(root.string())!=std::string::npos)return 8;
  std::cout<<"Module metadata diagnostics: plaintext/protected/unknown/missing/malformed; no dynamic load\n";
 }
