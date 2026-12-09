@@ -62,6 +62,7 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
  // This first activation tier requires explicit lifecycle exports and a
  // host-owned, dedicated allocation. TLS growth and guest ABI are not
  // admitted here; arbitrary library unload is not safe yet.
+ bool published=false;
  if(candidate.tls.memorySize||candidate.tlsImportCount||candidate.tlsExportCount||!candidate.image.entry||
     !size||!bridge.kernel.memory.allocation_contains(arena,size)||nextModuleUid>=0x60000000u)return {};
  try{
@@ -86,6 +87,7 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
    module.symbols.reserve(module.symbols.size()+plan.candidate.symbols.size());
    module.symbolOwners.reserve(module.symbolOwners.size()+plan.candidate.symbols.size());
    activeModules.reserve(activeModules.size()+1);
+   published=true;
    for(auto& region:plan.candidate.image.regions){
      auto dest=bridge.kernel.memory.view(region.base,region.data.size());
      std::copy(region.data.begin(),region.data.end(),dest.begin());
@@ -101,7 +103,7 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
      activeModules.back().faulted=true;bridge.fault_module_transition();return {};
    }
    activeModules.back().started=true;return activeModules.back().uid;
- }catch(const std::exception&){return {};}
+ }catch(const std::exception&){if(published)bridge.fault_module_transition();return {};}
 }
 bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid,bool fromGuest,std::array<uint32_t,4> stopArgs){
  if(bridge.localGuest!=this||!bridge.begin_module_transition(fromGuest))return false;
@@ -133,7 +135,10 @@ int LocalGuest::stop_unload_ordinary_module(Bridge& bridge,std::span<const uint3
  try{
    if(a[4]){auto b=bridge.kernel.memory.view(a[4],4);if(b[0]!=4||b[1]||b[2]||b[3])return fail(0x80020005u);}
    if(a[1])bridge.kernel.memory.view(a[2],a[1]);
-   if(a[5])bridge.kernel.memory.view(a[5],4);
+   if(a[5]){
+     bridge.kernel.memory.view(a[5],4);
+     if(uint64_t(a[5])<uint64_t(it->arena)+it->size&&uint64_t(it->arena)<uint64_t(a[5])+4)return fail(0x80020005u);
+   }
    if(!deactivate_module(bridge,a[0],true,{a[1],a[2],0,0})){
      if(bridge.moduleTransitionFault)return -6;return fail(0x8002d01du);
    }
