@@ -14,8 +14,24 @@ uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x
 void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
 Bridge::~Bridge(){finish_threads();if(moduleTlsSet)moduleTlsSet(0);}
+bool Bridge::begin_module_transition(){
+ std::scoped_lock lock(executionGate,threadLock);
+ if(moduleTransitionFault||activeExecutions||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
+ transitionOwner=std::this_thread::get_id();return true;
+}
+void Bridge::fault_module_transition(){std::lock_guard lock(executionGate);moduleTransitionFault=true;}
+void Bridge::end_module_transition(){
+ std::lock_guard lock(executionGate);
+ if(transitionOwner==std::this_thread::get_id())transitionOwner={};
+}
 int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t start){
  if(!run||!regs||!flags)return -4;
+ {
+   std::lock_guard lock(executionGate);
+   if(moduleTransitionFault||(transitionOwner!=std::thread::id{}&&transitionOwner!=std::this_thread::get_id()))return -4;
+   ++activeExecutions;
+ }
+ struct ExecutionScope{Bridge& b;~ExecutionScope(){std::lock_guard lock(b.executionGate);--b.activeExecutions;}} scope{*this};
  threadLastNid=threadLastLibrary=0;
  int status=-4;try{status=run(regs,flags,guestMemory,guestBase,guestSize,budget,start,call,this);}catch(...){status=-4;}
  if(status<0&&fault){
@@ -117,6 +133,7 @@ int32_t Bridge::thread_call(uint32_t nid,std::span<const uint32_t> a){
     if(!run||!a[1]||a[3]<4096||a[3]>512*1024||a[4]||a[5]||a[6])return invalid;
     std::lock_guard g(threadLock);
     if(closing)return invalid;
+    {std::lock_guard gate(executionGate);if(transitionOwner!=std::thread::id{})return invalid;}
     if(threads.size()>=16)return noMemory;
     auto t=std::make_shared<Thread>();t->address=a[1];t->stackSize=(a[3]+15)&~15u;t->priority=a[2];t->stack=kernel.memory.allocate(t->stackSize,16);
     auto b=kernel.memory.view(t->stack,t->stackSize);std::fill(b.begin(),b.end(),0);

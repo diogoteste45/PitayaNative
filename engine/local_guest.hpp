@@ -33,6 +33,19 @@ struct LocalGuest {
  uint64_t covered_main_bytes();
  explicit LocalGuest(VitaModule input);
  void attach(Bridge& bridge);
+ // Host-controlled quiescent activation of ordinary TLS-free modules.
+ // Not yet wired to SceModulemgr guest ABI; never called during a guest run.
+ struct ActiveModule {
+   uint32_t uid{},arena{},size{},stop{};
+   size_t firstRegion{},firstSymbol{};
+   std::vector<PendingFunctionBinding> pending;
+   bool started{},faulted{};
+ };
+ std::vector<ActiveModule> activeModules;
+ uint32_t nextModuleUid=0x50000000;
+ std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size);
+ bool deactivate_module(Bridge&,uint32_t uid);
+
  static int run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
 };
 VitaModule load_local_modules(const std::filesystem::path& input,const std::filesystem::path& directory);

@@ -54,6 +54,68 @@ void LocalGuest::attach(Bridge& bridge){
  bridge.kernel.gxm.guestCallback=[&bridge](uint32_t address,std::array<uint32_t,4> args){return bridge.invoke_guest_callback(address,args);};
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
+std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule candidate,uint32_t arena,uint32_t size){
+ if(bridge.localGuest!=this||!bridge.begin_module_transition())return {};
+ struct Guard{Bridge& b;~Guard(){b.end_module_transition();}} guard{bridge};
+ // This first activation tier requires explicit lifecycle exports and a
+ // host-owned, dedicated allocation. TLS growth and guest ABI are not
+ // admitted here; arbitrary library unload is not safe yet.
+ if(candidate.tls.memorySize||candidate.tlsImportCount||candidate.tlsExportCount||!candidate.image.entry||
+    !size||!bridge.kernel.memory.allocation_contains(arena,size)||nextModuleUid>=0x60000000u)return {};
+ try{
+   uint32_t stop=0;
+   for(const auto& n:candidate.symbols)if(n.main_export()&&!n.variable&&n.nid==0x79f8e492u){
+     if(stop&&stop!=n.address)return {};
+     stop=n.address;
+   }
+   if(!stop)return {};
+   auto address=stop&~1u;auto width=stop&1u?2u:4u;
+   if(!(stop&1u)&&(address&3u))return {};
+   if(!std::any_of(candidate.image.regions.begin(),candidate.image.regions.end(),[&](const auto& r){return (r.flags&1)&&address>=r.base&&uint64_t(address)-r.base+width<=r.data.size();}))return {};
+   auto plan=plan_module_link(module,std::move(candidate),arena,size);
+   for(const auto& n:plan.candidate.symbols)if(n.imported&&!n.variable&&!n.target&&
+      !bridge.kernel.imports.bound(n.nid)&&!Bridge::direct_import_status(n.nid))return {};
+   auto entry=plan.candidate.image.entry;
+   ActiveModule active{nextModuleUid++,arena,size,stop,module.image.regions.size(),module.symbols.size(),std::move(plan.pending),false,false};
+   // Complete allocations before publishing. The guest memory belongs to
+   // the arena for the whole session, and is not recycled on unload here.
+   module.image.regions.reserve(module.image.regions.size()+plan.candidate.image.regions.size());
+   module.symbols.reserve(module.symbols.size()+plan.candidate.symbols.size());
+   module.symbolOwners.reserve(module.symbolOwners.size()+plan.candidate.symbols.size());
+   activeModules.reserve(activeModules.size()+1);
+   for(auto& region:plan.candidate.image.regions){
+     auto dest=bridge.kernel.memory.view(region.base,region.data.size());
+     std::copy(region.data.begin(),region.data.end(),dest.begin());
+     module.image.regions.push_back(std::move(region));
+   }
+   for(auto& n:plan.candidate.symbols){module.symbols.push_back(std::move(n));module.symbolOwners.push_back(plan.owner);}
+   for(auto binding:active.pending)module.symbols[binding.symbolIndex].target=binding.target;
+   activeModules.push_back(std::move(active));
+   auto result=bridge.invoke_guest_callback(entry,{0,0,0,0});
+   if(!result||*result){
+     // Arbitrary module_start side effects are not transactional. Keep the
+     // mapping for diagnosis, but prohibit continuation and never return UID.
+     activeModules.back().faulted=true;bridge.fault_module_transition();return {};
+   }
+   activeModules.back().started=true;return activeModules.back().uid;
+ }catch(const std::exception&){return {};}
+}
+bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid){
+ if(bridge.localGuest!=this||!bridge.begin_module_transition())return false;
+ struct Guard{Bridge& b;~Guard(){b.end_module_transition();}} guard{bridge};
+ // Only a host-confirmed quiescent, last-added module can be stopped.
+ // Never claim that arbitrary guest-held pointers are safe to reclaim.
+ if(activeModules.empty()||activeModules.back().uid!=uid||!activeModules.back().started||activeModules.back().faulted)return false;
+ auto& active=activeModules.back();
+ auto result=bridge.invoke_guest_callback(active.stop,{0,0,0,0});
+ if(!result||*result){active.faulted=true;bridge.fault_module_transition();return false;}
+ for(auto binding:active.pending)module.symbols[binding.symbolIndex].target=0;
+ for(size_t i=active.firstRegion;i<module.image.regions.size();++i){
+   const auto& r=module.image.regions[i];auto dest=bridge.kernel.memory.view(r.base,r.data.size());std::fill(dest.begin(),dest.end(),0);
+ }
+ module.image.regions.resize(active.firstRegion);module.symbols.resize(active.firstSymbol);module.symbolOwners.resize(active.firstSymbol);
+ activeModules.pop_back();return true;
+}
 namespace {
 struct Decoder {
  csh h{};cs_insn* ins=nullptr;
