@@ -53,6 +53,11 @@ namespace {thread_local uint32_t localTls=0;void set_local_tls(uint32_t p){local
 void LocalGuest::attach(Bridge& bridge){
  if(module.stackGuardAddress){std::random_device rng;uint32_t value=(uint32_t(rng())&0xffffff00u)|0x100u;auto offset=module.stackGuardAddress-base;for(unsigned i=0;i<4;++i)memory.at(offset+i)=uint8_t(value>>(8*i));}
  bridge.attach(memory.data(),base,memory.size(),heap);bridge.localGuest=this;bridge.run=run;bridge.strictImports=true;bridge.processParamAddress=module.processParamAddress;
+ bridge.moduleCall=[this,&bridge](uint32_t nid,std::span<const uint32_t> args,uint32_t caller,uint32_t& result){
+   if(nid==0x2dcc4afau)return load_start_ordinary_module(bridge,args,result);
+   if(nid==0x2415f8a4u)return stop_unload_ordinary_module(bridge,args,caller,result);
+   return -6;
+ };
  bridge.kernel.gxm.guestCallback=[&bridge](uint32_t address,std::array<uint32_t,4> args){return bridge.invoke_guest_callback(address,args);};
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
