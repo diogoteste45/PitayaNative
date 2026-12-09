@@ -46,18 +46,19 @@ unsigned sw(unsigned code,bool ext,bool vec4,unsigned lane){
 }
 struct Lower {
  Writer s;
- Id main,ext,vt,ft,ut,bt,v2,v4,fn,uv,out,image,sampled,tex0,tex1,sptr,block,bptr,ptr,uniform;
+ Id main,ext,vt,ft,ut,bt,v2,v4,fn,uv,out,image,sampled,tex0,tex1,sptr,block,bptr,ptr,uniform,yes,no,keep=0;
  std::array<Id,4> constants{},indices{};
  std::array<Id,16> uniformIndex{};
  std::array<std::array<Id,256>,5> state{};
  std::array<Id,4> color{},predicate{};
+ std::array<int,4> knownPredicate{-1,-1,-1,-1};
  bool sampledDependent=false,waiting=false,finished=false,killed=false;
- unsigned words;bool dual;
- explicit Lower(std::span<const unsigned> regs,bool twoTextures=true):words(unsigned((regs.size()+3)/4*4)),dual(twoTextures){
+ unsigned words;bool dual,branched;
+ explicit Lower(std::span<const unsigned> regs,bool twoTextures=true,bool forwardBranches=false):words(unsigned((regs.size()+3)/4*4)),dual(twoTextures),branched(forwardBranches){
    unsigned n=words;
    main=s.id();ext=s.id();vt=s.id();ft=s.id();ut=s.id();bt=s.id();v2=s.id();v4=s.id();fn=s.id();uv=s.id();out=s.id();
    image=s.id();sampled=s.id();tex0=s.id();tex1=s.id();sptr=s.id();block=s.id();bptr=s.id();ptr=s.id();uniform=s.id();
-   auto inPtr=s.id(),outPtr=s.id(),vecPtr=s.id();
+   auto inPtr=s.id(),outPtr=s.id(),vecPtr=s.id();yes=s.id();no=s.id();
    for(auto& c:constants)c=s.id();for(auto& i:indices)i=s.id();for(auto& i:uniformIndex)i=s.id();
    s.op(17,{1});s.op(11,{ext,0x4c534c47,0x6474732e,0x3035342e,0});s.op(14,{0,1});
    s.op(15,{4,main,0x6e69616d,0,uv,out});s.op(16,{main,7});
@@ -65,6 +66,7 @@ struct Lower {
    s.op(71,{block,2});for(unsigned i=0;i<n/4;++i)s.op(72,{block,i,35,64+16*i});
    s.op(19,{vt});s.op(22,{ft,32});s.op(21,{ut,32,0});s.op(20,{bt});s.op(23,{v2,ft,2});s.op(23,{v4,ft,4});s.op(33,{fn,vt});
    const float values[]{0,1,2,.5f};for(unsigned i=0;i<4;++i){s.op(43,{ft,constants[i],std::bit_cast<uint32_t>(values[i])});s.op(43,{ut,indices[i],i});}
+   s.op(41,{bt,yes});s.op(42,{bt,no});keep=yes;
    // Each member is a vec4 at an explicit Vulkan push-constant offset.
    if(n==4)s.op(30,{block,v4});else if(n==8)s.op(30,{block,v4,v4});else if(n==12)s.op(30,{block,v4,v4,v4});else if(n==16)s.op(30,{block,v4,v4,v4,v4});else need(false);
    s.op(32,{bptr,9,block});s.op(32,{ptr,9,v4});s.op(59,{bptr,uniform,9});
@@ -104,9 +106,12 @@ struct Lower {
    need(!(w&~allowed));auto d=reg(f(w,32,2),f(w,22,6),f(w,51,1),true);
    auto a=reg(f(w,30,2),f(w,6,6),f(w,49,1)),b=reg(f(w,28,2),f(w,0,6),f(w,48,1));
    unsigned mask=f(w,39,4),op=f(w,12,3),full=f(w,15,7)|(f(w,34,2)<<7)|(f(w,50,1)<<9)|(f(w,53,2)<<10);
-   need(mask&&op<=2&&(half||d.bank==GPI||!(mask&12)));std::array<Id,4> result{};
+   bool derivative=op==3||op==4;
+   need(mask&&(op<=2||(branched&&!half&&derivative&&!f(w,48,1)&&!f(w,36,1)))&&(half||d.bank==GPI||!(mask&12)));std::array<Id,4> result{};
    for(unsigned i=0;i<4;++i)if(mask&(1u<<i)){
-     auto x=mod(read(a,(full>>(3*i))&7,half),f(w,37,2));auto y=read(b,tab4[f(w,44,4)][i],half);if(f(w,36,1))y=glsl(4,y);
+     auto x=mod(read(a,(full>>(3*i))&7,half),f(w,37,2));
+     if(derivative){result[i]=unary(op==3?207:208,x);continue;}
+     auto y=read(b,tab4[f(w,44,4)][i],half);if(f(w,36,1))y=glsl(4,y);
      result[i]=op==2?binary(131,x,glsl(8,y)):binary(op?129:133,x,y);
    }write(d,mask,result,half);
  }
@@ -164,7 +169,7 @@ struct Lower {
  }
  void pack(uint64_t w){
    constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(7ull<<41)|(7ull<<38)|(15ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(127ull<<21)|(3ull<<19)|(3ull<<16)|(3ull<<14)|(63ull<<8)|(1ull<<7)|(63ull<<1)|1ull;
-   unsigned mask=f(w,34,4);bool singleSource=!dual&&f(w,48,1)&&f(w,28,2)==2&&!f(w,1,6);
+   unsigned mask=f(w,34,4);bool singleSource=(!dual||branched)&&f(w,48,1)&&f(w,28,2)==2&&!f(w,1,6);
    need(!(w&~(allowed|(singleSource?(1ull<<48):0ull)))&&f(w,41,3)==6&&(dual?mask==15:mask!=0)&&(f(w,38,3)==6||f(w,38,3)==5));
    auto d=reg(f(w,32,2),f(w,21,7),false,true,7,false);
    auto a=reg(f(w,30,2),f(w,8,6)),b=reg(f(w,28,2),f(w,1,6));
@@ -187,31 +192,106 @@ struct Lower {
    unsigned op=sign==1?(zero==1?188:184):(zero==1?190:186);
    auto cmp=s.id();s.op(op,{bt,cmp,x,y});
    if(cond){auto joined=s.id();s.op(167,{bt,joined,predicate[dest],cmp});cmp=joined;}
-   predicate[dest]=cmp;
+   predicate[dest]=cmp;knownPredicate[dest]=-1;
+ }
+ // The bitwise VTST AND with two immediate operands defines a predicate
+ // without reading a temporary or waiting for an asynchronous sample.
+ bool constant_test(uint64_t w){
+   if((w>>59)!=9||f(w,18,2)!=3||f(w,14,4)!=0)return false;
+   constexpr uint64_t allowed=(31ull<<59)|(1ull<<55)|(1ull<<54)|(1ull<<51)|(1ull<<49)|(1ull<<48)|(3ull<<40)|(1ull<<39)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(3ull<<18)|(127ull<<7)|127ull;
+   need(branched&&!(w&~allowed)&&f(w,51,1)&&f(w,49,1)&&f(w,48,1)&&f(w,39,1)&&f(w,32,2)==1&&f(w,30,2)==2&&f(w,28,2)==2);
+   auto z=f(w,40,2);need(z==1||z==2);auto p=f(w,34,2);
+   bool value=(f(w,7,7)&f(w,0,7))!=0;if(z==1)value=!value;
+   predicate[p]=value?yes:no;knownPredicate[p]=value?1:0;return true;
  }
  void kill(uint64_t w){
    need((w&~((3ull<<41)|0x0fffffffull))==0xf9300006f0000000ull&&!killed);
    unsigned pred=f(w,41,2);need((pred==1||pred==2)&&predicate[pred-1]);
+   if(branched){keep=predicate[pred-1];killed=true;return;}
    auto keep=s.id(),discard=s.id();s.op(247,{keep,0});s.op(250,{predicate[pred-1],keep,discard});
    s.op(248,{discard});s.op(252,{});s.op(248,{keep});killed=true;
  }
  void sample(const Program& p,uint64_t w){
-   auto q=decode_dependent_sample(p,w);need(bool(q)&&q->unit==1&&q->primaryDestination&&q->destination==0&&q->coordinate.bank==SampleBank::Primary&&q->lodMode==0&&!sampledDependent);
+   auto q=decode_dependent_sample(p,w);need(bool(q)&&q->unit==1&&!sampledDependent);
+   if(branched){
+     // Only explicit 2D gradient, F32, read-only samples are speculated.
+     need(q->lodMode==3&&!q->halfResult&&!q->primaryDestination&&q->destination<=120);
+     auto ref=[](SampleOperand a)->Ref{switch(a.bank){case SampleBank::Temp:return {Temp,a.word};case SampleBank::Primary:return {PA,a.word};case SampleBank::Secondary:return {SA,a.word};case SampleBank::Output:return {Out,a.word};}throw Unsupported{0};};
+     auto c=ref(q->coordinate),g=ref(q->gradient);auto xy=s.id(),dx=s.id(),dy=s.id(),t=s.id(),v=s.id();
+     s.op(80,{v2,xy,read(c,0),read(c,1)});s.op(80,{v2,dx,read(g,0),read(g,1)});s.op(80,{v2,dy,read(g,2),read(g,3)});
+     s.op(61,{sampled,t,tex1});s.op(88,{v4,v,t,xy,4,dx,dy});
+     for(unsigned i=0;i<4;++i)state[Temp][q->destination+i]=extract(v,i);
+     sampledDependent=true;waiting=true;return;
+   }
+   need(q->primaryDestination&&q->destination==0&&q->coordinate.bank==SampleBank::Primary&&q->lodMode==0);
    auto x=read({PA,q->coordinate.word},0),y=read({PA,q->coordinate.word},1),coord=s.id(),t=s.id(),v=s.id();
    s.op(80,{v2,coord,x,y});s.op(61,{sampled,t,tex1});s.op(87,{v4,v,t,coord});
    for(unsigned i=0;i<4;++i){auto id=extract(v,i);if(q->halfResult)color[i]=unary(116,id);else state[PA][i]=id;}
    sampledDependent=true;waiting=true;if(q->halfResult)finished=true;
  }
+ struct Result {std::array<Id,4> color;Id keep;};
+ struct Snapshot {decltype(state) stateValues;decltype(color) colorValues,predicates;decltype(knownPredicate) known;bool sampled,waiting,finished,killed;Id keep;};
+ Snapshot snapshot()const{return {state,color,predicate,knownPredicate,sampledDependent,waiting,finished,killed,keep};}
+ void restore(const Snapshot& a){state=a.stateValues;color=a.colorValues;predicate=a.predicates;knownPredicate=a.known;sampledDependent=a.sampled;waiting=a.waiting;finished=a.finished;killed=a.killed;keep=a.keep;}
+ Result result(){need(sampledDependent&&!waiting&&finished);for(auto i:color)need(i);return {color,keep};}
+ Result select(Id cond,const Result& a,const Result& b){
+   Result result=a;
+   for(unsigned i=0;i<4;++i)if(a.color[i]!=b.color[i]){result.color[i]=s.id();s.op(169,{ft,result.color[i],cond,a.color[i],b.color[i]});}
+   if(a.keep!=b.keep){result.keep=s.id();s.op(169,{bt,result.keep,cond,a.keep,b.keep});}return result;
+ }
+ std::vector<uint32_t> finish_selected(const Result& r){
+   if(r.keep!=yes){auto live=s.id(),discard=s.id();s.op(247,{live,0});s.op(250,{r.keep,live,discard});s.op(248,{discard});s.op(252,{});s.op(248,{live});}
+   auto v=s.id();s.op(80,{v4,v,r.color[0],r.color[1],r.color[2],r.color[3]});s.op(62,{out,v});s.op(253,{});s.op(56,{});return s.finish();
+ }
  std::vector<uint32_t> finish(){need((!dual||sampledDependent)&&!waiting&&finished);for(auto i:color)need(i);auto v=s.id();s.op(80,{v4,v,color[0],color[1],color[2],color[3]});s.op(62,{out,v});s.op(253,{});s.op(56,{});return s.finish();}
 };
+// Restricted forward CFG. Each path keeps its own initialized SSA registers.
+// Read-only samples and arithmetic are emitted in uniform Vulkan control
+// flow so derivatives never occur under a divergent SPIR-V branch. Only
+// the chosen path's color and discard predicate become observable.
+// No loops, indirect branches, stores, atomics or implicit LOD speculation.
+Lower::Result walk_forward(Lower& l,const Program& p,size_t pc,bool alpha,bool phaseDone,unsigned depth,unsigned& steps,size_t& active){
+ need(depth<=8);
+ while(pc<p.primary.size()){
+   active=pc;need(++steps<=512);auto w=p.primary[pc];
+   if(w==0xf920000000000000ull||w==0xf920080000000000ull){need(l.waiting);l.waiting=false;++pc;continue;}
+   if(!l.finished&&l.constant_test(w)){++pc;continue;}
+   need(!l.waiting&&!l.finished);
+   constexpr uint64_t branchFields=(7ull<<56)|(1ull<<55)|(1ull<<38)|0xfffffull;
+   if((w&~branchFields)==0xf800000000000000ull){
+     unsigned cond=f(w,56,3),delta=f(w,0,20);need(delta&&!(f(w,38,1)&&(delta&0x80000))&&delta<p.primary.size()-pc);
+     size_t target=pc+delta;
+     if(!cond){pc=target;continue;}
+     need(cond<=6);
+     unsigned index=cond<=4?cond-1:cond-5;bool invert=cond>=5;
+     auto pred=l.predicate[index];need(pred);
+     if(target==pc+1){++pc;continue;}
+     int known=l.knownPredicate[index];
+     if(known>=0){pc=(bool(known)!=invert)?target:pc+1;continue;}
+     if(invert){auto neg=l.s.id();l.s.op(168,{l.bt,neg,pred});pred=neg;}
+     auto saved=l.snapshot();
+     auto taken=walk_forward(l,p,target,alpha,phaseDone,depth+1,steps,active);
+     l.restore(saved);
+     auto fall=walk_forward(l,p,pc+1,alpha,phaseDone,depth+1,steps,active);
+     return l.select(pred,taken,fall);
+   }
+   if(alpha&&w==0xf804014000000000ull){need(l.killed&&!phaseDone&&pc+1<p.primary.size()&&p.primary[pc+1]==0xfa44070000000000ull);pc+=2;phaseDone=true;continue;}
+   if(alpha&&(w&~((3ull<<41)|0x0fffffffull))==0xf9300006f0000000ull){need(!phaseDone);l.kill(w);++pc;continue;}
+   if(w==0xf800094000000000ull){++pc;continue;}
+   switch(w>>59){case 1:l.nmad(w,false);break;case 2:l.nmad(w,true);break;case 3:l.mad(w);break;case 0:l.mad2(w);break;case 8:l.pack(w);break;case 28:l.sample(p,w);break;case 9:l.test(w);break;default:need(false);}
+   ++pc;
+ }
+ need(phaseDone&&(!alpha||l.killed));return l.result();
+}
 }
 std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,PrimaryFailure* failure){
  size_t active=0;if(failure)*failure={};
  try{
    std::array<uint8_t,32> iface{};iface[10]=1;iface[11]=4;iface[12]=1;iface[14]=1;iface[16]=4;iface[21]=0xf9;iface[28]=0xc0;
    std::array<uint8_t,32> q{};q[0]=1;q[1]=3;q[2]=1;q[3]=3;auto qHalf=q;qHalf[2]=2;
-   bool alpha=p.flags==0x00180809u;
-   need((p.flags==0x00180805u||alpha)&&p.minor>=5&&p.interface==iface&&(p.samplerQuery==q||p.samplerQuery==qHalf)&&p.texunits==33&&
+   bool branched=p.flags==0x00180803u||p.flags==0x0018080bu;
+   bool alpha=p.flags==0x00180809u||p.flags==0x0018080bu;
+   need((p.flags==0x00180805u||alpha||branched)&&p.minor>=5&&p.interface==iface&&(p.samplerQuery==q||p.samplerQuery==qHalf)&&p.texunits==33&&
      p.defaultUniformBase==0&&(p.defaultUniformWords==4||p.defaultUniformWords==8||p.defaultUniformWords==12)&&
      !p.secondary.empty()&&p.primary.size()>=3&&p.primary.size()<=128&&p.primary.front()==(alpha?0xfa44010000000000ull:0xfa44070000000000ull));
    bool units[2]{};unsigned uniformMask=0;
@@ -220,7 +300,8 @@ std::optional<std::vector<uint32_t>> lower_primary_fragment(const Program& p,Pri
    need(units[0]&&units[1]&&uniformMask==(1u<<(p.defaultUniformWords/4))-1);
    auto plan=prepare_secondary_uniforms(p);
    auto regs=secondary_push_registers(plan);
-   Lower l(regs);
+   Lower l(regs,true,branched);
+   if(branched){unsigned steps=0;auto result=walk_forward(l,p,1,alpha,!alpha,0,steps,active);return l.finish_selected(result);}
    bool phaseDone=!alpha;
    for(size_t pc=1;pc<p.primary.size();++pc){
      active=pc;auto w=p.primary[pc];if(w==0xf920000000000000ull||w==0xf920080000000000ull){need(l.waiting);l.waiting=false;continue;}
