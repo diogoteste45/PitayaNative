@@ -25,3 +25,6 @@ The launcher may stage an explicitly user-selected relative BIN/ELF/SELF path fr
 
 ### Module request diagnostics
 An unresolved user-mode sceKernelLoadStartModule call may report its six arguments and confined app-relative file metadata. The probe reads only bounded header and segment table metadata, classifies unknown fields conservatively, never maps or executes payload, and does not classify the NID as implemented. It does not modify guest return/status output or auto-select another executable. Public CI uses synthetic headers only. No full host path or file contents in the diagnostic.
+
+### Incremental link planning
+Prepare a detached candidate before any activation. The plan retains established function targets, validates newly resolved function aliases, applies candidate-only data relocations, and computes bounded TLS offsets. A plan is not a loaded module; it has no guest UID or successful start result. Reject out-of-arena and overlapping segments, ambiguous providers and cyclic aliases. Live memory and existing data relocations must remain unchanged until a separate synchronized activation transaction is implemented. Existing private-input rules remain unchanged.
