@@ -56,6 +56,7 @@ struct Bridge {
   bool configure_tls(size_t size,TlsInit init,TlsSet set);
   uint32_t allocate_module_tls();
   void* localGuest=nullptr;
+  std::function<int(uint32_t,std::span<const uint32_t>,uint32_t,uint32_t&)> moduleCall;
   std::vector<uint8_t> localTlsInitial;
   bool configure_local_tls(size_t size,std::vector<uint8_t> initial,TlsSet set);
   bool closing=false;
