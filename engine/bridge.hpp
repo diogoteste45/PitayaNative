@@ -14,7 +14,8 @@ struct Bridge {
   bool moduleTransitionFault=false;
   void fault_module_transition();
   std::thread::id transitionOwner;
-  bool begin_module_transition();
+  static thread_local Bridge* executingBridge;
+  bool begin_module_transition(bool fromGuest=false);
   void end_module_transition();
 
   std::function<void(const std::string&)> logger;
