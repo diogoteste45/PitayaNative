@@ -40,16 +40,21 @@ struct LocalGuest {
    size_t firstRegion{},firstSymbol{};
    std::vector<PendingFunctionBinding> pending;
    bool started{},faulted{};
-   uint32_t moduleNid{};std::string logicalPath;
+   uint32_t moduleNid{},entry{};std::string logicalPath;
  };
  std::vector<ActiveModule> activeModules;
  uint32_t nextModuleUid=0x50000000;
  uint64_t moduleGeneration=0;
  std::mutex moduleRecordsGuard;
- std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest=false,std::array<uint32_t,4> startArgs={});
+ std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest=false,std::array<uint32_t,4> startArgs={},bool startNow=true);
  bool deactivate_module(Bridge&,uint32_t uid,bool fromGuest=false,std::array<uint32_t,4> stopArgs={});
  int stop_unload_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t caller,uint32_t& result);
- int load_start_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t& result);
+ int load_start_ordinary_module(Bridge&,std::span<const uint32_t> args,uint32_t& result,bool startNow=true);
+ int ordinary_module_lifecycle(Bridge&,uint32_t nid,std::span<const uint32_t> args,uint32_t caller,uint32_t& result);
+ bool start_active_module(Bridge&,ActiveModule&,std::array<uint32_t,4> args);
+ bool stop_active_module(Bridge&,ActiveModule&,std::array<uint32_t,4> args);
+ void remove_last_module(Bridge&);
+ void set_module_state(uint32_t uid,uint32_t state);
  int query_module(Bridge&,uint32_t nid,std::span<const uint32_t> args,uint32_t& result);
  void mark_module_started(size_t index);
 
