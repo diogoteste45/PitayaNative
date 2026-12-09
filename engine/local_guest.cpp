@@ -16,6 +16,8 @@
 #include <sstream>
 #include <string_view>
 #include <new>
+#include <cerrno>
+#include <system_error>
 #include <sys/mman.h>
 namespace pitaya::engine {
 GuestAddressSpace::~GuestAddressSpace(){if(ptr)munmap(ptr,bytes);}
@@ -116,6 +118,68 @@ bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid){
  }
  module.image.regions.resize(active.firstRegion);module.symbols.resize(active.firstSymbol);module.symbolOwners.resize(active.firstSymbol);
  activeModules.pop_back();++moduleGeneration;return true;
+}
+int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t& result){
+ // A bounded initial ABI tier. The existing module probe handles external
+ // loader paths and does not let a failed or unsupported start look successful.
+ constexpr uint32_t invalid=0x80020005u,missing=0x8002d01cu,noexec=0x8002d01eu,
+   busy=0x8002d01du,started=0x8002d014u,noMemory=0x8002d008u;
+ auto fail=[&](uint32_t code){result=code;return 0;};
+ if(a.size()<6||!a[0]||a[3]||a[1]>4096||(a[1]&&!a[2]))return fail(invalid);
+ if(Bridge::executingBridge!=&bridge||Bridge::currentThread!=1)return fail(busy);
+ auto report=bridge.kernel.module_load_report(a);
+ std::optional<hle::Kernel::ModuleInput> input;
+ try{
+   if(a[4]){
+     auto b=bridge.kernel.memory.view(a[4],4);
+     if(b[0]!=4||b[1]||b[2]||b[3])return fail(invalid);
+   }
+   if(a[5])bridge.kernel.memory.view(a[5],4);
+   if(a[1])bridge.kernel.memory.view(a[2],a[1]);
+   input=bridge.kernel.read_ordinary_module(a[0]);
+ }catch(const std::system_error& e){
+   bridge.record("[MODULE] "+report);
+   return fail(e.code().value()==ENOENT?missing:invalid);
+ }catch(const std::exception&){bridge.record("[MODULE] "+report);return fail(invalid);}
+ if(!input){bridge.record("[MODULE] "+report);return -6;}
+ for(const auto& m:activeModules)if(m.logicalPath==input->logicalPath&&m.started&&!m.faulted)return fail(started);
+ if(activeModules.size()>=8)return fail(noMemory);
+ uint32_t arena=0;bool retain=false;
+ try{
+   // Measure layout at a neutral aligned base, then relocate again at the
+   // actual allocation. Both parses enforce plaintext and existing limits.
+   constexpr uint32_t neutral=0x80000000u;
+   auto probe=load_vita(input->bytes,neutral,true);
+   if(probe.moduleNid&&(std::find(module.linkedModuleNids.begin(),module.linkedModuleNids.end(),probe.moduleNid)!=module.linkedModuleNids.end()||
+      std::any_of(activeModules.begin(),activeModules.end(),[&](const auto& m){return m.moduleNid==probe.moduleNid;})))return fail(started);
+   uint64_t high=neutral;
+   for(const auto& region:probe.image.regions){
+     if(region.base<neutral||uint64_t(region.base)+region.data.size()>uint64_t(neutral)+32*1024*1024)return fail(noexec);
+     high=std::max(high,uint64_t(region.base)+region.data.size());
+   }
+   auto size=uint32_t((high-neutral+4095)&~4095ull);
+   if(!size)return fail(noexec);
+   arena=bridge.kernel.memory.allocate(size,1024*1024);
+   auto candidate=load_vita(input->bytes,arena,true);
+   auto uid=activate_module(bridge,std::move(candidate),arena,size,true,{a[1],a[2],0,0});
+   if(!uid){
+     retain=bridge.moduleTransitionFault;
+     if(!retain)bridge.kernel.memory.release(arena);
+     bridge.record("[MODULE] "+report+" reason=activation_rejected");
+     return -6;
+   }
+   retain=true;
+   activeModules.back().logicalPath=std::move(input->logicalPath);
+   if(a[5]){auto status=bridge.kernel.memory.view(a[5],4);std::fill(status.begin(),status.end(),0);}
+   result=*uid;bridge.record("[MODULE] ordinary module start returned zero");return 0;
+ }catch(const std::bad_alloc&){if(arena&&!retain)bridge.kernel.memory.release(arena);return fail(noMemory);}
+ catch(const std::exception& e){
+   if(arena&&!retain)bridge.kernel.memory.release(arena);
+   // Never return a successful load or inspect protected payload.
+   bridge.record("[MODULE] "+report);
+   if(std::string_view(e.what()).find("encrypted SELF")!=std::string_view::npos||retain)return -6;
+   return fail(noexec);
+ }
 }
 namespace {
 struct Decoder {
