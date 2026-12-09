@@ -169,6 +169,7 @@ struct Lower {
    auto d=reg(f(w,32,2),f(w,21,7),false,true,7,false);
    auto a=reg(f(w,30,2),f(w,8,6)),b=reg(f(w,28,2),f(w,1,6));
    need(a.bank!=ROM&&b.bank!=ROM);
+   need(!finished||(singleSource&&a.bank==PA&&a.base>=2));
    unsigned sel[4]={2*f(w,7,1)+f(w,0,1),f(w,16,2),f(w,14,2),f(w,19,2)};
    std::array<Id,4> v{};for(unsigned i=0;i<4;++i)if(mask&(1u<<i))v[i]=singleSource?read(a,sel[i]):sel[i]<2?read(a,sel[i]):read(b,sel[i]-2);
    bool half=f(w,38,3)==5;need(half?d.bank==PA&&d.base==0:d.bank==GPI);write(d,mask,v,half);
