@@ -16,9 +16,10 @@ void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(
 Bridge::~Bridge(){finish_threads();if(moduleTlsSet)moduleTlsSet(0);}
 bool Bridge::begin_module_transition(){
  std::scoped_lock lock(executionGate,threadLock);
- if(activeExecutions||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
+ if(moduleTransitionFault||activeExecutions||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
  transitionOwner=std::this_thread::get_id();return true;
 }
+void Bridge::fault_module_transition(){std::lock_guard lock(executionGate);moduleTransitionFault=true;}
 void Bridge::end_module_transition(){
  std::lock_guard lock(executionGate);
  if(transitionOwner==std::this_thread::get_id())transitionOwner={};
@@ -27,7 +28,7 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
  if(!run||!regs||!flags)return -4;
  {
    std::lock_guard lock(executionGate);
-   if(transitionOwner!=std::thread::id{}&&transitionOwner!=std::this_thread::get_id())return -4;
+   if(moduleTransitionFault||(transitionOwner!=std::thread::id{}&&transitionOwner!=std::this_thread::get_id()))return -4;
    ++activeExecutions;
  }
  struct ExecutionScope{Bridge& b;~ExecutionScope(){std::lock_guard lock(b.executionGate);--b.activeExecutions;}} scope{*this};
