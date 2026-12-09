@@ -11,6 +11,8 @@ struct Bridge {
   // call guest lifecycle code on its owning host thread only.
   std::mutex executionGate;
   unsigned activeExecutions=0;
+  bool moduleTransitionFault=false;
+  void fault_module_transition();
   std::thread::id transitionOwner;
   bool begin_module_transition();
   void end_module_transition();
