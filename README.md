@@ -55,3 +55,5 @@ Measured after the live secondary register ABI change: **64/74 embedded shaders 
 PR32 host artifact 16269716943 translated 66/74 embedded GXP in the same local game input. Runtime remains at the unresolved dynamic module request (74 bytes, no frames). The module request diagnostic now inspects app-relative ELF/SELF metadata and all six arguments without loading the module; see STATUS and LINK_POLICY. New diagnostics require CI validation.
 
 The original incremental module-link regression tests exercise a detached candidate plan with preserved live bindings and bounded TLS metadata. Dynamic activation is not implemented; see docs/BLOCKERS.md and docs/LINK_POLICY.md. The last real corpus census was 74/74 translated shaders, 74 main runtime bytes and zero frames (PR34).
+
+PR35/36 have passed their ten required CI jobs and were merged. PR36 independently reproduces 74/74 translated embedded shaders and 74 executed main bytes, zero game frames. The guest ordinary module load/start and stop/unload candidate is under validation; it does not implement the external loader requested by the default executable.
