@@ -1,4 +1,5 @@
 #include "bridge.hpp"
+#include "local_guest.hpp"
 #include <array>
 #include <cstdio>
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <iomanip>
 namespace pitaya::engine {
 thread_local uint32_t Bridge::currentThread=1;
+thread_local Bridge* Bridge::executingBridge=nullptr;
 thread_local uint32_t Bridge::threadLastNid=0,Bridge::threadLastLibrary=0;
 namespace {
 constexpr int32_t invalid=int32_t(0x80020005u),unknown=int32_t(0x80028021u),notDormant=int32_t(0x80028028u),timeout=int32_t(0x80028005u),noMemory=int32_t(0x8002710bu);
@@ -14,9 +16,9 @@ uint32_t word(hle::Memory& memory,uint32_t p){auto b=memory.view(p,4);uint32_t x
 void put(hle::Memory& memory,uint32_t p,uint32_t x){auto b=memory.view(p,4);for(unsigned i=0;i<4;++i)b[i]=uint8_t(x>>(8*i));}
 }
 Bridge::~Bridge(){finish_threads();if(moduleTlsSet)moduleTlsSet(0);}
-bool Bridge::begin_module_transition(){
+bool Bridge::begin_module_transition(bool fromGuest){
  std::scoped_lock lock(executionGate,threadLock);
- if(moduleTransitionFault||activeExecutions||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
+ if(moduleTransitionFault||(fromGuest?(activeExecutions!=1||executingBridge!=this):activeExecutions!=0)||transitionOwner!=std::thread::id{}||!threads.empty()||closing||exited||currentThread!=1)return false;
  transitionOwner=std::this_thread::get_id();return true;
 }
 void Bridge::fault_module_transition(){std::lock_guard lock(executionGate);moduleTransitionFault=true;}
@@ -31,7 +33,8 @@ int Bridge::execute(uint32_t* regs,uint32_t* flags,uint32_t budget,uint32_t star
    if(moduleTransitionFault||(transitionOwner!=std::thread::id{}&&transitionOwner!=std::this_thread::get_id()))return -4;
    ++activeExecutions;
  }
- struct ExecutionScope{Bridge& b;~ExecutionScope(){std::lock_guard lock(b.executionGate);--b.activeExecutions;}} scope{*this};
+ struct ExecutionScope{Bridge& b;Bridge* previous;~ExecutionScope(){Bridge::executingBridge=previous;std::lock_guard lock(b.executionGate);--b.activeExecutions;}} scope{*this,executingBridge};
+ executingBridge=this;
  threadLastNid=threadLastLibrary=0;
  int status=-4;try{status=run(regs,flags,guestMemory,guestBase,guestSize,budget,start,call,this);}catch(...){status=-4;}
  if(status<0&&fault){
