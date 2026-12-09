@@ -33,8 +33,8 @@ struct LocalGuest {
  uint64_t covered_main_bytes();
  explicit LocalGuest(VitaModule input);
  void attach(Bridge& bridge);
- // Host-controlled quiescent activation of ordinary TLS-free modules.
- // Not yet wired to SceModulemgr guest ABI; never called during a guest run.
+ // Quiescent activation of ordinary TLS-free modules. The guest ABI
+ // permits only a single suspended main-thread interpreter invocation.
  struct ActiveModule {
    uint32_t uid{},arena{},size{},stop{};
    size_t firstRegion{},firstSymbol{};
