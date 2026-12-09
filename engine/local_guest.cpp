@@ -196,7 +196,7 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
    auto size=uint32_t((high-neutral+4095)&~4095ull);
    if(!size)return fail(noexec);
    arena=bridge.kernel.memory.allocate(size,1024*1024);
-   auto candidate=load_vita(input->bytes,arena,true);
+   auto candidate=load_vita(input->bytes,arena,true);candidate.metadata.logicalPath=input->logicalPath;
    auto uid=activate_module(bridge,std::move(candidate),arena,size,true,{a[1],a[2],0,0});
    if(!uid){
      retain=bridge.moduleTransitionFault;
@@ -217,6 +217,64 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
    if(std::string_view(e.what()).find("encrypted SELF")!=std::string_view::npos||retain)return -6;
    return fail(noexec);
  }
+}
+void LocalGuest::mark_module_started(size_t index){
+ std::lock_guard lock(moduleRecordsGuard);
+ if(index<module.moduleRecords.size())module.moduleRecords[index].state=6;
+}
+int LocalGuest::query_module(Bridge& bridge,uint32_t nid,std::span<const uint32_t> a,uint32_t& result){
+ constexpr uint32_t invalid=0x80020005u,invalidSize=0x80020009u,unsupported=0x80020004u,noModule=0x8002d011u;
+ auto fail=[&](uint32_t code){result=code;return 0;};
+ auto read=[&](uint32_t address){if(!address||(address&3u))throw std::runtime_error("module query pointer");auto b=bridge.kernel.memory.view(address,4);uint32_t x=0;for(unsigned i=0;i<4;++i)x|=uint32_t(b[i])<<(8*i);return x;};
+ auto put=[](std::span<uint8_t> b,size_t off,uint32_t value,unsigned n=4){for(unsigned i=0;i<n;++i)b[off+i]=uint8_t(value>>(8*i));};
+ std::lock_guard lock(moduleRecordsGuard);
+ try{
+   if(nid==0xf5798c7cu){
+     if(a.empty()||!a[0])return fail(invalid);
+     for(const auto& m:module.moduleRecords)for(const auto& r:m.segments)
+       if(a[0]>=r.address&&uint64_t(a[0])-r.address<r.memorySize){result=m.uid;return 0;}
+     return fail(noModule);
+   }
+   if(nid==0x2ef2581fu){
+     if(a.size()<3)return fail(invalid);
+     // Only the all-app-module filter is currently implemented. HLE
+     // services do not invent mapped kernel/system modules.
+     if(a[0]!=0xff)return fail(unsupported);
+     auto capacity=read(a[2]);auto count=uint32_t(module.moduleRecords.size());
+     if(a[1]){
+       if(a[1]&3u)return fail(invalid);
+       if(capacity<count)return fail(invalidSize);
+       auto out=bridge.kernel.memory.view(a[1],size_t(count)*4);
+       if(uint64_t(a[1])+size_t(count)*4>a[2]&&uint64_t(a[2])+4>a[1])return fail(invalid);
+       for(unsigned i=0;i<count;++i)put(out,4*i,module.moduleRecords[i].uid);
+     }
+     put(bridge.kernel.memory.view(a[2],4),0,count);result=0;return 0;
+   }
+   if(nid==0x36585dafu){
+     if(a.size()<2||!a[1]||(a[1]&3u))return fail(invalid);
+     auto it=std::find_if(module.moduleRecords.begin(),module.moduleRecords.end(),[&](const auto& m){return m.uid==a[0];});
+     if(it==module.moduleRecords.end())return fail(noModule);
+     const auto& m=*it;
+     if(read(a[1])!=0x1b8)return fail(invalidSize);
+     // No fabricated path or segment length for synthetic/unavailable
+     // metadata. Return unsupported rather than a partially fictional ABI.
+     if(!m.infoComplete||m.logicalPath.empty()||m.logicalPath.size()>255||m.name.size()>27||m.segments.size()>4)return fail(unsupported);
+     std::array<uint8_t,0x1b8> data{};
+     put(data,0,0x1b8);put(data,4,m.uid);put(data,8,m.attributes,2);put(data,10,m.version,2);
+     std::copy(m.name.begin(),m.name.end(),data.begin()+12);
+     put(data,44,m.entry);put(data,48,m.stop);put(data,52,m.exit);
+     put(data,56,m.exidxTop);put(data,60,m.exidxEnd);put(data,64,m.extabTop);put(data,68,m.extabEnd);
+     put(data,72,m.tlsAddress);put(data,76,m.tlsFileSize);put(data,80,m.tlsMemorySize);
+     std::copy(m.logicalPath.begin(),m.logicalPath.end(),data.begin()+84);
+     for(unsigned i=0;i<m.segments.size();++i){
+       const auto& r=m.segments[i];auto off=340+24*i;
+       put(data,off,24);put(data,off+4,r.flags&7);put(data,off+8,r.address);put(data,off+12,r.memorySize);put(data,off+16,r.fileSize);
+     }
+     put(data,436,m.state);
+     auto out=bridge.kernel.memory.view(a[1],data.size());std::copy(data.begin(),data.end(),out.begin());result=0;return 0;
+   }
+ }catch(const std::exception&){return fail(invalid);}
+ return -6;
 }
 namespace {
 struct Decoder {
