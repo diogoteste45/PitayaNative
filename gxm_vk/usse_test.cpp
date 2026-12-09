@@ -242,7 +242,7 @@ int main(int argc,char** argv){
  auto gradSample=(smp&~(1ull<<39))|(3ull<<40);
  auto tempPack=makeAlpha(0,0,2).back()&~((3ull<<30)|(3ull<<28));
  gradient.primary={0xfa44070000000000ull,branch_compare,br(1,6),dx,dy,gradSample,0xf920000000000000ull,br(0,6),
-   vop(false,2,0,2,0,3,0,1,1),dx,dy,gradSample,0xf920000000000000ull,tempPack};
+   (vop(false,2,0,2,0,3,0,1,1)|(1ull<<52)),dx,dy,gradSample,0xf920000000000000ull,tempPack};
  if(!dual_texture_fragment(gradient)||!texture_fragment(gradient))return 83;
  auto branchSpv=translate_spirv(gradient);unsigned selects=0,ddx=0,ddy=0,explicitSamples=0;
  for(size_t i=5;i<branchSpv.size();i+=branchSpv[i]>>16){auto op=branchSpv[i]&65535;selects+=op==169;ddx+=op==207;ddy+=op==208;explicitSamples+=op==88;}
@@ -262,7 +262,7 @@ int main(int argc,char** argv){
  // Alpha test must be selected along the same path as color. The
  // predicate is first initialized from a uniform, then ANDed with sampled A.
  Program branchAlpha=gradient;branchAlpha.flags=0x0018080b;
- branchAlpha.primary.front()=0xfa44010000000000ull;
+ branchAlpha.primary.front()=0xfa44210000000000ull;
  auto passUniform=(9ull<<59)|(1ull<<55)|(1ull<<51)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(2ull<<42)|(2ull<<40)|(1ull<<39)|(1ull<<34)|(1ull<<32)|(3ull<<30)|(1ull<<28)|(14ull<<14);
  auto passSample=(passUniform&~(3ull<<30))|(2ull<<56)|(1ull<<36)|(1ull<<7);
  branchAlpha.primary.insert(branchAlpha.primary.begin()+1,passUniform);
