@@ -43,7 +43,8 @@ struct LocalGuest {
  };
  std::vector<ActiveModule> activeModules;
  uint32_t nextModuleUid=0x50000000;
- std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size);
+ uint64_t moduleGeneration=0;
+ std::optional<uint32_t> activate_module(Bridge&,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest=false,std::array<uint32_t,4> startArgs={});
  bool deactivate_module(Bridge&,uint32_t uid);
 
  static int run(uint32_t*,uint32_t*,uint8_t*,uint32_t,size_t,uint32_t,uint32_t,decltype(&Bridge::call),void*);
