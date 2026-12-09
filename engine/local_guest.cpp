@@ -58,12 +58,14 @@ void LocalGuest::attach(Bridge& bridge){
  bridge.moduleCall=[this,&bridge](uint32_t nid,std::span<const uint32_t> args,uint32_t caller,uint32_t& result){
    if(nid==0x2dcc4afau)return load_start_ordinary_module(bridge,args,result);
    if(nid==0x2415f8a4u)return stop_unload_ordinary_module(bridge,args,caller,result);
+   if(nid==0xbbe82155u){std::array<uint32_t,6> load{args[0],0,0,args[1],args[2],0};return load_start_ordinary_module(bridge,load,result,false);}
+   if(nid==0x702425d5u||nid==0x3b2cba09u||nid==0x1987920eu)return ordinary_module_lifecycle(bridge,nid,args,caller,result);
    return query_module(bridge,nid,args,result);
  };
  bridge.kernel.gxm.guestCallback=[&bridge](uint32_t address,std::array<uint32_t,4> args){return bridge.invoke_guest_callback(address,args);};
  if(!bridge.configure_local_tls(module.tls.memorySize,module.tls.initial,set_local_tls))throw std::runtime_error("local runtime TLS allocation failed");
 }
-std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest,std::array<uint32_t,4> startArgs){
+std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule candidate,uint32_t arena,uint32_t size,bool fromGuest,std::array<uint32_t,4> startArgs,bool startNow){
  if(bridge.localGuest!=this||!bridge.begin_module_transition(fromGuest))return {};
  struct Guard{Bridge& b;~Guard(){b.end_module_transition();}} guard{bridge};
  // This first activation tier requires explicit lifecycle exports and a
@@ -87,7 +89,7 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
       !bridge.kernel.imports.bound(n.nid)&&!Bridge::direct_import_status(n.nid))return {};
    auto entry=plan.candidate.image.entry;
    ActiveModule active{nextModuleUid++,arena,size,stop,module.image.regions.size(),module.symbols.size(),std::move(plan.pending),false,false};
-   active.moduleNid=plan.candidate.moduleNid;
+   active.moduleNid=plan.candidate.moduleNid;active.entry=entry;active.logicalPath=plan.candidate.metadata.logicalPath;
    auto record=describe_module(plan.candidate);record.uid=active.uid;record.stop=stop;
    // Complete allocations before publishing. The guest memory belongs to
    // the arena for the whole session, and is not recycled on unload here.
@@ -107,13 +109,8 @@ std::optional<uint32_t> LocalGuest::activate_module(Bridge& bridge,VitaModule ca
    activeModules.push_back(std::move(active));
    {std::lock_guard lock(moduleRecordsGuard);module.moduleRecords.push_back(std::move(record));}
    ++moduleGeneration;
-   auto result=bridge.invoke_guest_callback(entry,startArgs);
-   if(!result||*result){
-     // Arbitrary module_start side effects are not transactional. Keep the
-     // mapping for diagnosis, but prohibit continuation and never return UID.
-     activeModules.back().faulted=true;bridge.fault_module_transition();return {};
-   }
-   activeModules.back().started=true;mark_module_started(module.moduleRecords.size()-1);return activeModules.back().uid;
+   if(startNow&&!start_active_module(bridge,activeModules.back(),startArgs))return {};
+   return activeModules.back().uid;
  }catch(const std::exception&){if(published)bridge.fault_module_transition();return {};}
 }
 bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid,bool fromGuest,std::array<uint32_t,4> stopArgs){
@@ -123,14 +120,17 @@ bool LocalGuest::deactivate_module(Bridge& bridge,uint32_t uid,bool fromGuest,st
  // Never claim that arbitrary guest-held pointers are safe to reclaim.
  if(activeModules.empty()||activeModules.back().uid!=uid||!activeModules.back().started||activeModules.back().faulted||module.moduleRecords.empty()||module.moduleRecords.back().uid!=uid)return false;
  auto& active=activeModules.back();
- auto result=bridge.invoke_guest_callback(active.stop,stopArgs);
- if(!result||*result){active.faulted=true;bridge.fault_module_transition();return false;}
+ if(!stop_active_module(bridge,active,stopArgs))return false;
+ try{remove_last_module(bridge);return true;}catch(const std::exception&){bridge.fault_module_transition();return false;}
+}
+void LocalGuest::remove_last_module(Bridge& bridge){
+ auto& active=activeModules.back();
  for(auto binding:active.pending)module.symbols[binding.symbolIndex].target=0;
  for(size_t i=active.firstRegion;i<module.image.regions.size();++i){
    const auto& r=module.image.regions[i];auto dest=bridge.kernel.memory.view(r.base,r.data.size());std::fill(dest.begin(),dest.end(),0);
  }
  module.image.regions.resize(active.firstRegion);module.symbols.resize(active.firstSymbol);module.symbolOwners.resize(active.firstSymbol);
- activeModules.pop_back();{std::lock_guard lock(moduleRecordsGuard);module.moduleRecords.pop_back();}++moduleGeneration;return true;
+ activeModules.pop_back();{std::lock_guard lock(moduleRecordsGuard);module.moduleRecords.pop_back();}++moduleGeneration;
 }
 int LocalGuest::stop_unload_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t caller,uint32_t& result){
  auto fail=[&](uint32_t code){result=code;return 0;};
@@ -157,7 +157,7 @@ int LocalGuest::stop_unload_ordinary_module(Bridge& bridge,std::span<const uint3
    result=0;bridge.record("[MODULE] ordinary module stop returned zero and mapping removed");return 0;
  }catch(const std::exception&){return fail(0x80020005u);}
 }
-int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t& result){
+int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32_t> a,uint32_t& result,bool startNow){
  // A bounded initial ABI tier. The existing module probe handles external
  // loader paths and does not let a failed or unsupported start look successful.
  constexpr uint32_t invalid=0x80020005u,missing=0x8002d01cu,noexec=0x8002d01eu,
@@ -180,7 +180,7 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
    return fail(e.code().value()==ENOENT?missing:invalid);
  }catch(const std::exception&){bridge.record("[MODULE] "+report);return fail(invalid);}
  if(!input){bridge.record("[MODULE] "+report);return -6;}
- for(const auto& m:activeModules)if(m.logicalPath==input->logicalPath&&m.started&&!m.faulted)return fail(started);
+ for(const auto& m:activeModules)if(m.logicalPath==input->logicalPath)return fail(m.started?started:0x8002d002u);
  if(activeModules.size()>=8)return fail(noMemory);
  uint32_t arena=0;bool retain=false;
  try{
@@ -199,7 +199,7 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
    if(!size)return fail(noexec);
    arena=bridge.kernel.memory.allocate(size,1024*1024);
    auto candidate=load_vita(input->bytes,arena,true);candidate.metadata.logicalPath=input->logicalPath;
-   auto uid=activate_module(bridge,std::move(candidate),arena,size,true,{a[1],a[2],0,0});
+   auto uid=activate_module(bridge,std::move(candidate),arena,size,true,{a[1],a[2],0,0},startNow);
    if(!uid){
      retain=bridge.moduleTransitionFault;
      if(!retain)bridge.kernel.memory.release(arena);
@@ -207,9 +207,8 @@ int LocalGuest::load_start_ordinary_module(Bridge& bridge,std::span<const uint32
      return -6;
    }
    retain=true;
-   activeModules.back().logicalPath=std::move(input->logicalPath);
-   if(a[5]){auto status=bridge.kernel.memory.view(a[5],4);std::fill(status.begin(),status.end(),0);}
-   result=*uid;bridge.record("[MODULE] ordinary module start returned zero");return 0;
+   if(startNow&&a[5]){auto status=bridge.kernel.memory.view(a[5],4);std::fill(status.begin(),status.end(),0);}
+   result=*uid;bridge.record(startNow?"[MODULE] ordinary module start returned zero":"[MODULE] ordinary module mapped, not started");return 0;
  }catch(const std::bad_alloc&){if(arena&&!retain)bridge.kernel.memory.release(arena);return fail(noMemory);}
  catch(const std::exception& e){
    if(arena&&!retain)bridge.kernel.memory.release(arena);
