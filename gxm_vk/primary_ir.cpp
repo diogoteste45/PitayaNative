@@ -143,7 +143,9 @@ struct Lower {
    bool half=f(w,38,3)==5;need(half?d.bank==PA&&d.base==0:d.bank==GPI);write(d,15,v,half);
  }
  void test(uint64_t w){
-   constexpr uint64_t allowed=(31ull<<59)|(7ull<<56)|(1ull<<55)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(3ull<<42)|(3ull<<40)|(1ull<<39)|(7ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(15ull<<14)|(127ull<<7)|127ull;
+   // VTST bit 54 is unspecified in the instruction encoding (not an
+   // operand, predicate, or write mode). Accept either encoding.
+   constexpr uint64_t allowed=(31ull<<59)|(7ull<<56)|(1ull<<55)|(1ull<<54)|(1ull<<51)|(1ull<<50)|(1ull<<49)|(1ull<<48)|(1ull<<47)|(1ull<<46)|(3ull<<42)|(3ull<<40)|(1ull<<39)|(7ull<<36)|(3ull<<34)|(3ull<<32)|(3ull<<30)|(3ull<<28)|(15ull<<14)|(127ull<<7)|127ull;
    unsigned cond=f(w,56,3),chan=f(w,36,3),dest=f(w,34,2),sign=f(w,42,2),zero=f(w,40,2);
    need(!(w&~allowed)&&f(w,47,1)&&f(w,51,1)&&f(w,32,2)==1&&f(w,39,1)&&f(w,14,4)==14&&chan<4&&sign>=1&&sign<=2&&zero>=1&&zero<=2);
    need(!cond||(cond==dest+1&&dest<3&&predicate[dest]));
