@@ -219,7 +219,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
   std::array<uint32_t,12> args{};for(unsigned i=0;i<4;++i)args[i]=r[i];
   // AAPCS stack argument words, read only for signatures that need them.
   unsigned extra=(nid==0xA604764A||nid==0x99BA173E)?1:(nid==0xC5C11EE7||nid==0xC0FAF6A3)?3:((nid==0x0D76458E||nid==0x1BD67366)?1:0);
-  switch(nid){case 0x2415F8A4:case 0x2DCC4AFA:case 0x52315AD7:case 0x8FFFF5A8:case 0x1DD808D1:extra=2;break;case 0x61C4AAC4:extra=3;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB8645A9A:case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:case 0xDA6EC8EF:case 0xB84EF718:case 0x48C7EAE6:extra=1;break;}
+  switch(nid){case 0x702425D5:case 0x3B2CBA09:case 0x2415F8A4:case 0x2DCC4AFA:case 0x52315AD7:case 0x8FFFF5A8:case 0x1DD808D1:extra=2;break;case 0x61C4AAC4:extra=3;break;case 0x65DD0C84:extra=1;break;case 0xCA9D41D1:extra=2;break;case 0xFCE2F728:case 0x83C0E2AF:extra=1;break;case 0x4811AECB:case 0xD572D547:case 0xE6F0DB27:extra=2;break;case 0xED0F6E25:extra=5;break;case 0xB8645A9A:case 0xB7BBA6D5:case 0x4ED2E49D:extra=3;break;case 0x8734FF4E:case 0xDBA33160:extra=4;break;case 0xBC059AFC:case 0xDA6EC8EF:case 0xB84EF718:case 0x48C7EAE6:extra=1;break;}
   try{for(unsigned i=0;i<extra;++i){if(uint64_t(r[13])+4*i>UINT32_MAX)return -2;auto b=self.kernel.memory.view(r[13]+4*i,4);for(unsigned j=0;j<4;++j)args[4+i]|=uint32_t(b[j])<<(8*j);}}
   catch(const std::exception&){return -2;}
   if(nid==0xA604764A||nid==0x99BA173E){self.record("[HLE] call sceIoLseek");auto result=uint64_t(self.kernel.seek(args[0],int64_t(uint64_t(args[2])|(uint64_t(args[3])<<32)),args[4]));r[0]=uint32_t(result);r[1]=uint32_t(result>>32);return 0;}
@@ -293,6 +293,8 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
     case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
+  if(library==0xeaed1616u&&(nid==0xf5798c7cu||nid==0x36585dafu||nid==0x2ef2581fu)&&self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
+  if(library==0xcae9ace6u&&(nid==0xbbe82155u||nid==0x702425d5u||nid==0x3b2cba09u||nid==0x1987920eu)&&self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
   if(library==0xcae9ace6u&&nid==0x2415f8a4u&&self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
   if(library==0xcae9ace6u&&nid==0x2dcc4afau){
     if(self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);

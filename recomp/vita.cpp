@@ -209,7 +209,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
        if(addr+s.memSize>0x100000000ULL)throw std::runtime_error("SCE address range");
        s.base=uint32_t(addr);s.mapped=true;
        for(auto& r:result.image.regions)if(addr<r.base+uint64_t(r.data.size())&&r.base<addr+s.memSize)throw std::runtime_error("SCE overlapping load regions");
-       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes),i});
+       s.bytes.resize(s.memSize);result.image.regions.push_back({s.base,s.flags,std::move(s.bytes),i,s.fileSize});
        next=(addr+s.memSize+4095)&~4095ULL;
      }
    }
@@ -223,6 +223,7 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  auto field=[&](uint32_t pos){return m.read32(add(mi,pos));};
  result.name=str(m,add(mi,4),27);result.moduleNid=field(52);
  result.infoVersion=m.at(add(mi,31),1)[0];
+ result.metadata.attributes=field(0)&0xffffu;result.metadata.version=field(0)>>16;result.metadata.infoComplete=true;
  // The older ARM module-info layouts put start/stop before TLS.
  // v0 retains the VitaSDK executable layout; v6 is PRX2 ARM.
  unsigned infoSize=0,startOffset=0,tlsField=0;
@@ -330,6 +331,21 @@ VitaModule load_vita(Span b,uint32_t relocationBase,bool library,bool inspection
  // The explicit lifecycle export is the entrypoint when supplied. The
  // module-info RVA is the fallback, not an alternative to try speculatively.
  if(result.exportStart)m.entry=result.exportStart;
+ auto& meta=result.metadata;
+ auto exec_pointer=[&](uint32_t p){auto at=p&~1u;auto width=p&1u?2u:4u;return ((p&1u)||!(at&3u))&&std::any_of(m.regions.begin(),m.regions.end(),[&](const Region& r){return (r.flags&1)&&at>=r.base&&uint64_t(at)-r.base+width<=r.data.size();});};
+ auto stopOffset=field(startOffset+4);
+ if(stopOffset&&stopOffset!=UINT32_MAX){try{auto p=add(base,stopOffset);if(exec_pointer(p))meta.stop=p;else meta.infoComplete=false;}catch(const std::exception&){meta.infoComplete=false;}}
+ for(auto id:{0x79f8e492u,0x913482a9u}){
+   uint32_t p=0;for(const auto& n:result.symbols)if(n.main_export()&&!n.variable&&n.nid==id){if(!exec_pointer(n.address)||(p&&p!=n.address))meta.infoComplete=false;else p=n.address;}
+   if(p){if(id==0x79f8e492u)meta.stop=p;else meta.exit=p;}
+ }
+ auto range=[&](unsigned off,uint32_t& lo,uint32_t& hi){
+   auto a=field(off),b=field(off+4);if((!a&&!b)||(a==UINT32_MAX&&b==UINT32_MAX))return;
+   if(!a||b<a||b==UINT32_MAX){meta.infoComplete=false;return;}
+   try{auto p=add(base,a),q=add(base,b);m.at(p,q-p);lo=p;hi=q;}catch(const std::exception&){meta.infoComplete=false;}
+ };
+ range(startOffset+8,meta.exidxTop,meta.exidxEnd);
+ if(result.infoVersion==0||result.infoVersion==6)range(startOffset+16,meta.extabTop,meta.extabEnd);
  if(!m.entry&&!library)throw std::runtime_error("no module start");
  if(m.entry){
    auto address=m.entry&~1u;unsigned width=m.entry&1u?2u:4u;
@@ -361,12 +377,20 @@ VitaModule load_module_group(const std::filesystem::path& input,const std::files
      uint64_t next=0x81000000u;for(auto& m:modules)for(auto& region:m.image.regions)next=std::max(next,uint64_t(region.base)+region.data.size());
      next=(next+4095)&~4095ULL;if(next>UINT32_MAX)throw std::runtime_error("module address range");
      auto module=load_guest_file(file,uint32_t(next),true);
+     module.metadata.logicalPath="app0:/sce_module/"+candidate.basename;
      for(const auto& region:module.image.regions)mapped+=region.data.size();
      if(mapped>128u*1024*1024)throw std::runtime_error("Vita segment size limit");
      modules.push_back(std::move(module));
    }catch(const std::exception& e){throw std::runtime_error("module #"+std::to_string(modules.size())+": "+e.what());}
  }
  return link_modules(std::move(modules),audit);
+}
+ModuleRecord describe_module(const VitaModule& m){
+ auto rec=m.metadata;rec.name=m.name;rec.nid=m.moduleNid;rec.entry=m.image.entry;
+ rec.tlsAddress=m.tls.address;rec.tlsFileSize=uint32_t(m.tls.initial.size());rec.tlsMemorySize=m.tls.memorySize;
+ rec.segments.clear();for(const auto& r:m.image.regions){rec.segments.push_back({r.base,uint32_t(r.data.size()),r.fileSize,r.flags});if(r.fileSize==UINT32_MAX)rec.infoComplete=false;}
+ if(rec.segments.size()>4||rec.name.size()>27)rec.infoComplete=false;
+ return rec;
 }
 std::string export_issue(const VitaModule& module,const Nid& symbol,size_t ordinal,size_t symbolIndex){
  if(symbol.imported||symbol.main_export())return {};
@@ -393,7 +417,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
  if(audit)*audit={};
  if(modules.empty()||modules.size()>8||!modules.front().image.entry)throw std::runtime_error("invalid module group");
  for(const auto& m:modules)if(m.inspectionOnly)throw std::runtime_error("inspection-only module cannot be linked");
- if(modules.size()==1&&modules[0].symbols.empty()){modules[0].linkedModuleNids.push_back(modules[0].moduleNid);for(const auto& region:modules[0].image.regions)if(region.flags&1)modules[0].mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});return std::move(modules.front());}
+ if(modules.size()==1&&modules[0].symbols.empty()){modules[0].linkedModuleNids.push_back(modules[0].moduleNid);modules[0].moduleRecords.push_back(describe_module(modules[0]));for(const auto& region:modules[0].image.regions)if(region.flags&1)modules[0].mainExecutableRanges.push_back({region.base,uint32_t(region.data.size())});return std::move(modules.front());}
  VitaModule result;result.name=modules.front().name;result.moduleNid=modules.front().moduleNid;result.image.entry=modules.front().image.entry;
  using Key=std::tuple<uint32_t,uint32_t,bool>;
  struct Export {uint32_t address;size_t owner;uint16_t version;std::string issue;};
@@ -401,7 +425,7 @@ VitaModule link_modules(std::vector<VitaModule> modules,LinkAudit* audit){
  std::vector<std::vector<size_t>> dependencies(modules.size());
  std::vector<size_t> owners;
  for(size_t i=0;i<modules.size();++i){
-   auto& m=modules[i];result.linkedModuleNids.push_back(m.moduleNid);
+   auto& m=modules[i];result.linkedModuleNids.push_back(m.moduleNid);result.moduleRecords.push_back(describe_module(m));
    if(m.tlsImportCount)throw std::runtime_error("module #"+std::to_string(i)+": cross-module TLS imports unsupported");
    if(m.tlsExports.size()+m.opaqueTlsExports!=m.tlsExportCount)throw std::runtime_error("TLS export metadata incomplete");
    result.exportHashRecords+=m.exportHashRecords;result.exportAlternateSetRecords+=m.exportAlternateSetRecords;

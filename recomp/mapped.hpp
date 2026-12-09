@@ -4,7 +4,7 @@
 #include <vector>
 #include <string>
 namespace pitaya {
-struct Region {uint32_t base,flags;std::vector<uint8_t> data;uint32_t segmentIndex=UINT32_MAX;};
+struct Region {uint32_t base,flags;std::vector<uint8_t> data;uint32_t segmentIndex=UINT32_MAX,fileSize=UINT32_MAX;};
 struct MappedElf {
   uint32_t entry{};
   std::vector<Region> regions;
