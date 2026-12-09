@@ -293,6 +293,7 @@ int Bridge::call(void* ctx,uint32_t library,uint32_t nid,uint32_t* r,uint8_t*,ui
     case 0xD5DC26C4:
     case 0xC5C11EE7:case 0xC0FAF6A3:case 0xF08DE149:case 0xC30B1745:case 0xDDB395A9:case 0xEA5C52F5:case 0x1BBDE3D9:case 0xBD0139F2:case 0x0FB972F9:case 0xB295EB61:case 0xBACA6891:r[0]=uint32_t(self.thread_call(nid,args));return 0;
   }
+  if(library==0xeaed1616u&&(nid==0xf5798c7cu||nid==0x36585dafu||nid==0x2ef2581fu)&&self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
   if(library==0xcae9ace6u&&nid==0x2415f8a4u&&self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
   if(library==0xcae9ace6u&&nid==0x2dcc4afau){
     if(self.moduleCall)return self.moduleCall(nid,args,r[14],r[0]);
