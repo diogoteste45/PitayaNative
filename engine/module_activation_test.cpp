@@ -71,6 +71,25 @@ static int guest_load_start_test(){
  if(run("app0:/sce_module/broken.suprx",result)||result!=0x8002d01e||get(opts+8)!=0xabcdef01)return 11;
  if(run("app0:/SCE_MODULE/ordinary.SUPRX",result)||result!=42||get(opts+8)||!get(opts+12)||guest.activeModules.size()!=1)return 12;
  auto uid=get(opts+12);if(uid!=guest.activeModules.back().uid)return 13;
+ auto info=bridge.kernel.memory.allocate(0x1b8,4),ids=bridge.kernel.memory.allocate(16,4),count=bridge.kernel.memory.allocate(4,4);
+ auto query=[&](uint32_t nid,uint32_t a,uint32_t b=0,uint32_t c=0){
+   uint32_t regs[16]{};regs[0]=a;regs[1]=b;regs[2]=c;
+   auto rc=Bridge::call(&bridge,0xeaed1616,nid,regs,guest.memory.data(),guest.base,guest.memory.size());if(rc)throw std::runtime_error("query bridge fault");return regs[0];
+ };
+ auto mainUid=query(0xf5798c7c,0x1000);
+ auto base=guest.activeModules.back().arena;
+ if(mainUid==uid||mainUid!=guest.module.moduleRecords.front().uid||query(0xf5798c7c,base+240)!=uid||query(0xf5798c7c,base+4095)!=0x8002d011)return 20;
+ put(count,0);if(query(0x2ef2581f,0xff,0,count)||get(count)!=2)return 21;
+ put(count,1);put(ids,0x12345678);if(query(0x2ef2581f,0xff,ids,count)!=0x80020009||get(ids)!=0x12345678||get(count)!=1)return 22;
+ put(count,4);if(query(0x2ef2581f,0xff,ids,count)||get(count)!=2||get(ids)!=mainUid||get(ids+4)!=uid)return 23;
+ put(info,0x1b8);
+ if(query(0x36585daf,uid,info)||get(info+4)!=uid||get(info+44)!=base+224||get(info+48)!=base+248||
+    get(info+340)!=24||get(info+344)!=5||get(info+348)!=base||get(info+352)!=256||get(info+356)!=256||get(info+436)!=6)return 24;
+ auto pathBytes=bridge.kernel.memory.view(info+84,256);std::string logical(reinterpret_cast<const char*>(pathBytes.data()));
+ if(logical!="app0:/sce_module/ordinary.suprx")return 25;
+ put(info,1);if(query(0x36585daf,uid,info)!=0x80020009||get(info)!=1)return 26;
+ put(info,0x1b8);if(query(0x36585daf,mainUid,info)!=0x80020004)return 27;
+
  if(run("ux0:/app/TEST00001/sce_module/ORDINARY.suprx",result)||result!=0x8002d014||guest.activeModules.size()!=1)return 14;
  auto stop=[&](uint32_t id){
    put(opts+8,0xabcdef01);
@@ -78,6 +97,8 @@ static int guest_load_start_test(){
    auto rc=bridge.execute(r,&f,10000,0x1050);result=r[0];return rc;
  };
  if(stop(uid)||result||get(opts+8)||!guest.activeModules.empty())return 15;
+ if(query(0xf5798c7c,base+240)!=0x8002d011||query(0x36585daf,uid,info)!=0x8002d011)return 28;
+ put(count,4);if(query(0x2ef2581f,0xff,ids,count)||get(count)!=1||get(ids)!=mainUid)return 29;
  if(stop(uid)||result!=0x8002d011||get(opts+8)!=0xabcdef01)return 19;
  if(run("sce_module/ordinary.suprx",result)||result!=42)return 16;
  if(stop(guest.activeModules.back().uid)||result||!guest.activeModules.empty())return 17;
