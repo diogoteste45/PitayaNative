@@ -13,6 +13,9 @@ jobs:
       VCPKG_ROOT: /usr/local/share/vcpkg
     steps:
       - uses: actions/checkout@v4
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - uses: actions/checkout@v4
         with:
           repository: Vita3K/Vita3K
@@ -41,7 +44,9 @@ jobs:
           cat tools/vita3k/pitaya_filter.h >> upstream-vita3k/vita3k/android/jni/native_config.cpp
       - name: Compile native engine
         working-directory: upstream-vita3k/android
-        run: bash gradlew --stacktrace :app:externalNativeBuildReldebug
+        run: |
+          sed -i 's/abiFilters "arm64-v8a", "x86_64"/abiFilters "arm64-v8a"/' app/build.gradle
+          bash gradlew --stacktrace :app:externalNativeBuildReldebug
       - name: Verify ARM64 engine and frontend JNI
         working-directory: upstream-vita3k
         shell: bash
@@ -69,12 +74,23 @@ jobs:
             if [ -n "$source" ]; then cp "$source" "$destination/"; fi
           done
           test -s "$destination/libVita3K.so"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
       - name: Compile original Pitaya launcher with native engine
         run: |
           gradle --no-daemon -p launcher assembleDebug
           unzip -Z1 launcher/app/build/outputs/apk/debug/app-debug.apk > apk-entries.txt
           grep -Fx 'lib/arm64-v8a/libVita3K.so' apk-entries.txt
           grep -Fx 'lib/arm64-v8a/libpitaya_engine.so' apk-entries.txt
+      - name: Verify launcher package and bundle integration APK
+        run: |
+          apk=launcher/app/build/outputs/apk/debug/app-debug.apk
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$sdk_root/build-tools/35.0.0/aapt" dump badging "$apk" > apk-badging.txt
+          grep -F "package: name='com.pitaya.nativeapp'" apk-badging.txt
+          grep -F "launchable-activity: name='com.pitaya.nativeapp.MainActivity'" apk-badging.txt
+          mkdir -p delivery
+          cp "$apk" delivery/PitayaNative-arm64-integration.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PitayaNative-arm64-integration
+          path: delivery/PitayaNative-arm64-integration.apk
+          if-no-files-found: error
