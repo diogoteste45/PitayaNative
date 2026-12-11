@@ -326,7 +326,25 @@ class MainActivity : Activity() {
             2->group("VULKAN"){
                 option("Driver gráfico",if(prefs.getBoolean("custom_driver",false)) "Driver personalizado selecionado; fallback para sistema" else "Vulkan do sistema"){chooseDriver()}
                 option("Teste Vulkan","Renderizar o triângulo de diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
-                option("Upscaling","FSR 1.0 experimental em diagnósticos SceDisplay e GXM; perfil por jogo"){chooseProfile()}
+                option("Upscaling do motor Vita", "Escolha bilinear ou AMD FSR no Vulkan.") {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Upscaling")
+                        .setItems(arrayOf("Bilinear", "AMD FSR")) { _, index ->
+                            task("Salvando filtro gráfico…") {
+                                val engine = org.vita3k.emulator.NativeLib
+                                check(engine.available) { "Motor Vita indisponível." }
+                                if (!engine.isInitialized()) {
+                                    val storage = File(filesDir, "vita-runtime").apply { mkdirs() }
+                                    check(engine.init(storage.absolutePath)) { "Falha ao iniciar o motor Vita." }
+                                }
+                                check(engine.setPitayaUpscaling(index == 1)) {
+                                    "Filtro indisponível na configuração atual."
+                                }
+                                if (index == 1) "Preferência AMD FSR salva." else "Preferência bilinear salva."
+                            }
+                        }.setNegativeButton("Cancelar", null).show()
+                }
+                option("Perfil gráfico por jogo","Resolução e controles do Pitaya"){chooseProfile()}
             }
             3->group("CONTROLES"){option("Layout por jogo","Arraste e salve as posições na prévia."){chooseProfile()};option("Entrada","Integração com jogo ainda pendente.")}
             4->group("TELAS"){option("Resolução por jogo","Preferências 360p, 480p ou 960 × 544"){chooseProfile()};option("Modo de exibição","Diagnóstico Vulkan em paisagem.")}
