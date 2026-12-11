@@ -20,7 +20,7 @@ class PitayaGameActivity : SDLActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private val sampler = Executors.newSingleThreadExecutor()
     private lateinit var hud: TextView
-    private val pads = mutableListOf<LinearLayout>()
+    private val pads = mutableListOf<android.view.View>()
     private lateinit var panel: LinearLayout
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -31,6 +31,7 @@ class PitayaGameActivity : SDLActivity() {
             setTextColor(Color.WHITE)
             isChecked = target().all { it.visibility == android.view.View.VISIBLE }
             setOnCheckedChangeListener { _, checked ->
+                if (!checked) releaseControls()
                 target().forEach { it.visibility = if (checked) android.view.View.VISIBLE else android.view.View.GONE }
             }
         }
@@ -82,70 +83,188 @@ class PitayaGameActivity : SDLActivity() {
             .apply { marginEnd = dp(8) })
     }
 
-    private fun metricLine(fps: Int?, cpu: Long?, gpu: Int?): CharSequence {
-        val rows = listOf(
-            Triple("GPU ADRENO", gpu?.let { "$it%" } ?: "—", 0xff73d19b.toInt()),
-            Triple("CPU APP", cpu?.let { "$it%" } ?: "—", 0xff79b9ef.toInt()),
-            Triple("FPS", fps?.toString() ?: "—", Color.WHITE)
-        )
-        return android.text.SpannableStringBuilder().apply {
-            for ((label, value, color) in rows) {
-                if (isNotEmpty()) append('\n')
-                val start = length
-                append(label.padEnd(13))
-                setSpan(android.text.style.ForegroundColorSpan(color), start, length, 0)
-                append(value)
-            }
-        }
-    }
     private var lastCpu = 0L
     private var lastTime = 0L
     private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     private external fun engineFps(): Int
     private external fun attachController()
     private external fun setButton(button: Int, pressed: Boolean)
+    private external fun setAxis(axis: Int, value: Short)
+    private external fun setSurfaceStatus(present: Boolean)
     @Volatile private var controlsReady = false
 
-    private fun addPad(rows: List<List<Pair<String, Int>>>, gravity: Int) {
-        val pad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        pads.add(pad)
-        val size = dp(43)
-        for (buttons in rows) {
-            val row = LinearLayout(this).apply { this.gravity = Gravity.CENTER }
-            for ((label, code) in buttons) {
-                val button = TextView(this).apply {
-                    text = label
-                    setTextColor(Color.WHITE)
-                    this.gravity = Gravity.CENTER
-                    setSingleLine(true)
-                    textSize = if (label.length > 2) 10f else 19f
-                    background = GradientDrawable().apply {
-                        cornerRadius = size / 2f
-                        orientation = GradientDrawable.Orientation.TL_BR
-                        colors = intArrayOf(0xce673650.toInt(), 0xd926182b.toInt())
-                        setStroke(dp(1), 0xffcc709c.toInt())
-                    }
-                    setOnTouchListener { view, event ->
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                if (controlsReady) setButton(code, true)
-                                view.alpha = 0.65f
-                            }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                if (controlsReady) setButton(code, false)
-                                view.alpha = 1f
-                            }
-                        }
-                        true
-                    }
-                }
-                row.addView(button, LinearLayout.LayoutParams(size, size).apply { setMargins(3, 3, 3, 3) })
+    override fun createSDLSurface(context: android.content.Context): org.libsdl.app.SDLSurface =
+        object : org.libsdl.app.SDLSurface(context) {
+            override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                setSurfaceStatus(true)
+                super.surfaceCreated(holder)
             }
-            pad.addView(row)
+            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
+                setSurfaceStatus(false)
+                super.surfaceDestroyed(holder)
+            }
         }
-        addContentView(pad, FrameLayout.LayoutParams(-2, -2, gravity).apply {
-            setMargins(size / 3, size / 3, size / 3, size / 3)
+
+    private fun immersive() {
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive() else releaseControls()
+    }
+
+    private fun releaseControls() {
+        if (!controlsReady) return
+        for (id in listOf(0,1,2,3,4,6,9,10,11,12,13,14)) setButton(id, false)
+        for (id in 0..3) setAxis(id, 0)
+        pads.filterIsInstance<Stick>().forEach { it.center() }
+    }
+
+    private inner class Stick(val axis: Int) : android.view.View(this@PitayaGameActivity) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private var dx = 0f
+        private var dy = 0f
+        fun center() {
+            dx = 0f
+            dy = 0f
+            invalidate()
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val r = width / 2f
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = 0x781a1425
+            canvas.drawCircle(r, r, r - 2, paint)
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = dp(1).toFloat()
+            paint.color = 0xaaffb1cf.toInt()
+            canvas.drawCircle(r, r, r - 2, paint)
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = 0xc6fff1f6.toInt()
+            canvas.drawCircle(r + dx*r*.52f, r + dy*r*.52f, r*.39f, paint)
+        }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                center()
+            } else {
+                val x = event.x - width / 2f
+                val y = event.y - height / 2f
+                val length = maxOf(width * .32f, kotlin.math.sqrt(x*x + y*y))
+                dx = x / length
+                dy = y / length
+                invalidate()
+            }
+            if (controlsReady) {
+                setAxis(axis, (dx * 32767).toInt().toShort())
+                setAxis(axis + 1, (dy * 32767).toInt().toShort())
+            }
+            return true
+        }
+    }
+
+    private fun place(view: android.view.View, gravity: Int, x: Int, y: Int, w: Int, h: Int) {
+        pads.add(view)
+        addContentView(view, FrameLayout.LayoutParams(dp(w), dp(h), gravity).apply {
+            if ((gravity and Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.LEFT) leftMargin = dp(x)
+            else rightMargin = dp(x)
+            if ((gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.TOP) topMargin = dp(y)
+            else bottomMargin = dp(y)
         })
+    }
+
+    private fun key(label: String, id: Int, gravity: Int, x: Int, y: Int, w: Int = 43, h: Int = 43) {
+        val button = TextView(this).apply {
+            text = label
+            this.gravity = Gravity.CENTER
+            setSingleLine(true)
+            textSize = if (label.length > 2) 11f else 20f
+            setTextColor(when(id) {
+                0 -> 0xff89c7ff.toInt()
+                1 -> 0xffff809b.toInt()
+                2 -> 0xffffaad9.toInt()
+                3 -> 0xff7ff0cc.toInt()
+                else -> Color.WHITE
+            })
+            background = GradientDrawable().apply {
+                cornerRadius = dp(if (id in 11..14) 11 else 24).toFloat()
+                colors = intArrayOf(0xa93c3344.toInt(), 0xba100f19.toInt())
+                setStroke(dp(1), 0x88ffffff.toInt())
+            }
+            setOnTouchListener { v, event ->
+                val pressed = event.actionMasked != MotionEvent.ACTION_UP &&
+                    event.actionMasked != MotionEvent.ACTION_CANCEL
+                if (event.actionMasked != MotionEvent.ACTION_MOVE && controlsReady) setButton(id, pressed)
+                v.scaleX = if (pressed) .87f else 1f
+                v.scaleY = v.scaleX
+                true
+            }
+        }
+        place(button, gravity, x, y, w, h)
+    }
+
+    private fun controls() {
+        val left = Gravity.BOTTOM or Gravity.LEFT
+        val right = Gravity.BOTTOM or Gravity.RIGHT
+        key("↑", 11, left, 64, 112)
+        key("↓", 12, left, 64, 26)
+        key("←", 13, left, 21, 69)
+        key("→", 14, left, 107, 69)
+        key("△", 3, right, 64, 112)
+        key("×", 0, right, 64, 26)
+        key("□", 2, right, 107, 69)
+        key("○", 1, right, 21, 69)
+        key("L", 9, Gravity.TOP or Gravity.LEFT, 24, 14, 85, 37)
+        key("R", 10, Gravity.TOP or Gravity.RIGHT, 24, 14, 85, 37)
+        place(Stick(0), left, 158, 15, 93, 93)
+        place(Stick(2), right, 158, 15, 93, 93)
+        val middle = resources.displayMetrics.widthPixels / resources.displayMetrics.density / 2
+        key("SELECT", 4, left, middle.toInt() - 74, 13, 68, 32)
+        key("START", 6, right, middle.toInt() - 74, 13, 68, 32)
+    }
+
+    private fun number(path: String) = runCatching { File(path).readText().trim().toLong() }.getOrNull()
+
+    private fun metricLine(fps: Int?, cpu: Long?, gpu: Int?): CharSequence {
+        val gpuClock = number("/sys/class/kgsl/kgsl-3d0/gpuclk")?.div(1000000)
+        val cpuClock = (0 until cores).mapNotNull {
+            number("/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq")
+        }.maxOrNull()?.div(1000)
+        val memory = android.app.ActivityManager.MemoryInfo()
+        getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
+        val used = (memory.totalMem - memory.availMem) / 1048576
+        val app = android.os.Debug.getPss() / 1024
+        val green = 0xff63dc8f.toInt()
+        val blue = 0xff75baff.toInt()
+        val orange = 0xffff9438.toInt()
+        val out = android.text.SpannableStringBuilder()
+        fun field(value: String, color: Int) {
+            val start = out.length
+            out.append(value)
+            out.setSpan(android.text.style.ForegroundColorSpan(color), start, out.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        fun row(label: String, color: Int, value: String) {
+            field(label.padEnd(9), color)
+            field(value + "\n", orange)
+        }
+        fun percent(value: Number?) = value?.let { "$it%" } ?: "—"
+        fun clock(value: Long?) = value?.let { "$it MHz" } ?: "—"
+        row("GPU", green, percent(gpu).padEnd(6) + clock(gpuClock))
+        row("MEM APP", green, "$app MB")
+        row("CPU APP", blue, percent(cpu).padEnd(6) + clock(cpuClock))
+        row("RAM", blue, "$used MB")
+        field("VULKAN   ", 0xffffa496.toInt())
+        field("${fps ?: "—"} FPS", Color.WHITE)
+        return out
     }
 
     private fun readGpuUsage(): Int? {
@@ -163,13 +282,8 @@ class PitayaGameActivity : SDLActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        addPad(listOf(listOf("↑" to 11), listOf("←" to 13, "↓" to 12, "→" to 14)),
-            Gravity.BOTTOM or Gravity.LEFT)
-        addPad(listOf(listOf("△" to 3), listOf("□" to 2, "×" to 0, "○" to 1)),
-            Gravity.BOTTOM or Gravity.RIGHT)
-        addPad(listOf(listOf("L" to 9)), Gravity.TOP or Gravity.LEFT)
-        addPad(listOf(listOf("R" to 10)), Gravity.TOP or Gravity.RIGHT)
-        addPad(listOf(listOf("SEL" to 4, "START" to 6)), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        immersive()
+        controls()
         hud = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
@@ -177,9 +291,9 @@ class PitayaGameActivity : SDLActivity() {
             setPadding(20, 10, 20, 10)
             background = GradientDrawable().apply {
                 cornerRadius = 18f
-                setColor(0xe6281629.toInt())
+                setColor(0x8c000000.toInt())
             }
-            text = metricLine(null, null, null)
+            text = "FPS —"
             setOnLongClickListener {
                 val tail = runCatching {
                     java.io.RandomAccessFile(File(filesDir, "vita-runtime/vita3k.log"), "r").use { log ->
@@ -202,8 +316,8 @@ class PitayaGameActivity : SDLActivity() {
                 true
             }
         }
-        addContentView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-            .apply { topMargin = dp(8) })
+        addContentView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT)
+            .apply { leftMargin = dp(122); topMargin = dp(6) })
         addSidebar()
     }
 
@@ -218,9 +332,9 @@ class PitayaGameActivity : SDLActivity() {
             sampler.execute {
                 val gpu = readGpuUsage()
                 val fps = runCatching { engineFps() }.getOrNull()?.takeIf { it > 0 }
+                val metrics = metricLine(fps, usage, gpu)
                 ui.post {
-                    if (!isDestroyed)
-                        hud.text = metricLine(fps, usage, gpu)
+                    if (!isDestroyed) hud.text = metrics
                 }
             }
             ui.postDelayed(this, 1000L)
@@ -235,6 +349,7 @@ class PitayaGameActivity : SDLActivity() {
 
     override fun onPause() {
         ui.removeCallbacks(sample)
+        releaseControls()
         super.onPause()
     }
 
@@ -258,7 +373,7 @@ class PitayaGameActivity : SDLActivity() {
         attachController()
         controlsReady = true
     }
-    fun openPauseMenuFromController() = runOnUiThread { finish() }
+    fun openPauseMenuFromController() = runOnUiThread { panel.visibility = android.view.View.VISIBLE }
     fun clearNativeImeState() = Unit
     @Suppress("UNUSED_PARAMETER")
     fun updateNativeImeState(active: Boolean, dialog: Boolean, text: String,
