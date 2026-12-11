@@ -77,6 +77,52 @@ jobs:
         run: |
           sed -i 's/Java_org_vita3k_emulator_overlay_InputOverlay_/Java_com_pitaya_nativeapp_PitayaGameActivity_/g' \
             upstream-vita3k/vita3k/android/jni/input_overlay.cpp
+      - name: Add bounded Vulkan presentation diagnostics
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("upstream-vita3k/vita3k/renderer/src/vulkan")
+
+          def replace(source, old, new):
+              if source.count(old) != 1:
+                  raise SystemExit("Expected one pinned renderer integration point")
+              return source.replace(old, new)
+
+          frame = root / "renderer.cpp"
+          source = frame.read_text()
+          source = replace(source,
+              "    if (!frame.base && !has_overlays)\n        return;\n\n    if (!screen_renderer.acquire_swapchain_image())\n        return;",
+              """    static thread_local unsigned pitaya_frames = 0;
+              const bool report_frame = pitaya_frames < 4 || pitaya_frames % 600 == 0;
+              ++pitaya_frames;
+              if (report_frame)
+                  LOG_WARN("Pitaya frame: guest buffer={}, size={}x{}, pitch={}, overlays={}",
+                      static_cast<bool>(frame.base), frame.image_size.x, frame.image_size.y, frame.pitch, has_overlays);
+              if (!frame.base && !has_overlays)
+                  return;
+              if (!screen_renderer.acquire_swapchain_image()) {
+                  if (report_frame)
+                      LOG_WARN("Pitaya frame: swapchain image unavailable");
+                  return;
+              }""")
+          source = replace(source, "        if (!surface_handle) {\n            vkutil::Image &vita_surface",
+              """        if (report_frame)
+                      LOG_WARN("Pitaya frame: source={}", surface_handle ? "surface cache" : "guest staging");
+                  if (!surface_handle) {
+                      vkutil::Image &vita_surface""")
+          frame.write_text(source)
+
+          present = root / "screen_renderer.cpp"
+          source = present.read_text()
+          anchor = "        result = state.general_queue.presentKHR(&present_info);\n    }"
+          source = replace(source, anchor, anchor + """
+              static thread_local unsigned pitaya_presents = 0;
+              if (pitaya_presents < 4 || pitaya_presents % 600 == 0)
+                  LOG_WARN("Pitaya present: result={}, extent={}x{}", vk::to_string(result), extent.width, extent.height);
+              ++pitaya_presents;
+          """)
+          present.write_text(source)
+          PY
       - name: Compile native engine
         working-directory: upstream-vita3k/android
         run: |
