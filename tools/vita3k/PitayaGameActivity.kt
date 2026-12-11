@@ -87,6 +87,25 @@ class PitayaGameActivity : SDLActivity() {
     private var lastTime = 0L
     private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     private external fun engineFps(): Int
+    private external fun gpuModel(): String
+    private external fun takePeakMs(): Int
+
+    private val cpuLabel by lazy {
+        val soc = if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else ""
+        when {
+            android.os.Build.MODEL == "25062RN2DL" -> "Snapdragon 685"
+            soc.isNotBlank() && !soc.equals("unknown", true) -> soc.take(18)
+            else -> android.os.Build.HARDWARE.take(18)
+        }
+    }
+    private var gpuLabel = ""
+    private var lastMemoryRead = -10000L
+    private var appMb = 0L
+    private var ramMb = 0L
+    private var lastClocks = -5000L
+    private var gpuClock: Long? = null
+    private var cpuClock: Long? = null
+    private val sampling = java.util.concurrent.atomic.AtomicBoolean(false)
     private external fun attachController()
     private external fun setButton(button: Int, pressed: Boolean)
     private external fun setAxis(axis: Int, value: Short)
@@ -98,6 +117,9 @@ class PitayaGameActivity : SDLActivity() {
             override fun surfaceCreated(holder: android.view.SurfaceHolder) {
                 setSurfaceStatus(true)
                 super.surfaceCreated(holder)
+                if (android.os.Build.VERSION.SDK_INT >= 30 && intent.getStringExtra("title_id") == "PCSE00640") {
+                    runCatching { holder.surface.setFrameRate(60f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+                }
             }
             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
                 setSurfaceStatus(false)
@@ -234,14 +256,27 @@ class PitayaGameActivity : SDLActivity() {
     private fun number(path: String) = runCatching { File(path).readText().trim().toLong() }.getOrNull()
 
     private fun metricLine(fps: Int?, cpu: Long?, gpu: Int?): CharSequence {
-        val gpuClock = number("/sys/class/kgsl/kgsl-3d0/gpuclk")?.div(1000000)
-        val cpuClock = (0 until cores).mapNotNull {
-            number("/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq")
-        }.maxOrNull()?.div(1000)
-        val memory = android.app.ActivityManager.MemoryInfo()
-        getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
-        val used = (memory.totalMem - memory.availMem) / 1048576
-        val app = android.os.Debug.getPss() / 1024
+        if (gpuLabel.isBlank()) {
+            gpuLabel = gpuModel().replace("(TM)", "").replace("™", "").trim().take(18)
+        }
+        val peak = takePeakMs()
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastClocks >= 3000) {
+            gpuClock = (number("/sys/class/kgsl/kgsl-3d0/gpuclk")
+                ?: number("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq"))?.div(1000000)
+            cpuClock = (0 until cores).mapNotNull {
+                number("/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq")
+            }.maxOrNull()?.div(1000)
+            lastClocks = now
+        }
+        if (now - lastMemoryRead >= 10000) {
+            val memory = android.app.ActivityManager.MemoryInfo()
+            getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory)
+            ramMb = (memory.totalMem - memory.availMem) / 1048576
+            appMb = android.os.Debug.getPss() / 1024
+            lastMemoryRead = now
+        }
+        val width = maxOf(9, gpuLabel.length, cpuLabel.length) + 1
         val green = 0xff63dc8f.toInt()
         val blue = 0xff75baff.toInt()
         val orange = 0xffff9438.toInt()
@@ -253,17 +288,18 @@ class PitayaGameActivity : SDLActivity() {
                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         fun row(label: String, color: Int, value: String) {
-            field(label.padEnd(9), color)
+            field(label.padEnd(width), color)
             field(value + "\n", orange)
         }
         fun percent(value: Number?) = value?.let { "$it%" } ?: "—"
         fun clock(value: Long?) = value?.let { "$it MHz" } ?: "—"
-        row("GPU", green, percent(gpu).padEnd(6) + clock(gpuClock))
-        row("MEM APP", green, "$app MB")
-        row("CPU APP", blue, percent(cpu).padEnd(6) + clock(cpuClock))
-        row("RAM", blue, "$used MB")
-        field("VULKAN   ", 0xffffa496.toInt())
+        row(gpuLabel.ifBlank { "GPU" }, green, percent(gpu).padEnd(6) + clock(gpuClock))
+        row("MEM APP", green, "$appMb MB")
+        row(cpuLabel, blue, percent(cpu).padEnd(6) + clock(cpuClock))
+        row("RAM", blue, "$ramMb MB")
+        field("VULKAN".padEnd(width), 0xffffa496.toInt())
         field("${fps ?: "—"} FPS", Color.WHITE)
+        if (peak > 0) field("  pico $peak ms", if (peak > 33) orange else Color.WHITE)
         return out
     }
 
@@ -329,15 +365,20 @@ class PitayaGameActivity : SDLActivity() {
                 else ((cpu - lastCpu) * 100 / ((time - lastTime) * cores)).coerceIn(0, 100)
             lastTime = time
             lastCpu = cpu
+            ui.postDelayed(this, 1000L)
+            if (!hud.isShown || !sampling.compareAndSet(false, true)) return
             sampler.execute {
-                val gpu = readGpuUsage()
-                val fps = runCatching { engineFps() }.getOrNull()?.takeIf { it > 0 }
-                val metrics = metricLine(fps, usage, gpu)
-                ui.post {
-                    if (!isDestroyed) hud.text = metrics
+                try {
+                    val gpu = readGpuUsage()
+                    val fps = engineFps().takeIf { it > 0 }
+                    val metrics = metricLine(fps, usage, gpu)
+                    ui.post {
+                        if (!isDestroyed && hud.isShown) hud.text = metrics
+                    }
+                } finally {
+                    sampling.set(false)
                 }
             }
-            ui.postDelayed(this, 1000L)
         }
     }
 
