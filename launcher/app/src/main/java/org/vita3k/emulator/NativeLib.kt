@@ -15,6 +15,7 @@ internal object NativeLib {
 
     external fun prepareFrontend(): Boolean
     external fun init(storagePath: String): Boolean
+    external fun setPitayaUpscaling(enable: Boolean): Boolean
     external fun isInitialized(): Boolean
     external fun installFirmware(path: String, callback: InstallCallback): String
 }
