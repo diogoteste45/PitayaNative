@@ -457,7 +457,7 @@ class MainActivity : Activity() {
                 runCatching{File(game.folder,".pitaya-analysis-status").takeIf{it.isFile&&it.length()<=4096}?.readText()?.take(2048)}.getOrNull()?.let{addView(text(it,11f,muted))}
             },LinearLayout.LayoutParams(0,-2,1f))
             c.addView(r);gap(c,12)
-            pair(c,action("Iniciar",true,!busy){boot(game)},action("Detalhes",false,!busy){details(game,meta)})
+            pair(c,action("Jogar",true,!busy){boot(game)},action("Detalhes",false,!busy){details(game,meta)})
             list.addView(c);gap(list,10)
             if(!showSearch && index<6)motion.enter(c,0f,dp(10).toFloat(),200,delay=index*25L)
         }
@@ -500,6 +500,29 @@ class MainActivity : Activity() {
             .setPositiveButton("Selecionar"){_,_->val path=input.text.toString();task("Selecionando executável…"){games.selectExecutable(game,path);"Executável local selecionado. Abra o jogo novamente."}}.show()
     }
     private fun boot(game:Game){
+        val storage = File(filesDir, "vita-runtime")
+        if (game.folder.parentFile == File(storage, "vita/ux0/app")) {
+            task("Iniciando jogo…") {
+                val engine = org.vita3k.emulator.NativeLib
+                check(engine.available && (engine.isInitialized() || engine.init(storage.absolutePath))) {
+                    "Motor Vita indisponível."
+                }
+                check((engine.getFirmwareInstallStateMask() and 6) == 6) {
+                    "Instale o firmware e as fontes na tela PS Vita."
+                }
+                val titleId = game.folder.name
+                require(titleId.matches(Regex("[A-Za-z0-9]{9}"))) { "Identificador de jogo inválido." }
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        val launch = Intent().setClassName(this, "${packageName}.PitayaGameActivity")
+                            .putExtra("title_id", titleId)
+                        startActivity(launch)
+                    }
+                }
+                "Abrindo ${game.title}…"
+            }
+            return
+        }
         task("Inicializando guest ARM64…"){
             val expected=guestFingerprint
             val title=games.metadata(game)["TITLE_ID"]?.takeIf{it.matches(Regex("[A-Za-z0-9]{9}"))} ?: error("TITLE_ID inválido")
@@ -620,7 +643,7 @@ class MainActivity : Activity() {
                 val storage = File(filesDir, "vita-runtime").apply { mkdirs() }
                 check(engine.available) { "Motor Vita indisponível." }
                 if (!engine.isInitialized()) {
-                    check(engine.prepareFrontend() && engine.init(storage.absolutePath)) {
+                    check(engine.init(storage.absolutePath)) {
                         "Falha ao iniciar o motor Vita."
                     }
                 }
