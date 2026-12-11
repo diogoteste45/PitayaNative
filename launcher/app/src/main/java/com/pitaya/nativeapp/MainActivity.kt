@@ -505,53 +505,31 @@ class MainActivity : Activity() {
             .setPositiveButton("Selecionar"){_,_->val path=input.text.toString();task("Selecionando executável…"){games.selectExecutable(game,path);"Executável local selecionado. Abra o jogo novamente."}}.show()
     }
     private fun boot(game:Game){
-        val storage = File(filesDir, "vita-runtime")
-        if (game.folder.parentFile == File(storage, "vita/ux0/app")) {
-            task("Iniciando jogo…") {
-                val engine = org.vita3k.emulator.NativeLib
-                check(engine.available && (engine.isInitialized() || engine.init(storage.absolutePath))) {
-                    "Motor Vita indisponível."
-                }
-                check((engine.getFirmwareInstallStateMask() and 6) == 6) {
-                    "Instale o firmware e as fontes na tela PS Vita."
-                }
-                val titleId = game.folder.name
-                require(titleId.matches(Regex("[A-Za-z0-9]{9}"))) { "Identificador de jogo inválido." }
-                runOnUiThread {
-                    if (!isDestroyed && !isFinishing) {
-                        val launch = Intent().setClassName(this, "${packageName}.PitayaGameActivity")
-                            .putExtra("title_id", titleId)
-                        startActivity(launch)
-                    }
-                }
-                "Abrindo ${game.title}…"
+        task("Iniciando jogo…") {
+            val storage = File(filesDir, "vita-runtime")
+            val appRoot = File(storage, "vita/ux0/app")
+            val titleId = (if (game.folder.parentFile == appRoot) game.folder.name
+                else games.metadata(game)["TITLE_ID"])?.uppercase(java.util.Locale.ROOT)
+            require(titleId != null && titleId.matches(Regex("[A-Z0-9]{9}"))) {
+                "Não foi possível identificar o jogo. Importe o ZIP ou VPK pelo Pitaya."
             }
-            return
-        }
-        task("Inicializando guest ARM64…"){
-            val expected=guestFingerprint
-            val title=games.metadata(game)["TITLE_ID"]?.takeIf{it.matches(Regex("[A-Za-z0-9]{9}"))} ?: error("TITLE_ID inválido")
-            val save=games.saveRoot(game)
-            val access=game.tree?.let{SafGameAccess(this,it,game.documentId!!)}
-            val app=if(access==null)game.folder.absolutePath else save.absolutePath
-            if(expected==null){
-                val result=games.withAnalysisInput(game){input,modules,_->nativeLocalBoot(access,input.absolutePath,modules.absolutePath,app,save.absolutePath,title)}
-                File(game.folder,".pitaya-analysis-status").writeText(result.take(2048))
-                return@task result
+            check(File(appRoot, "$titleId/eboot.bin").isFile) {
+                "Este jogo ainda não está instalado no motor Vita. Importe o ZIP ou VPK em +."
             }
-            val actual=games.withAnalysisInput(game){input,modules,_->
-                fun hash(file:File):String{
-                    val digest=java.security.MessageDigest.getInstance("SHA-256")
-                    file.inputStream().use{stream->
-                        val bytes=ByteArray(65536)
-                        while(true){val n=stream.read(bytes);if(n<0)break;digest.update(bytes,0,n)}
-                    }
-                    return digest.digest().joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+            val engine = org.vita3k.emulator.NativeLib
+            check(engine.available && (engine.isInitialized() || engine.init(storage.absolutePath))) {
+                "Motor Vita indisponível."
+            }
+            check((engine.getFirmwareInstallStateMask() and 6) == 6) {
+                "Instale o firmware e as fontes na tela PS Vita."
+            }
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) {
+                    startActivity(Intent().setClassName(this, "${packageName}.PitayaGameActivity")
+                        .putExtra("title_id", titleId))
                 }
-                listOf(hash(input))+modules.listFiles().orEmpty().filter{it.isFile}.map{hash(it)}.sorted()
             }
-            require(actual==expected){"Este APK foi compilado para outro executável ou conjunto de módulos"}
-            nativeGuestBoot(access,app,save.absolutePath,title)
+            "Abrindo ${game.title}…"
         }
     }
     private fun analyze(game:Game):String {
