@@ -139,9 +139,14 @@ class MainActivity : Activity() {
         status=text(message,12f,muted).apply {setPadding(dp(4),dp(5),dp(4),dp(6));maxLines=4;visibility=View.GONE}
         root.addView(status)
         shell.addView(root,FrameLayout.LayoutParams(-1,-1));setContentView(shell);render()
-        // Existing libraries open directly, including migrated installs.
-        if(!prefs.getBoolean("setup_done",false)&&games.list().isEmpty()){
-            step=savedInstanceState?.getInt("step",-1)?:-1;showSetup()
+        val firmwareRequired = org.vita3k.emulator.NativeLib.available &&
+            (prefs.getInt("vita_firmware_mask", 0) and 6) != 6
+        if (firmwareRequired) {
+            step = 1
+            showSetup()
+        } else if (!prefs.getBoolean("setup_done", false) && games.list().isEmpty()) {
+            step = savedInstanceState?.getInt("step", -1) ?: -1
+            showSetup()
         }
     }
     override fun onSaveInstanceState(outState:Bundle){outState.putInt("page",page);outState.putInt("step",step);super.onSaveInstanceState(outState)}
@@ -262,7 +267,7 @@ class MainActivity : Activity() {
         val titles=listOf("Acesso aos arquivos","Firmware do PS Vita","Teste de gráficos","Onde estão seus jogos?")
         val descriptions=listOf(
             "O Android permite selecionar arquivos e pastas específicas. Seus dados ficam no aparelho; não é necessário liberar acesso a todo o armazenamento.",
-            "Importe o firmware do PS Vita e o pacote de fontes. Ambos usam arquivos .PUP.",
+            "Para continuar, instale o firmware do PS Vita e o pacote de fontes. Selecione um arquivo .PUP por vez.",
             "O Pitaya usa Vulkan para o diagnóstico gráfico. Você pode testar o triângulo antes de continuar. O suporte a drivers Turnip personalizados ainda está em desenvolvimento.",
             "Adicione as pastas com VPK ou dumps do PS Vita. O Pitaya pode procurar jogos nelas novamente pelo menu Biblioteca."
         )
