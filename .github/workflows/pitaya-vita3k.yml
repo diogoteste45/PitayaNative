@@ -121,7 +121,54 @@ jobs:
                   LOG_WARN("Pitaya present: result={}, extent={}x{}", vk::to_string(result), extent.width, extent.height);
               ++pitaya_presents;
           """)
+          source = replace(source, "static std::atomic<bool> has_surface{ false };", """
+          #include <chrono>
+          #include <mutex>
+          #include <string>
+          static std::atomic<bool> has_surface{ false };
+          static std::atomic<int> pitaya_peak_ms{0};
+          static std::mutex pitaya_gpu_mutex;
+          static std::string pitaya_gpu;
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_pitaya_nativeapp_PitayaGameActivity_gpuModel(JNIEnv *env, jobject) {
+              std::lock_guard lock(pitaya_gpu_mutex);
+              return env->NewStringUTF(pitaya_gpu.c_str());
+          }
+          extern "C" JNIEXPORT jint JNICALL
+          Java_com_pitaya_nativeapp_PitayaGameActivity_takePeakMs(JNIEnv *, jobject) {
+              return pitaya_peak_ms.exchange(0);
+          }
+          """)
+          source = replace(source, "    ++pitaya_presents;", """
+              if (result == vk::Result::eSuccess || result == vk::Result::eSuboptimalKHR) {
+                  using Clock = std::chrono::steady_clock;
+                  static thread_local Clock::time_point previous{};
+                  const auto now = Clock::now();
+                  if (previous != Clock::time_point{}) {
+                      const auto gap = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous).count();
+                      int peak = pitaya_peak_ms.load();
+                      const int ms = static_cast<int>(gap);
+                      while (ms > peak && !pitaya_peak_ms.compare_exchange_weak(peak, ms)) {}
+                  }
+                  previous = now;
+              }
+              ++pitaya_presents;
+          """)
+          source = replace(source, "bool ScreenRenderer::create() {", """
+          bool ScreenRenderer::create() {
+              {
+                  std::lock_guard lock(pitaya_gpu_mutex);
+                  pitaya_gpu = state.get_gpu_name();
+              }
+          """)
           present.write_text(source)
+          logging = Path("upstream-vita3k/vita3k/util/src/logging.cpp")
+          logging.write_text(replace(logging.read_text(), "spdlog::flush_on(spdlog::level::trace);",
+              "spdlog::flush_on(spdlog::level::warn);"))
+          config = Path("upstream-vita3k/vita3k/config/src/config.cpp")
+          config.write_text(replace(config.read_text(),
+              "logging::set_level(static_cast<spdlog::level::level_enum>(cfg.log_level));",
+              "logging::set_level(cfg.log_level < 2 ? spdlog::level::info : static_cast<spdlog::level::level_enum>(cfg.log_level));"))
           PY
       - name: Connect Android surface lifecycle and full display viewport
         run: |
@@ -141,7 +188,7 @@ jobs:
           readelf -h "$engine" > engine-header.txt
           grep -q AArch64 engine-header.txt
           readelf -Ws "$engine" > engine-symbols.txt
-          for method in setSurfaceStatus attachController setButton setAxis engineFps; do
+          for method in setSurfaceStatus attachController setButton setAxis engineFps gpuModel takePeakMs; do
             grep -q "Java_com_pitaya_nativeapp_PitayaGameActivity_$method" engine-symbols.txt
           done
           grep -q Java_org_vita3k_emulator_NativeLib_installFirmware engine-symbols.txt
