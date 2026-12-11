@@ -22,6 +22,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - name: Apply Pitaya integration
         run: python3 tools/vita3k/adapt.py upstream-vita3k
       - name: Install ARM64 build dependencies
@@ -41,8 +42,8 @@ jobs:
           mkdir -p delivery
           cp "$apk" delivery/PitayaNative-Vita3K-arm64.apk
           cp COPYING.txt delivery/Vita3K-COPYING.txt
+          git add -N -- android/src/main/res/drawable/pitaya_logo.xml vita3k/pitaya_sidebar.h
           git diff --binary HEAD > delivery/PitayaNative-Vita3K.patch
-          git diff --no-index /dev/null android/src/main/res/drawable/pitaya_logo.xml >> delivery/PitayaNative-Vita3K.patch || test "$?" -eq 1
       - uses: actions/upload-artifact@v4
         with:
           name: PitayaNative-Vita3K-arm64
