@@ -33,6 +33,10 @@ jobs:
       - name: Install upstream Android toolchain
         working-directory: upstream-vita3k
         run: bash .ci/setup-android.sh
+      - name: Apply Pitaya renderer bindings
+        run: |
+          printf '\n' >> upstream-vita3k/vita3k/android/jni/native_config.cpp
+          cat tools/vita3k/pitaya_filter.inc >> upstream-vita3k/vita3k/android/jni/native_config.cpp
       - name: Compile native engine
         working-directory: upstream-vita3k/android
         run: bash gradlew --stacktrace :app:externalNativeBuildReldebug
