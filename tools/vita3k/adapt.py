@@ -55,3 +55,6 @@ replace(main, "            gui::draw_perf_overlay(gui, emuenv);",
         if (ingame && emuenv.common_dialog.status != SCE_COMMON_DIALOG_STATUS_RUNNING)
             draw_pitaya_sidebar(emuenv, pitaya_sidebar_open);
 #endif""")
+
+# Android exposes libc getrandom from API 28.
+replace(android / "build.gradle", "minSdk 24", "minSdk 28")
