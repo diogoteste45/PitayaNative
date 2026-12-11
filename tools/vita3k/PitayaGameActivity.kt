@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.MotionEvent
+import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.io.File
@@ -22,9 +24,69 @@ class PitayaGameActivity : SDLActivity() {
     private var lastTime = 0L
     private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     private external fun engineFps(): Int
+    private external fun attachController()
+    private external fun setButton(button: Int, pressed: Boolean)
+    @Volatile private var controlsReady = false
+
+    private fun addPad(rows: List<List<Pair<String, Int>>>, gravity: Int) {
+        val pad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val size = (48 * resources.displayMetrics.density).toInt()
+        for (buttons in rows) {
+            val row = LinearLayout(this).apply { this.gravity = Gravity.CENTER }
+            for ((label, code) in buttons) {
+                val button = TextView(this).apply {
+                    text = label
+                    setTextColor(Color.WHITE)
+                    this.gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = size / 3f
+                        setColor(0xbb522943.toInt())
+                    }
+                    setOnTouchListener { view, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                if (controlsReady) setButton(code, true)
+                                view.alpha = 0.65f
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                if (controlsReady) setButton(code, false)
+                                view.alpha = 1f
+                            }
+                        }
+                        true
+                    }
+                }
+                row.addView(button, LinearLayout.LayoutParams(size, size).apply { setMargins(3, 3, 3, 3) })
+            }
+            pad.addView(row)
+        }
+        addContentView(pad, FrameLayout.LayoutParams(-2, -2, gravity).apply {
+            setMargins(size / 3, size / 3, size / 3, size / 3)
+        })
+    }
+
+    private fun readGpuUsage(): Int? {
+        val root = File("/sys/class/kgsl/kgsl-3d0")
+        fun read(name: String): String? = runCatching {
+            File(root, name).bufferedReader().use { it.readLine()?.trim() }
+        }.getOrNull()
+        read("gpu_busy_percentage")?.removeSuffix("%")?.trim()?.toIntOrNull()
+            ?.takeIf { it in 0..100 }?.let { return it }
+        val counters = read("gpubusy")?.split(Regex("\\s+")) ?: return null
+        val busy = counters.getOrNull(0)?.toDoubleOrNull() ?: return null
+        val total = counters.getOrNull(1)?.toDoubleOrNull() ?: return null
+        return if (total > 0 && busy in 0.0..total) (busy / total * 100).toInt() else null
+    }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        addPad(listOf(listOf("↑" to 11), listOf("←" to 13, "↓" to 12, "→" to 14)),
+            Gravity.BOTTOM or Gravity.LEFT)
+        addPad(listOf(listOf("△" to 3), listOf("□" to 2, "×" to 0, "○" to 1)),
+            Gravity.BOTTOM or Gravity.RIGHT)
+        addPad(listOf(listOf("L" to 9)), Gravity.TOP or Gravity.LEFT)
+        addPad(listOf(listOf("R" to 10)), Gravity.TOP or Gravity.RIGHT)
+        addPad(listOf(listOf("SEL" to 4, "START" to 6)), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         hud = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -48,10 +110,7 @@ class PitayaGameActivity : SDLActivity() {
             lastTime = time
             lastCpu = cpu
             sampler.execute {
-                val gpu = runCatching {
-                    File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage").bufferedReader()
-                        .use { it.readLine()?.trim()?.removeSuffix("%")?.trim()?.toIntOrNull() }
-                }.getOrNull()?.takeIf { it in 0..100 }
+                val gpu = readGpuUsage()
                 val fps = runCatching { engineFps() }.getOrNull()?.takeIf { it > 0 }
                 ui.post {
                     if (!isDestroyed)
@@ -89,7 +148,10 @@ class PitayaGameActivity : SDLActivity() {
 
     // JNI callbacks used by the engine's Android session.
     @Suppress("UNUSED_PARAMETER")
-    fun setCurrentGameId(titleId: String) = Unit
+    fun setCurrentGameId(titleId: String) {
+        attachController()
+        controlsReady = true
+    }
     fun openPauseMenuFromController() = runOnUiThread { finish() }
     fun clearNativeImeState() = Unit
     @Suppress("UNUSED_PARAMETER")
