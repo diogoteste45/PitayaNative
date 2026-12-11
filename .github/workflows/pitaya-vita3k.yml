@@ -73,6 +73,10 @@ jobs:
           code = bridge + code.replace(anchor, anchor + "\n    pitaya_fps.store(emuenv.fps);\n    pitaya_fps_time.store(pitaya_clock_ms());")
           source.write_text(code)
           PY
+      - name: Bind Pitaya touch controls to the engine virtual gamepad
+        run: |
+          sed -i 's/Java_org_vita3k_emulator_overlay_InputOverlay_/Java_com_pitaya_nativeapp_PitayaGameActivity_/g' \
+            upstream-vita3k/vita3k/android/jni/input_overlay.cpp
       - name: Compile native engine
         working-directory: upstream-vita3k/android
         run: |
