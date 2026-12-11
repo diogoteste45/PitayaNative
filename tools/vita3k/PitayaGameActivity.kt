@@ -20,6 +20,84 @@ class PitayaGameActivity : SDLActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private val sampler = Executors.newSingleThreadExecutor()
     private lateinit var hud: TextView
+    private val pads = mutableListOf<LinearLayout>()
+    private lateinit var panel: LinearLayout
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun panelToggle(label: String, target: () -> List<android.view.View>): android.widget.Switch =
+        android.widget.Switch(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            isChecked = target().all { it.visibility == android.view.View.VISIBLE }
+            setOnCheckedChangeListener { _, checked ->
+                target().forEach { it.visibility = if (checked) android.view.View.VISIBLE else android.view.View.GONE }
+            }
+        }
+
+    private fun addSidebar() {
+        val grip = TextView(this).apply {
+            text = "≡"
+            contentDescription = "Abrir ajustes do Pitaya"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(0xe63a2036.toInt())
+            }
+        }
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(0xf51d1323.toInt())
+                setStroke(dp(1), 0xff74405f.toInt())
+            }
+            addView(TextView(this@PitayaGameActivity).apply {
+                text = "Pitaya • Sessão"
+                textSize = 22f
+                setTextColor(0xffff75aa.toInt())
+            })
+            addView(panelToggle("HUD de desempenho") { listOf(hud) })
+            addView(panelToggle("Controles de toque") { pads })
+            addView(android.widget.Button(this@PitayaGameActivity).apply {
+                text = "Diagnóstico de vídeo"
+                setOnClickListener { hud.performLongClick() }
+            })
+            addView(android.widget.Button(this@PitayaGameActivity).apply {
+                text = "Voltar ao jogo"
+                setOnClickListener { panel.visibility = android.view.View.GONE }
+            })
+            visibility = android.view.View.GONE
+        }
+        grip.setOnClickListener {
+            panel.visibility = if (panel.visibility == android.view.View.VISIBLE)
+                android.view.View.GONE else android.view.View.VISIBLE
+        }
+        addContentView(panel, FrameLayout.LayoutParams(dp(250), -2, Gravity.END or Gravity.CENTER_VERTICAL)
+            .apply { marginEnd = dp(55) })
+        addContentView(grip, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL)
+            .apply { marginEnd = dp(8) })
+    }
+
+    private fun metricLine(fps: Int?, cpu: Long?, gpu: Int?): CharSequence {
+        val rows = listOf(
+            Triple("GPU ADRENO", gpu?.let { "$it%" } ?: "—", 0xff73d19b.toInt()),
+            Triple("CPU APP", cpu?.let { "$it%" } ?: "—", 0xff79b9ef.toInt()),
+            Triple("FPS", fps?.toString() ?: "—", Color.WHITE)
+        )
+        return android.text.SpannableStringBuilder().apply {
+            for ((label, value, color) in rows) {
+                if (isNotEmpty()) append('\n')
+                val start = length
+                append(label.padEnd(13))
+                setSpan(android.text.style.ForegroundColorSpan(color), start, length, 0)
+                append(value)
+            }
+        }
+    }
     private var lastCpu = 0L
     private var lastTime = 0L
     private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
@@ -30,7 +108,8 @@ class PitayaGameActivity : SDLActivity() {
 
     private fun addPad(rows: List<List<Pair<String, Int>>>, gravity: Int) {
         val pad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val size = (48 * resources.displayMetrics.density).toInt()
+        pads.add(pad)
+        val size = dp(43)
         for (buttons in rows) {
             val row = LinearLayout(this).apply { this.gravity = Gravity.CENTER }
             for ((label, code) in buttons) {
@@ -38,9 +117,13 @@ class PitayaGameActivity : SDLActivity() {
                     text = label
                     setTextColor(Color.WHITE)
                     this.gravity = Gravity.CENTER
+                    setSingleLine(true)
+                    textSize = if (label.length > 2) 10f else 19f
                     background = GradientDrawable().apply {
-                        cornerRadius = size / 3f
-                        setColor(0xbb522943.toInt())
+                        cornerRadius = size / 2f
+                        orientation = GradientDrawable.Orientation.TL_BR
+                        colors = intArrayOf(0xce673650.toInt(), 0xd926182b.toInt())
+                        setStroke(dp(1), 0xffcc709c.toInt())
                     }
                     setOnTouchListener { view, event ->
                         when (event.actionMasked) {
@@ -89,13 +172,14 @@ class PitayaGameActivity : SDLActivity() {
         addPad(listOf(listOf("SEL" to 4, "START" to 6)), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         hud = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 12f
+            typeface = android.graphics.Typeface.MONOSPACE
             setPadding(20, 10, 20, 10)
             background = GradientDrawable().apply {
                 cornerRadius = 18f
                 setColor(0xe6281629.toInt())
             }
-            text = "FPS —   CPU —   GPU —"
+            text = metricLine(null, null, null)
             setOnLongClickListener {
                 val tail = runCatching {
                     java.io.RandomAccessFile(File(filesDir, "vita-runtime/vita3k.log"), "r").use { log ->
@@ -119,7 +203,8 @@ class PitayaGameActivity : SDLActivity() {
             }
         }
         addContentView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-            .apply { topMargin = 14 })
+            .apply { topMargin = dp(8) })
+        addSidebar()
     }
 
     private val sample = object : Runnable {
@@ -135,7 +220,7 @@ class PitayaGameActivity : SDLActivity() {
                 val fps = runCatching { engineFps() }.getOrNull()?.takeIf { it > 0 }
                 ui.post {
                     if (!isDestroyed)
-                        hud.text = "FPS ${fps ?: "—"}   CPU ${usage?.let { "$it%" } ?: "—"}   GPU ${gpu?.let { "$it%" } ?: "—"}"
+                        hud.text = metricLine(fps, usage, gpu)
                 }
             }
             ui.postDelayed(this, 1000L)
