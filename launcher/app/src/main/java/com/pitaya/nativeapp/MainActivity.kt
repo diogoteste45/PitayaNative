@@ -99,6 +99,15 @@ class MainActivity : Activity() {
     external fun nativeVulkanProbe():String
     external fun nativeWatchdogProbe():Boolean
     private val engineLog by lazy { File(filesDir,"pitaya-engine.log") }
+    private fun vitaSessionLog(): String = runCatching {
+        java.io.RandomAccessFile(File(filesDir, "vita-runtime/vita3k.log"), "r").use { log ->
+            val bytes = ByteArray(minOf(log.length(), 131072L).toInt())
+            log.seek(log.length() - bytes.size)
+            log.readFully(bytes)
+            String(bytes, Charsets.UTF_8)
+        }
+    }.getOrDefault("Log da sessão Vita indisponível.")
+
     private fun diagnosticLogs()=runCatching { engineLog.takeIf { it.isFile && it.length()<=1048576 }?.readText().orEmpty() }.getOrDefault("")
     companion object { init { System.loadLibrary("pitaya_engine"); System.loadLibrary("pitaya_android") } }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+0.5f).toInt()
@@ -564,16 +573,10 @@ class MainActivity : Activity() {
         body.addView(text("Importe seus próprios dumps. Não são necessários PC ou permissões de acesso a todos os arquivos.",14f,muted))
         gap(body)
         body.addView(card().apply {
-            addView(text("Arquivo ZIP/VPK/7z",19f,ink,true));gap(this,5)
+            addView(text("Arquivo ZIP ou VPK",19f,ink,true));gap(this,5)
             addView(text("Pacote de jogo com eboot.bin na raiz ou em app/TITLEID.",13f,muted));gap(this)
             addView(action("Selecionar arquivo",true,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},1)})
         });gap(body)
-        body.addView(card().apply{
-            addView(text("Pasta de jogo",19f,ink,true));gap(this,5)
-            addView(text("Selecione a pasta do jogo ou a pasta pai (app/TITLEID).",13f,muted));gap(this)
-            addView(action("Selecionar pasta",false,!busy){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply{addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)},2)})
-        });gap(body)
-        body.addView(text("A pasta permanece no local original. ELF/SELF plaintext podem ser analisados; jogo compilado e jogável ainda não são suportados.",13f,muted))
     }
     private fun task(label:String,operation:()->String){
         if(busy)return
@@ -597,12 +600,13 @@ class MainActivity : Activity() {
         val uri=data?.data?:return
         when(requestCode){
             1->task("Importando pacote…"){
-                val title=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"VPK"
-                val input=contentResolver.openInputStream(uri)?:error("Não foi possível abrir")
+                val title=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"jogo.zip"
                 val extension = title.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
                 val engine = org.vita3k.emulator.NativeLib
-                if (extension in setOf("zip", "vpk") && engine.available) {
-                    input.use { source ->
+                require(extension in setOf("zip", "vpk")) { "Selecione um ZIP ou VPK." }
+                check(engine.available) { "Motor Vita indisponível." }
+                val input = contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o pacote.")
+                input.use { source ->
                         val storage = File(filesDir, "vita-runtime").apply { mkdirs() }
                         if (!engine.isInitialized()) {
                             check(engine.init(storage.absolutePath)) { "Falha ao iniciar o motor Vita." }
@@ -623,11 +627,8 @@ class MainActivity : Activity() {
                         } finally {
                             staged.delete()
                         }
-                    }
-                    return@task "Importado: $title • instalado pelo motor Vita"
                 }
-                val game=input.use{games.importArchive(it,title)}
-                "Importado: ${game.title} • ${analyze(game)}"
+                "Importado: $title • instalado pelo motor Vita"
             }
             2->task("Importando pasta…"){val game=games.importTree(uri,"Dump Vita");"Importado: ${game.title} • ${analyze(game)}"}
             6->task("Instalando firmware ou fontes…"){
@@ -668,7 +669,7 @@ class MainActivity : Activity() {
                 task("Exportando diagnóstico…"){
                     val log=diagnosticLogs()
                     val probe=nativeVulkanProbe()
-                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe,nativeDiagnostics(4))}?:error("Não foi possível escrever")
+                    contentResolver.openOutputStream(uri,"wt")?.use{DiagnosticZip.write(it,log,device,BuildConfig.VERSION_NAME,BuildConfig.ENGINE_COMMIT,nativeDiagnostics(0),nativeDiagnostics(1),nativeDiagnostics(2),nativeDiagnostics(3),GuestProbeClient.lastReport(this),probe,nativeDiagnostics(4),vitaSessionLog())}?:error("Não foi possível escrever")
                     "Diagnóstico ZIP exportado"
                 }
             }catch(e:Exception){status.text=e.message}
