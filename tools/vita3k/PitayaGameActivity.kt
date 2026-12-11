@@ -96,6 +96,27 @@ class PitayaGameActivity : SDLActivity() {
                 setColor(0xe6281629.toInt())
             }
             text = "FPS —   CPU —   GPU —"
+            setOnLongClickListener {
+                val tail = runCatching {
+                    java.io.RandomAccessFile(File(filesDir, "vita-runtime/vita3k.log"), "r").use { log ->
+                        val length = minOf(log.length(), 24_576L).toInt()
+                        val bytes = ByteArray(length)
+                        log.seek(log.length() - length)
+                        log.readFully(bytes)
+                        String(bytes, Charsets.UTF_8)
+                    }
+                }.getOrDefault("Log do motor indisponível.")
+                android.app.AlertDialog.Builder(this@PitayaGameActivity)
+                    .setTitle("Diagnóstico da sessão")
+                    .setMessage(tail)
+                    .setNeutralButton("Copiar") { _, _ ->
+                        getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("Pitaya", tail))
+                    }
+                    .setPositiveButton("Fechar", null)
+                    .show()
+                true
+            }
         }
         addContentView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             .apply { topMargin = 14 })
