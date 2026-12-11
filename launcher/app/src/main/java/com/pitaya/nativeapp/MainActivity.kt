@@ -505,17 +505,26 @@ class MainActivity : Activity() {
             .setPositiveButton("Selecionar"){_,_->val path=input.text.toString();task("Selecionando executável…"){games.selectExecutable(game,path);"Executável local selecionado. Abra o jogo novamente."}}.show()
     }
     private fun boot(game:Game){
+        val storage = File(filesDir, "vita-runtime")
+        val appRoot = File(storage, "vita/ux0/app")
+        val titleId = (if (game.folder.parentFile == appRoot) game.folder.name
+            else games.metadata(game)["TITLE_ID"])?.uppercase(java.util.Locale.ROOT)
+        if (titleId == null || !titleId.matches(Regex("[A-Z0-9]{9}")) ||
+            !File(appRoot, "$titleId/eboot.bin").isFile) {
+            AlertDialog.Builder(this)
+                .setTitle("Instalar ${game.title}?")
+                .setMessage("Selecione o ZIP ou VPK do jogo para instalar.")
+                .setNegativeButton("Agora não", null)
+                .setPositiveButton("Instalar") { _, _ ->
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }, 1)
+                }
+                .show()
+            return
+        }
         task("Iniciando jogo…") {
-            val storage = File(filesDir, "vita-runtime")
-            val appRoot = File(storage, "vita/ux0/app")
-            val titleId = (if (game.folder.parentFile == appRoot) game.folder.name
-                else games.metadata(game)["TITLE_ID"])?.uppercase(java.util.Locale.ROOT)
-            require(titleId != null && titleId.matches(Regex("[A-Z0-9]{9}"))) {
-                "Não foi possível identificar o jogo. Importe o ZIP ou VPK pelo Pitaya."
-            }
-            check(File(appRoot, "$titleId/eboot.bin").isFile) {
-                "Este jogo ainda não está instalado no motor Vita. Importe o ZIP ou VPK em +."
-            }
             val engine = org.vita3k.emulator.NativeLib
             check(engine.available && (engine.isInitialized() || engine.init(storage.absolutePath))) {
                 "Motor Vita indisponível."
