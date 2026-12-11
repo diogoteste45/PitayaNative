@@ -584,6 +584,33 @@ class MainActivity : Activity() {
             1->task("Importando pacote…"){
                 val title=contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0)else null}?:"VPK"
                 val input=contentResolver.openInputStream(uri)?:error("Não foi possível abrir")
+                val extension = title.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+                val engine = org.vita3k.emulator.NativeLib
+                if (extension in setOf("zip", "vpk") && engine.available) {
+                    input.use { source ->
+                        val storage = File(filesDir, "vita-runtime").apply { mkdirs() }
+                        if (!engine.isInitialized()) {
+                            check(engine.init(storage.absolutePath)) { "Falha ao iniciar o motor Vita." }
+                        }
+                        val staged = File.createTempFile("vita-import-", ".$extension", cacheDir)
+                        try {
+                            staged.outputStream().use { target -> source.copyTo(target) }
+                            val installed = engine.installArchive(staged.absolutePath,
+                                object : org.vita3k.emulator.data.InstallCallback {
+                                    override fun onProgress(percent: Int, status: String) {
+                                        runOnUiThread {
+                                            if (!isDestroyed) this@MainActivity.status.text =
+                                                "Instalando pacote • ${percent.coerceIn(0, 100)}%"
+                                        }
+                                    }
+                                }, false)
+                            check(installed) { "O motor Vita não conseguiu instalar o pacote." }
+                        } finally {
+                            staged.delete()
+                        }
+                    }
+                    return@task "Importado: $title • instalado pelo motor Vita"
+                }
                 val game=input.use{games.importArchive(it,title)}
                 "Importado: ${game.title} • ${analyze(game)}"
             }
