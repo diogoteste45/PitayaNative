@@ -1,0 +1,50 @@
+name: Pitaya Android (Vita3K)
+on:
+  push:
+    branches: [pitaya-vita3k]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Vita3K/Vita3K-Android
+          ref: 72cee295b9a2cee2f708d0a047aee8841e55159f
+          path: upstream-vita3k
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Apply Pitaya integration
+        run: python3 tools/vita3k/adapt.py upstream-vita3k
+      - name: Install ARM64 build dependencies
+        run: |
+          sdkmanager 'platforms;android-34' 'ndk;26.3.11579264' 'cmake;3.22.1'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+          vcpkg install boost-system:arm64-android boost-filesystem:arm64-android boost-program-options:arm64-android boost-icl:arm64-android boost-variant:arm64-android openssl:arm64-android zlib:arm64-android
+      - name: Build APK
+        working-directory: upstream-vita3k
+        run: |
+          cp -r data lang vita3k/shaders-builtin android/assets/
+          bash gradlew --stacktrace :android:assembleReldebug
+          apk="$(find android/build/outputs/apk/reldebug -name '*.apk' -type f -print -quit)"
+          test -n "$apk"
+          unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/.*\.so$'
+          mkdir -p delivery
+          cp "$apk" delivery/PitayaNative-Vita3K-arm64.apk
+          cp COPYING.txt delivery/Vita3K-COPYING.txt
+          git diff --binary HEAD > delivery/PitayaNative-Vita3K.patch
+          git diff --no-index /dev/null android/src/main/res/drawable/pitaya_logo.xml >> delivery/PitayaNative-Vita3K.patch || test "$?" -eq 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PitayaNative-Vita3K-arm64
+          path: upstream-vita3k/delivery
+          if-no-files-found: error
