@@ -20,6 +20,8 @@ jobs:
           path: upstream-vita3k
           fetch-depth: 0
           persist-credentials: false
+      - name: Check Pitaya public sources
+        run: python3 tools/check_public_inputs.py
       - name: Fetch engine dependencies
         working-directory: upstream-vita3k
         run: git submodule update --init --recursive --depth 1 --jobs 8
@@ -36,7 +38,7 @@ jobs:
       - name: Apply Pitaya renderer bindings
         run: |
           printf '\n' >> upstream-vita3k/vita3k/android/jni/native_config.cpp
-          cat tools/vita3k/pitaya_filter.inc >> upstream-vita3k/vita3k/android/jni/native_config.cpp
+          cat tools/vita3k/pitaya_filter.h >> upstream-vita3k/vita3k/android/jni/native_config.cpp
       - name: Compile native engine
         working-directory: upstream-vita3k/android
         run: bash gradlew --stacktrace :app:externalNativeBuildReldebug
@@ -52,7 +54,6 @@ jobs:
           grep -q Java_org_vita3k_emulator_NativeLib_installFirmware engine-symbols.txt
       - name: Prepare Pitaya launcher build
         run: |
-          python3 tools/check_public_inputs.py
           bash tools/prepare_nid_names.sh
           git submodule update --init --depth 1 third_party/capstone third_party/fmt third_party/cxxopts
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
