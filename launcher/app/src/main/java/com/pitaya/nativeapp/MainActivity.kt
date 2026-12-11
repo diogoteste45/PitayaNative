@@ -311,7 +311,18 @@ class MainActivity : Activity() {
                     option("Jogos importados","${games.list().size} jogos na biblioteca privada.")
                 }
             }
-            1->group("PS VITA"){option("Arquitetura","ARMv7 / Thumb-2 → C++ → ARM64 (incompleto)");option("Firmware e SELF","Sem suporte a firmware ou contêineres protegidos.");option("Runtime","HLE em desenvolvimento; jogos ainda não executam.")}
+            1->group("PS VITA"){option("Arquitetura","ARMv7 / Thumb-2 → C++ → ARM64 (incompleto)");option("Instalar firmware ou fontes", "Selecione o arquivo .PUP na memória do aparelho.") {
+                if (org.vita3k.emulator.NativeLib.available) {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }, 6)
+                } else {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setMessage("O motor Vita ainda não está disponível nesta compilação.")
+                        .setPositiveButton("Fechar", null).show()
+                }
+            };option("Runtime","HLE em desenvolvimento; jogos ainda não executam.")}
             2->group("VULKAN"){
                 option("Driver gráfico",if(prefs.getBoolean("custom_driver",false)) "Driver personalizado selecionado; fallback para sistema" else "Vulkan do sistema"){chooseDriver()}
                 option("Teste Vulkan","Renderizar o triângulo de diagnóstico"){startActivity(Intent(this@MainActivity,VulkanActivity::class.java))}
@@ -540,6 +551,29 @@ class MainActivity : Activity() {
                 "Importado: ${game.title} • ${analyze(game)}"
             }
             2->task("Importando pasta…"){val game=games.importTree(uri,"Dump Vita");"Importado: ${game.title} • ${analyze(game)}"}
+            6->task("Instalando firmware ou fontes…"){
+                val engine = org.vita3k.emulator.NativeLib
+                val storage = File(filesDir, "vita-runtime").apply { mkdirs() }
+                check(engine.available) { "Motor Vita indisponível." }
+                if (!engine.isInitialized()) {
+                    check(engine.prepareFrontend() && engine.init(storage.absolutePath)) {
+                        "Falha ao iniciar o motor Vita."
+                    }
+                }
+                val staged = File.createTempFile("firmware-", ".PUP", cacheDir)
+                try {
+                    val input = contentResolver.openInputStream(uri) ?: error("Não foi possível abrir o PUP.")
+                    input.use { source -> staged.outputStream().use { target -> source.copyTo(target) } }
+                    val version = engine.installFirmware(staged.absolutePath,
+                        object : org.vita3k.emulator.data.InstallCallback {
+                            override fun onProgress(percent: Int, status: String) = Unit
+                        })
+                    check(version.isNotBlank()) { "O motor não conseguiu instalar o PUP." }
+                    "Instalação concluída: $version"
+                } finally {
+                    staged.delete()
+                }
+            }
             5->task("Importando driver Vulkan…"){
                 val dir=File(filesDir,"drivers").apply{mkdirs()};val temp=File(dir,"selected.tmp");val target=File(dir,"selected.so")
                 try{
