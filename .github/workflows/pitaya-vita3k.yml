@@ -123,6 +123,10 @@ jobs:
           """)
           present.write_text(source)
           PY
+      - name: Connect Android surface lifecycle and full display viewport
+        run: |
+          sed -i 's/Java_org_vita3k_emulator_EmuSurface_setSurfaceStatus/Java_com_pitaya_nativeapp_PitayaGameActivity_setSurfaceStatus/' upstream-vita3k/vita3k/renderer/src/vulkan/screen_renderer.cpp
+          sed -i 's/r.set_stretch_display(cc.stretch_the_display_area);/r.set_stretch_display(true);/' upstream-vita3k/vita3k/app/src/app_init.cpp
       - name: Compile native engine
         working-directory: upstream-vita3k/android
         run: |
@@ -137,6 +141,9 @@ jobs:
           readelf -h "$engine" > engine-header.txt
           grep -q AArch64 engine-header.txt
           readelf -Ws "$engine" > engine-symbols.txt
+          for method in setSurfaceStatus attachController setButton setAxis engineFps; do
+            grep -q "Java_com_pitaya_nativeapp_PitayaGameActivity_$method" engine-symbols.txt
+          done
           grep -q Java_org_vita3k_emulator_NativeLib_installFirmware engine-symbols.txt
       - name: Prepare Pitaya launcher build
         run: |
