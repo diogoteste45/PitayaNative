@@ -20,7 +20,14 @@ data class Game(val folder: File, val title: String, val tree:Uri?=null,val docu
 class GameStore(private val context: Context) {
     private val root = File(context.filesDir, "games").apply { mkdirs() }
     private val engineAppRoot = File(context.filesDir, "vita-runtime/vita/ux0/app")
-    fun list(): List<Game> = (legacyGames() + installedEngineGames()).sortedBy { it.title }
+    fun list(): List<Game> {
+        val installed = installedEngineGames()
+        val installedIds = installed.mapTo(mutableSetOf()) { it.folder.name.uppercase(Locale.ROOT) }
+        val remaining = legacyGames().filter { game ->
+            metadata(game)["TITLE_ID"]?.uppercase(Locale.ROOT) !in installedIds
+        }
+        return (installed + remaining).sortedBy { it.title }
+    }
 
     private fun installedEngineGames(): List<Game> =
         engineAppRoot.listFiles().orEmpty().mapNotNull { folder ->
