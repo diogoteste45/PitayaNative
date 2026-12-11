@@ -1,10 +1,12 @@
 package org.vita3k.emulator
 
+import android.os.Build
 import org.vita3k.emulator.data.InstallCallback
 
 // Package and signatures match the pinned engine's JNI exports.
 internal object NativeLib {
     val available: Boolean by lazy {
+        if (Build.VERSION.SDK_INT < 28) return@lazy false
         try {
             System.loadLibrary("Vita3K")
             true
