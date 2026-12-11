@@ -1,7 +1,5 @@
 name: Pitaya Android (Vita3K)
 on:
-  push:
-    branches: [pitaya-vita3k]
   workflow_dispatch:
 permissions:
   contents: read
