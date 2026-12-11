@@ -37,3 +37,21 @@ replace(
 
 overlay = android / "src/main/java/org/vita3k/emulator/overlay/InputOverlay.java"
 replace(overlay, "OVERLAY_TIME_BEFORE_HIDE = 10;", "OVERLAY_TIME_BEFORE_HIDE = 30;")
+
+main = root / "vita3k/main.cpp"
+shutil.copyfile(Path(__file__).with_name("pitaya_sidebar.h"), main.with_name("pitaya_sidebar.h"))
+replace(main, "#include <cstdlib>", """#include <cstdlib>
+#ifdef ANDROID
+#include "pitaya_sidebar.h"
+#endif""")
+replace(main, "    while (handle_events(emuenv, gui) && !emuenv.load_exec) {",
+        """#ifdef ANDROID
+    bool pitaya_sidebar_open = false;
+#endif
+    while (handle_events(emuenv, gui) && !emuenv.load_exec) {""")
+replace(main, "            gui::draw_perf_overlay(gui, emuenv);",
+        """            gui::draw_perf_overlay(gui, emuenv);
+#ifdef ANDROID
+        if (ingame && emuenv.common_dialog.status != SCE_COMMON_DIALOG_STATUS_RUNNING)
+            draw_pitaya_sidebar(emuenv, pitaya_sidebar_open);
+#endif""")
