@@ -42,6 +42,37 @@ jobs:
         run: |
           printf '\n' >> upstream-vita3k/vita3k/android/jni/native_config.cpp
           cat tools/vita3k/pitaya_filter.h >> upstream-vita3k/vita3k/android/jni/native_config.cpp
+      - name: Wire the engine FPS sample into the Pitaya HUD
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("upstream-vita3k/vita3k/app/src/app.cpp")
+          code = source.read_text()
+          anchor = "    emuenv.ms_per_frame = (ms + frame_count / 2) / frame_count;"
+          assert code.count(anchor) == 1
+          bridge = """
+          #include <atomic>
+          #include <chrono>
+          #include <jni.h>
+          namespace {
+          std::atomic<jint> pitaya_fps{0};
+          std::atomic<int64_t> pitaya_fps_time{0};
+
+          int64_t pitaya_clock_ms() {
+              return std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now().time_since_epoch()).count();
+          }
+          }
+          extern "C" JNIEXPORT jint JNICALL
+          Java_com_pitaya_nativeapp_PitayaGameActivity_engineFps(JNIEnv *, jobject) {
+              if (pitaya_clock_ms() - pitaya_fps_time.load() > 2500)
+                  return 0;
+              return pitaya_fps.load();
+          }
+          """
+          code = bridge + code.replace(anchor, anchor + "\n    pitaya_fps.store(emuenv.fps);\n    pitaya_fps_time.store(pitaya_clock_ms());")
+          source.write_text(code)
+          PY
       - name: Compile native engine
         working-directory: upstream-vita3k/android
         run: |
