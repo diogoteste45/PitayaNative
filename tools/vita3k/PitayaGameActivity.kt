@@ -111,7 +111,7 @@ class PitayaGameActivity : SDLActivity() {
                     .setMessage(tail)
                     .setNeutralButton("Copiar") { _, _ ->
                         getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(android.content.ClipData.newPlainText("Pitaya", tail))
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("Pitaya", tail))
                     }
                     .setPositiveButton("Fechar", null)
                     .show()
