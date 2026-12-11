@@ -23,11 +23,12 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.3.11579264 cmake;3.22.1'
       - name: Apply Pitaya integration
         run: python3 tools/vita3k/adapt.py upstream-vita3k
       - name: Install ARM64 build dependencies
         run: |
-          sdkmanager 'platforms;android-34' 'ndk;26.3.11579264' 'cmake;3.22.1'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
           vcpkg install boost-system:arm64-android boost-filesystem:arm64-android boost-program-options:arm64-android boost-icl:arm64-android boost-variant:arm64-android openssl:arm64-android zlib:arm64-android
