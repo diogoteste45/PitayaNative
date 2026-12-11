@@ -259,22 +259,41 @@ class MainActivity : Activity() {
             repeat(4){i->dots.addView(View(this).apply{background=shape(if(i<=step)pink else edge,4)},LinearLayout.LayoutParams(0,dp(4),1f).apply{marginEnd=dp(5)})}
             inner.addView(dots);gap(inner,18)
         }else{inner.addView(text("BEM-VINDO",14f,mint,true));gap(inner,8)}
-        val titles=listOf("Acesso aos arquivos","Seus jogos do Vita","Teste de gráficos","Onde estão seus jogos?")
+        val titles=listOf("Acesso aos arquivos","Firmware do PS Vita","Teste de gráficos","Onde estão seus jogos?")
         val descriptions=listOf(
             "O Android permite selecionar arquivos e pastas específicas. Seus dados ficam no aparelho; não é necessário liberar acesso a todo o armazenamento.",
-            "Use VPK ou pastas de jogos obtidos legalmente. A preparação atual aceita ELF ARM descriptografado. Chaves, firmware e SELF protegido não são suportados nesta versão.",
+            "Importe o firmware do PS Vita e o pacote de fontes. Ambos usam arquivos .PUP.",
             "O Pitaya usa Vulkan para o diagnóstico gráfico. Você pode testar o triângulo antes de continuar. O suporte a drivers Turnip personalizados ainda está em desenvolvimento.",
             "Adicione as pastas com VPK ou dumps do PS Vita. O Pitaya pode procurar jogos nelas novamente pelo menu Biblioteca."
         )
         inner.addView(text(if(step<0)"Pitaya Native" else titles[step],30f,ink,true));gap(inner,12)
         inner.addView(text(if(step<0)"Seus jogos do PS Vita, preparados para este dispositivo. Configure arquivos, entrada, gráficos e biblioteca em quatro etapas." else descriptions[step],16f,muted))
+        val engineAvailable = step == 1 && org.vita3k.emulator.NativeLib.available
+        val firmwareMask = prefs.getInt("vita_firmware_mask", 0)
+        val firmwareReady = (firmwareMask and 6) == 6
+        if (step == 1) {
+            gap(inner)
+            if (engineAvailable) {
+                inner.addView(text(if ((firmwareMask and 2) != 0) "Firmware instalado" else "Firmware pendente", 15f, ink))
+                inner.addView(text(if ((firmwareMask and 4) != 0) "Fontes instaladas" else "Fontes pendentes", 15f, ink))
+                gap(inner)
+                inner.addView(action("Selecionar arquivo .PUP", false, !busy) {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }, 6)
+                })
+            } else {
+                inner.addView(text("Motor Vita indisponível nesta compilação.", 15f, muted))
+            }
+        }
         if(step==3){gap(inner);inner.addView(action("+  Adicionar pasta",false,!busy){pickLibrary()});gap(inner,8);inner.addView(text(sources.labels().ifEmpty{listOf("Nenhuma pasta selecionada")}.joinToString("\n"),13f,muted))}
         if(step==2){gap(inner);inner.addView(action("Testar Vulkan"){startActivity(Intent(this,VulkanActivity::class.java))})}
         outer.addView(ScrollView(this).apply{addView(inner);isFillViewport=true},LinearLayout.LayoutParams(-1,0,1f))
         if(busy)outer.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(pink)})
-        if(step==3&&message!="Pronto")outer.addView(text(message,12f,muted))
+        if((step==1||step==3)&&message!="Pronto")outer.addView(text(message,12f,muted))
         gap(outer,8)
-        outer.addView(action(if(step<0)"Configurar" else if(step==3)"Concluir" else "Continuar",true,!busy){
+        outer.addView(action(if(step<0)"Configurar" else if(step==3)"Concluir" else "Continuar",true,!busy && (!engineAvailable || firmwareReady)){
             if(step==3){prefs.edit().putBoolean("setup_done",true).apply();setupView?.let{shell.removeView(it)};setupView=null;page=0;render()}
             else{step++;showSetup()}
         })
@@ -587,6 +606,7 @@ class MainActivity : Activity() {
                             override fun onProgress(percent: Int, status: String) = Unit
                         })
                     check(version.isNotBlank()) { "O motor não conseguiu instalar o PUP." }
+                    prefs.edit().putInt("vita_firmware_mask", engine.getFirmwareInstallStateMask()).apply()
                     "Instalação concluída: $version"
                 } finally {
                     staged.delete()
