@@ -34,3 +34,6 @@ replace(
     ImGui::EndDisabled();
     if (can_advance && (next_clicked || ImGui::IsKeyPressed(static_cast<ImGuiKey>(emuenv.cfg.keyboard_button_cross))))''',
 )
+
+overlay = android / "src/main/java/org/vita3k/emulator/overlay/InputOverlay.java"
+replace(overlay, "OVERLAY_TIME_BEFORE_HIDE = 10;", "OVERLAY_TIME_BEFORE_HIDE = 30;")
