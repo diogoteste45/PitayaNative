@@ -20,5 +20,6 @@ internal object NativeLib {
     external fun setPitayaUpscaling(enable: Boolean): Boolean
     external fun getFirmwareInstallStateMask(): Int
     external fun isInitialized(): Boolean
+    external fun installArchive(path: String, callback: InstallCallback, forceReinstall: Boolean): Boolean
     external fun installFirmware(path: String, callback: InstallCallback): String
 }
