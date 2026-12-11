@@ -74,6 +74,14 @@ jobs:
             if [ -n "$source" ]; then cp "$source" "$destination/"; fi
           done
           test -s "$destination/libVita3K.so"
+          frontend=launcher/app/src/main/java
+          cp -r upstream-vita3k/external/sdl/android-project/app/src/main/java/org/libsdl "$frontend/org/"
+          cp tools/vita3k/PitayaGameActivity.kt "$frontend/com/pitaya/nativeapp/"
+          assets=launcher/app/src/main/assets
+          mkdir -p "$assets"
+          cp -r upstream-vita3k/data upstream-vita3k/vita3k/shaders-builtin "$assets/"
+          manifest=launcher/app/src/main/AndroidManifest.xml
+          sed -i '/<service android:name=".GuestProbeService"/i\        <activity android:name=".PitayaGameActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode" />' "$manifest"
       - name: Compile original Pitaya launcher with native engine
         run: |
           gradle --no-daemon -p launcher assembleDebug
