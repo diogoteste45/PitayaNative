@@ -19,7 +19,17 @@ import org.apache.commons.compress.archivers.sevenz.SevenZFile
 data class Game(val folder: File, val title: String, val tree:Uri?=null,val documentId:String?=null,val metadata:Map<String,String> = emptyMap())
 class GameStore(private val context: Context) {
     private val root = File(context.filesDir, "games").apply { mkdirs() }
-    fun list(): List<Game> = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
+    private val engineAppRoot = File(context.filesDir, "vita-runtime/vita/ux0/app")
+    fun list(): List<Game> = (legacyGames() + installedEngineGames()).sortedBy { it.title }
+
+    private fun installedEngineGames(): List<Game> =
+        engineAppRoot.listFiles().orEmpty().mapNotNull { folder ->
+            if (!folder.isDirectory || !File(folder, "eboot.bin").isFile) return@mapNotNull null
+            val title = VitaMetadata.read(File(folder, "sce_sys/param.sfo"))["TITLE"]
+            Game(folder, title?.takeIf { it.isNotBlank() } ?: folder.name)
+        }
+
+    private fun legacyGames(): List<Game> = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
         ?.mapNotNull { dir -> runCatching {
             val record=File(dir,".pitaya-source.json")
             if(record.isFile){
